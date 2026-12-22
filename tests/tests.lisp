@@ -1804,6 +1804,89 @@ files are known."
    "(defun not-the-standard-one () (flet ((f () (error (make-it)))) (f)))"
    "(defun idle () (handler-case (print 1) (file-error () 1)))"))
 
+(defun places-of (app)
+  (map 'list #'ast-graph::node-position (graph-nodes (ast-graph::current-graph app))))
+
+(test moving-nodes-and-keeping-the-layout
+  (call-with-empty-data
+   (lambda ()
+     (let* ((path (uiop:native-namestring (fixture "outer/"))) (app (progn (outer) (make-app))))
+       (flet ((open-it (app)
+                (ast-graph::visit-designator app path)
+                (is-true (wait-until app (lambda () (app-visits app)))))
+              (drag (app label dx dy)
+                (let ((node (shown-node app label)))
+                  (multiple-value-bind (x y)
+                      (funcall (ast-graph::make-projector app) (node-x node)
+                               (ast-graph::node-y node) (ast-graph::node-z node))
+                    (let ((x (round x)) (y (round y)))
+                      (ast-graph::handle-button-down app 1 x y)
+                      (ast-graph::handle-motion app (+ x 3) y 3 0)
+                      (ast-graph::handle-motion app (+ x dx) (+ y dy) (- dx 3) dy)
+                      (ast-graph::handle-button-up app 1 (+ x dx) (+ y dy))
+                      (multiple-value-list
+                       (funcall (ast-graph::make-projector app) (node-x node)
+                                (ast-graph::node-y node) (ast-graph::node-z node)))
+                      (list (+ x dx) (+ y dy)
+                            (funcall (ast-graph::make-projector app) (node-x node)
+                                     (ast-graph::node-y node) (ast-graph::node-z node)))))))
+              (close-to (a b) (every (lambda (p q) (every (lambda (m n) (< (abs (- m n)) 0.01)) p q))
+                                     a b)))
+         (open-it app)
+         (ast-graph::select app nil)
+         (loop repeat 200 do (ast-graph::follow-camera app))
+         (let* ((before (places-of app)) (turned (ast-graph::app-rot-y app))
+                (result (drag app "inner" 60 40))
+                (after (places-of app)))
+           (is (< (abs (- (first result) (third result))) 6) "It is where the mouse went")
+           (is (= turned (ast-graph::app-rot-y app)))
+           (is (= 1 (count nil (mapcar #'equal before after))) "Nothing else has moved")
+           ;; A file takes what is in it along.
+           (drag app "main.lisp" 30 0)
+           (is (< 1 (count nil (mapcar #'equal after (places-of app)))))
+           (setf after (places-of app))
+           (loop repeat 20 do (step-physics (ast-graph::current-graph app)))
+           (is (equal after (places-of app)) "It stays")
+           ;; Another viewer opens it like that.
+           (let ((other (make-app)))
+             (open-it other)
+             (is (close-to after (places-of other)))
+             (is-true (ast-graph::graph-arranged (ast-graph::current-graph other)))
+             ;; Reading again keeps it, and so does a circle.
+             (let ((visit (first (app-visits other))))
+               (press other "g")
+               (is-true (wait-until other (lambda () (not (eq visit (first (app-visits other))))))))
+             (is (close-to after (places-of other)))
+             (ast-graph::select other (shown-node other "run"))
+             (press other "f")
+             (loop repeat 20 do (step-physics (ast-graph::current-graph other)))
+             (ast-graph::save-layouts other)
+             (setf other (make-app))
+             (open-it other)
+             (is (close-to after (places-of other)))
+             ;; o asks before it forgets this.
+             (press other "o" "n" "RET")
+             (is (close-to after (places-of other)))
+             (press other "o" "y" "RET")
+             (is (not (close-to after (places-of other))))
+             (is (null (probe-file (ast-graph::layout-file
+                                    (ast-graph::project-designator
+                                     (visit-project (first (app-visits other)))))))))
+           ;; A drag on nothing still turns the cloud.
+           (ast-graph::handle-button-down app 1 1 400)
+           (ast-graph::handle-motion app 40 400 39 0)
+           (ast-graph::handle-button-up app 1 40 400)
+           (is (/= turned (ast-graph::app-rot-y app)))
+           ;; What isn't understood is neither run nor written over.
+           (let ((file (ast-graph::layout-file (ast-graph::project-designator
+                                                (visit-project (first (app-visits app)))))))
+             (ensure-directories-exist file)
+             (with-open-file (out file :direction :output :if-exists :supersede)
+               (write-string "(:cloud-view-layout 1 :nodes (#.(error \"evaluated\")))" out))
+             (drag app "inner" 20 20)
+             (is (search "no layout that this version can read" (app-message app)))
+             (is (search "evaluated" (uiop:read-file-string file))))))))))
+
 (defun run-suite ()
   "Run all tests. What the user has saved makes no difference to them."
   (call-with-empty-data (lambda () (run! :cloud-view))))

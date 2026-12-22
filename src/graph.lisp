@@ -26,7 +26,8 @@
 (defstruct graph
   (nodes (make-array 0 :adjustable t :fill-pointer 0))
   (edges (make-array 0 :adjustable t :fill-pointer 0))
-  (heat 1.0))  ; cools to 0 as the layout settles
+  (heat 1.0)   ; cools to 0 as the layout settles
+  (arranged nil)) ; true once the user has moved nodes, which then stay where they are
 
 (defstruct visit
   "A project the user has opened."
@@ -353,16 +354,21 @@ graph of the project: its label and file, and how many like it came before."
 
 (defun copy-layout (from to)
   "Put the nodes of TO where the same nodes are in FROM."
-  (let ((places (make-hash-table :test 'equal)))
+  (let ((places (make-hash-table :test 'equal)) (new nil))
     (map-node-keys (lambda (node key) (setf (gethash key places) node)) from)
     (map-node-keys (lambda (node key)
                      (let ((old (gethash key places)))
-                       (when old
-                         (setf (node-x node) (node-x old)
-                               (node-y node) (node-y old)
-                               (node-z node) (node-z old)))))
+                       (if old
+                           (setf (node-x node) (node-x old)
+                                 (node-y node) (node-y old)
+                                 (node-z node) (node-z old))
+                           (setf new t))))
                    to)
-    (setf (graph-heat to) 0.3)))
+    ;; Only what is new has to find its place.
+    (setf (graph-arranged to) (graph-arranged from)
+          (graph-heat to) (cond ((graph-arranged from) 0.0)
+                                (new (max 0.3 (graph-heat from)))
+                                (t (min 0.3 (graph-heat from)))))))
 
 ;;; 2. FORCE-DIRECTED 3D PHYSICS STEP
 
@@ -469,7 +475,8 @@ away pushes as one. That keeps projects with thousands of definitions moving."
 
 (defun step-physics (graph &key (dt 0.04) (repulsion 3.0) (damping 0.85))
   "Move every node a little. Does nothing once the layout has settled."
-  (let ((nodes (graph-nodes graph)) (edges (graph-edges graph)) (heat (graph-heat graph)))
+  (let ((nodes (graph-nodes graph)) (edges (graph-edges graph)) (heat (graph-heat graph))
+        (arranged (graph-arranged graph)))
     (when (> heat 0.01)
       ;; Reset forces + apply gentle gravity toward origin (0,0,0)
       (loop for node across nodes
@@ -499,6 +506,8 @@ away pushes as one. That keeps projects with thousands of definitions moving."
       (flet ((speed (v f)
                (max -40.0 (min 40.0 (* damping (+ v (* f dt)))))))
         (loop for node across nodes
+              ;; Pieces of a syntax tree still move when the rest has its place.
+              unless (and arranged (null (node-owner node)))
               do (setf (node-vx node) (speed (node-vx node) (node-fx node))
                        (node-vy node) (speed (node-vy node) (node-fy node))
                        (node-vz node) (speed (node-vz node) (node-fz node)))

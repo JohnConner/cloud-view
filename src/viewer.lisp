@@ -51,19 +51,26 @@
 
 (defun handle-button-down (app button x y)
   (setf (app-mouse-x app) x (app-mouse-y app) y
-        (app-drag app) (list button x y nil)))
+        (app-drag app)
+        (list button x y nil
+              ;; A left drag that starts on a node moves that, and any other the camera.
+              (and (eql button 1)
+                   (null (app-minibuffer app)) (not (app-help-p app)) (not (region-at app x y))
+                   (not (and (app-popup app) (popup-at-p (app-popup app) x y)))
+                   (grip-at app x y)))))
 
 (defun handle-motion (app x y dx dy)
   (setf (app-mouse-x app) x (app-mouse-y app) y)
   (let ((drag (app-drag app)))
     (when drag
-      (destructuring-bind (button start-x start-y moved) drag
+      (destructuring-bind (button start-x start-y moved grip) drag
         (when (or moved (> (+ (abs (- x start-x)) (abs (- y start-y))) *click-slack*))
           (setf (fourth drag) t)
           (unless (region-at app start-x start-y)
             (case button
-              (1 (incf (app-rot-y app) (* dx 0.5))
-               (incf (app-rot-x app) (* dy 0.5)))
+              (1 (cond (grip (drag-nodes app grip x y))
+                       (t (incf (app-rot-y app) (* dx 0.5))
+                          (incf (app-rot-x app) (* dy 0.5)))))
               (t (stop-aiming app)
                (incf (first (app-pan app)) dx)
                (incf (second (app-pan app)) dy)))))))))
@@ -71,6 +78,7 @@
 (defun handle-button-up (app button x y)
   (let ((drag (shiftf (app-drag app) nil)))
     (setf (app-mouse-x app) x (app-mouse-y app) y)
+    (when (and drag (fifth drag)) (let-go app (fifth drag)))
     (when (and drag (eql button (first drag)) (not (fourth drag)))
       (let ((region (region-at app x y))
             (popup (app-popup app)))
@@ -140,7 +148,8 @@ things pass under the mouse as the view drifts, and following those would run aw
   (let ((graph (current-graph app)))
     (when graph
       (unless (app-paused app) (step-physics graph))
-      (follow-camera app)
+      ;; What the mouse holds must stay under it.
+      (unless (and (app-drag app) (fifth (app-drag app))) (follow-camera app))
       (let ((profile (visit-profile (current-visit app))))
         (when profile (ease-heat profile)))))
   (setf (app-hover app)
@@ -158,6 +167,7 @@ things pass under the mouse as the view drifts, and following those would run aw
     (unwind-protect (run-window app)
       (setf (app-window app) nil)
       (end-tracing app)
+      (save-layouts app)
       (when listener (stop-listener listener)))))
 
 (defun run-window (app)

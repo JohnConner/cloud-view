@@ -21,7 +21,7 @@
   (width 1200) (height 800) font
   (window nil)           ; the SDL window, once there is one
   (mouse-x -1) (mouse-y -1) hover
-  (drag nil)             ; (button x y moved-p) while a button is down
+  (drag nil)             ; (button x y moved-p grip) while a button is down
   (regions '())          ; clickable parts of the overlay: (x y w h function)
   ;; Keyboard
   (prefix '())           ; keys of an unfinished chord, latest first
@@ -87,13 +87,15 @@
 (defun load-in-background (app label load show)
   "Call LOAD in another thread, then SHOW with its value in the event loop."
   (cancel-loading app)
-  (let ((id (app-load-id app)) (loading (make-loading :name label)))
+  (let ((id (app-load-id app)) (loading (make-loading :name label))
+        (directory *data-directory*)) ; which other threads would not see
     (setf (app-loading app) loading)
     (say app "Loading ~A... (C-g cancels)" label)
     (bt:make-thread
      (lambda ()
        (catch 'cancelled
          (let* ((failure nil)
+                (*data-directory* directory)
                 (*report-progress*
                   (lambda (done stage)
                     (unless (= id (app-load-id app)) (throw 'cancelled nil))
@@ -235,7 +237,7 @@ before it is laid out, and THEN with the visit when it is on screen."
                  (let* ((project (load-project designator))
                         (graph (build-graph project trail)))
                    (funcall after graph)
-                   (settle graph)
+                   (unless (lay-out-as-saved project graph) (settle graph))
                    (make-visit :project project :graph graph))))
            (lambda (visit)
              (keep-opened app designator visit since)

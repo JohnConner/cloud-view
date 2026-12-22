@@ -38,6 +38,7 @@
                (:file "impact")
                (:file "packages")
                (:file "errors")
+               (:file "layout")
                (:file "help")
                (:file "listen")
                (:file "changes")

@@ -90,6 +90,20 @@ arguments, docstring and code. While it is open it follows the selection, so `C-
 and `C-p` leaf through the project. `C-v`, `M-v` and the wheel scroll it. `v` again,
 `C-g` or a click elsewhere closes it.
 
+## Arranging the cloud
+
+Drag a definition or cube to put it where you want it. A file, a package or a generic
+function takes along what hangs from it. From then on nothing in that project drifts any
+more. Each project opens again the way you left it, moved by hand or not. `o` arranges
+the cloud anew, and asks first if you have moved something.
+
+What is new in the source since then goes next to its file, and new cubes go to the edge.
+In the views that show only a part, like `f` and `a`, things can be moved too, but that
+lasts only as long as the view.
+
+The places are kept in `~/.local/share/cloud-view/layouts/`, never in your projects, and
+are written when you let go of something and when the viewer closes.
+
 ## Showing only a part
 
 `f` shows only the selected definition or cube with what it uses and what uses it,
@@ -180,7 +194,8 @@ removes them. The list is in `~/.local/share/cloud-view/search-list.sexp`.
 
 ## Mouse
 
-Drag to rotate, and drag with the right button to pan. Zooming in with the wheel
+Drag to rotate, and drag with the right button to pan. A drag that starts on a node moves
+that node instead: see [Arranging the cloud](#arranging-the-cloud). Zooming in with the wheel
 also moves the view slowly until what you point at is in the middle. Zooming out
 keeps the middle where it is, and `C-l` shows the whole project again. To change
 the speed, set `ast-graph::*aim-speed*`.
@@ -212,6 +227,7 @@ page with all of them, in your web browser.
 | `a` | show what a change to the selection could affect, or hide that |
 | `k` | show which package uses which, or hide that |
 | `e` | show where errors are signaled and what could catch them, or hide that |
+| `o` | arrange the cloud anew |
 | `r` | run the tests and dim what they never reach, or hide that |
 | `t` | show the calls of a function in a running Lisp, or stop that |
 | `i` | save the view as a PNG image |
@@ -443,6 +459,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/compare.lisp` compares two profiles
 - `src/coverage.lisp` marks what the tests reach
 - `src/packages.lisp` shows which package uses which
+- `src/layout.lisp` moves nodes, and keeps where they are
 - `src/errors.lisp` shows where conditions go
 - `src/impact.lisp` shows what a change could affect, here and in other projects
 - `src/profile.lisp` runs the profiler and reads its samples, and

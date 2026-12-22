@@ -818,7 +818,7 @@ changed."
                          ("" "With timings on screen, first show the time beneath it")
                          ("C-click" "Show the value of a variable in a running Lisp")
                          ("right click" "Select without opening")
-                         ("drag, wheel" "Rotate, zoom to the mouse. Drag with the right button to pan"))))
+                         ("drag, wheel" "Rotate or move a node, zoom. Drag with the right button to pan"))))
          (row-height (min *line-height* (floor (- (app-height app) 120) (length rows))))
          (height (+ 16 (* row-height (length rows))))
          (x (floor (- (app-width app) width) 2))
