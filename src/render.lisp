@@ -493,7 +493,8 @@ and fit the cloud unless zoomed by hand."
 (defun draw-timing-legend (app profile y)
   "What the lines stand for, from no time to the busiest one."
   (let ((font (app-font app)))
-    (draw-text font (format nil "~:[~;Running, ~]~,1F s, ~D samples" (profile-live profile)
+    (draw-text font (format nil "~:[~;Running, ~]~:[~;last ~]~,1F s, ~D samples"
+                            (profile-live profile) (profile-recent profile)
                             (profile-seconds profile) (profile-samples profile))
                11 (- y 40) (if (profile-live profile) '(1.0 0.80 0.60) *dim-text*))
     (draw-text font (format nil "CPU time in each call~@[ beneath ~A~]"

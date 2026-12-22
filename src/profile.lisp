@@ -9,7 +9,15 @@
 (defstruct profile
   "Shares are of the CPU time spent in the project and what it calls, from 0 to 1.
 With a SCOPE they are of the time spent beneath that definition."
-  (traces '())                         ; what the profiler saw: (COUNT . FRAMES)
+  ;; What the profiler saw since it started, and what of that to show.
+  (all-traces '())                     ; (COUNT . FRAMES), innermost frame first
+  (all-seconds 0.0)
+  (start nil)                          ; COUNTS when the user reset them, or NIL
+  (history '())                        ; COUNTS from the last few seconds, latest first
+  (recent nil)                         ; true to show only the last few seconds
+  (work "")                            ; what ran, as the user typed it
+  ;; What is shown
+  (traces '())
   (paths '())                          ; the same as nodes: (COUNT . NODES), outermost first
   (scope nil)                          ; a definition's NODE, or NIL for the whole project
   (entry nil)                          ; the cube the time comes from, in a dependency
@@ -18,6 +26,7 @@ With a SCOPE they are of the time spent beneath that definition."
   (shown (make-hash-table :test 'eq))  ; EDGE -> heat on screen, which eases to EDGE-HEAT
   (added '())                          ; edges for calls that reading the source didn't show
   (index nil)                          ; for FIND-EDGE
+  (finder nil)                         ; for TRACE-PATHS
   (highest 0.0)                        ; the largest share of an edge
   (samples 0)                          ; in the project, whatever the scope
   (seconds 0.0)
@@ -114,11 +123,11 @@ project that called it, or else from its file."
       (loop for edge across (graph-edges graph)
               thereis (and (eq node (edge-to edge)) (eq :syntax (edge-kind edge)) edge))))
 
-(defun trace-paths (graph project traces)
+(defun trace-paths (find-node traces)
   "TRACES, a list of (COUNT . FRAMES) with the innermost frame first, as a list of
-(COUNT . NODES) with the outermost node first. Traces without code of PROJECT are left out."
-  (let ((find-node (project-node-finder graph project))
-        (root (list nil 0)))  ; a tree of (NODE COUNT . BRANCHES), to merge equal paths
+(COUNT . NODES) with the outermost node first. Traces without code of the project
+that FIND-NODE is for are left out."
+  (let ((root (list nil 0)))  ; a tree of (NODE COUNT . BRANCHES), to merge equal paths
     (loop for (count . frames) in traces
           do (let ((path '()))
                (dolist (frame frames)
@@ -182,16 +191,68 @@ project that called it, or else from its file."
                                           finally (return (or highest 0.0))))
     profile))
 
-(defun apply-samples (graph project traces &optional entry)
-  "A PROFILE of GRAPH from TRACES, or NIL if none of them ran code of PROJECT."
-  (let ((paths (trace-paths graph project traces)))
-    (when paths
-      (measure graph (make-profile :traces traces :paths paths :entry entry)))))
-
-(defun update-profile (graph profile traces paths)
-  "Show newer samples of the same run."
-  (setf (profile-traces profile) traces (profile-paths profile) paths)
+(defun show-traces (graph project profile traces)
+  "Make PROFILE show TRACES."
+  (unless (profile-finder profile)
+    (setf (profile-finder profile) (project-node-finder graph project)))
+  (setf (profile-traces profile) traces
+        (profile-paths profile) (trace-paths (profile-finder profile) traces))
   (measure graph profile))
+
+(defun apply-samples (graph project traces)
+  "A PROFILE of GRAPH from TRACES, or NIL if none of them ran code of PROJECT."
+  (let ((profile (show-traces graph project (make-profile) traces)))
+    (and (profile-paths profile) profile)))
+
+;;; Counting from a later start: since a reset, or for the last few seconds
+
+(defparameter *recent-seconds* 5 "How far back the view of recent time goes.")
+
+(defstruct (counts (:constructor make-counts (seconds numbers)))
+  "How far the profiler was at some time."
+  seconds
+  numbers)  ; a vector with the count of each trace, in the order of the traces
+
+(defun current-counts (profile)
+  (make-counts (profile-all-seconds profile)
+               (map 'vector #'car (profile-all-traces profile))))
+
+(defun traces-since (counts traces)
+  "TRACES without what COUNTS had already."
+  (loop with numbers = (counts-numbers counts)
+        for (count . frames) in traces
+        for index from 0
+        for new = (- count (if (< index (length numbers)) (aref numbers index) 0))
+        when (plusp new) collect (cons new frames)))
+
+(defun add-samples (profile seconds traces)
+  "Take in a newer result of the same run."
+  (setf (profile-all-seconds profile) seconds
+        (profile-all-traces profile) traces)
+  (push (current-counts profile) (profile-history profile))
+  ;; Keep one that is old enough, and all the later ones.
+  (let ((old (member-if (lambda (counts)
+                          (<= (counts-seconds counts) (- seconds *recent-seconds*)))
+                        (profile-history profile))))
+    (when old (setf (rest old) '()))))
+
+(defun show-counts (graph project profile)
+  "Show the time since the start or the last reset, or only the recent part of it."
+  (let ((since (or (and (profile-recent profile)
+                        (find-if (lambda (counts)
+                                   (<= (counts-seconds counts)
+                                       (- (profile-all-seconds profile) *recent-seconds*)))
+                                 (profile-history profile)))
+                   (profile-start profile)))
+        (traces (profile-all-traces profile)) (seconds (profile-all-seconds profile)))
+    (setf (profile-seconds profile) (if since (- seconds (counts-seconds since)) seconds))
+    (show-traces graph project profile (if since (traces-since since traces) traces))))
+
+(defun reset-counts (graph project profile)
+  "Start counting again from here."
+  (setf (profile-start profile) (current-counts profile)
+        (profile-history profile) '())
+  (show-counts graph project profile))
 
 (defun time-at (profile node)
   "How much of the project's time was spent in NODE with all it called, and in its
@@ -204,26 +265,26 @@ own code, as shares."
     (values (/ (float all 1.0) total) (/ (float own 1.0) total))))
 
 (defun set-scope (graph profile node)
-  "Scale the lines to the time spent beneath the definition NODE. When there was
-none, or NODE is not a definition, show the whole project."
+  "Scale the lines to the time spent beneath the definition NODE. When there was none
+since the start, or NODE is not a definition, show the whole project."
   (let ((scope (and node (node-definition node) (or (node-owner node) node))))
-    (when (and scope (zerop (time-at profile scope)))
+    ;; In the view of recent time it may be busy again in a moment.
+    (when (and scope (not (profile-recent profile)) (zerop (time-at profile scope)))
       (setf scope nil))
     (unless (eq scope (profile-scope profile))
       (setf (profile-scope profile) scope)
       (measure graph profile))))
 
-(defun traces-beneath (graph project traces)
-  "TRACES without the frames outside the outermost one in PROJECT, for looking at
-the time that PROJECT spent in a dependency."
-  (let ((find-node (project-node-finder graph project)))
-    (loop for (count . frames) in traces
-          for place = (position-if (lambda (frame)
-                                     (let ((node (funcall find-node frame)))
-                                       (and node (not (cube-p node)))))
-                                   frames :from-end t)
-          when place
-            collect (cons count (subseq frames 0 (1+ place))))))
+(defun traces-beneath (find-node traces)
+  "TRACES without the frames outside the outermost one in the project that FIND-NODE
+is for, to look at the time that this project spent in a dependency."
+  (loop for (count . frames) in traces
+        for place = (position-if (lambda (frame)
+                                   (let ((node (funcall find-node frame)))
+                                     (and node (not (cube-p node)))))
+                                 frames :from-end t)
+        when place
+          collect (cons count (subseq frames 0 (1+ place)))))
 
 (defun edge-heat (profile edge)
   "How strongly to draw EDGE, from 0 for no time to 1 for the busiest line."
@@ -448,3 +509,61 @@ a function that stops the job, and ON-PROGRESS with each result so far."
            (read-result output))
       (when process (uiop:wait-process process))
       (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))
+
+;;; Saved timings
+
+(defparameter *saved-profile-type* "timings")
+
+(defun saved-profile-directory ()
+  (uiop:ensure-directory-pathname (uiop:xdg-data-home "cloud-view")))
+
+(defun saved-profile-file (name)
+  "The file for NAME, which the user typed: a path, or a name in the usual directory."
+  (let ((name (if (uiop:string-suffix-p name (format nil ".~A" *saved-profile-type*))
+                  name
+                  (format nil "~A.~A" name *saved-profile-type*))))
+    (uiop:parse-native-namestring
+     (if (or (find #\/ name) (uiop:string-prefix-p "~" name))
+         (expand-path name)
+         (concatenate 'string (uiop:native-namestring (saved-profile-directory)) name)))))
+
+(defun saved-profile-names ()
+  "Latest first."
+  (let ((files (remove *saved-profile-type*
+                       (uiop:directory-files (saved-profile-directory))
+                       :key #'pathname-type :test-not #'equal)))
+    (mapcar (lambda (file)
+              (let ((name (file-namestring (uiop:native-namestring file))))
+                (subseq name 0 (- (length name) 1 (length *saved-profile-type*)))))
+            (sort files #'> :key (lambda (file) (or (file-write-date file) 0))))))
+
+(defun date-text ()
+  (multiple-value-bind (second minute hour day month year) (get-decoded-time)
+    (format nil "~4,'0D-~2,'0D-~2,'0D ~2,'0D:~2,'0D:~2,'0D" year month day hour minute second)))
+
+(defun save-profile (profile project file)
+  "Write the counts of PROFILE since its start or last reset to FILE."
+  (when (probe-file file)
+    (error "~A exists already. Choose another name." (uiop:native-namestring file)))
+  (let ((start (profile-start profile)) (traces (profile-all-traces profile))
+        (seconds (profile-all-seconds profile)))
+    (ensure-directories-exist file)
+    (with-open-file (out file :direction :output :external-format :utf-8)
+      (with-standard-io-syntax
+        (let ((*print-readably* nil))
+          (prin1 (list :cloud-view-timings 1
+                       :project (project-designator project)
+                       :date (date-text)
+                       :work (profile-work profile)
+                       :seconds (if start (- seconds (counts-seconds start)) seconds)
+                       :traces (if start (traces-since start traces) traces))
+                 out)
+          (terpri out))))))
+
+(defun read-saved-profile (file)
+  (unless (probe-file file)
+    (error "There is no file ~A" (uiop:native-namestring file)))
+  (let ((saved (ignore-errors (read-result file))))
+    (unless (and (consp saved) (eql 1 (ignore-errors (getf saved :cloud-view-timings))))
+      (error "~A has no timings that this version can read" (uiop:native-namestring file)))
+    saved))

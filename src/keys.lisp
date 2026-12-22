@@ -77,6 +77,12 @@
                        (place 2)))))
         (stable-sort (remove-if-not #'rank names) #'< :key #'rank)))))
 
+(defun matching-names (names)
+  "Like MATCHING, for names with capitals. Leaves paths alone."
+  (lambda (text)
+    (unless (path-designator-p text)
+      (remove-if-not (lambda (name) (search text name :test #'char-equal)) names))))
+
 (defun path-candidates (text)
   "Directories, .asd files and .lisp files that complete the path TEXT."
   (ignore-errors
@@ -424,6 +430,34 @@
   (let ((visit (current-visit app)))
     (cond ((app-job app) (stop-job app))
           (visit (remove-profile visit)))))
+
+(defcommand recent-timings ("C-c r") (app)
+  "Show the CPU time of the last few seconds, or all of it"
+  (toggle-recent app))
+
+(defcommand reset-counters ("C-c z") (app)
+  "Count CPU time from zero again, without stopping the program"
+  (reset-timings app))
+
+(defcommand save-counters ("C-x C-s") (app)
+  "Save the timings"
+  (let* ((visit (measured-visit app))
+         (name (substitute-if #\- (lambda (char) (find char "/: "))
+                              (format nil "~A ~A" (project-name (visit-project visit))
+                                      (date-text)))))
+    (read-from-minibuffer app "Save timings as: "
+                          (lambda (text)
+                            (when (string= text "") (error "No name given"))
+                            (save-timings app visit text))
+                          :text name :point (length name))))
+
+(defcommand open-counters ("C-c o") (app)
+  "Open saved timings, with their project"
+  (read-from-minibuffer app "Open timings: "
+                        (lambda (text)
+                          (when (string= text "") (error "There are no saved timings yet"))
+                          (open-timings app text))
+                        :candidates (matching-names (saved-profile-names))))
 
 ;;; Commands: the view
 

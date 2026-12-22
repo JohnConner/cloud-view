@@ -59,6 +59,8 @@ the speed, set `ast-graph::*aim-speed*`.
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
+| `C-c r`, `C-c z` | only recent time or all of it, count from zero |
+| `C-x C-s`, `C-c o` | save timings, open saved ones |
 | `C-g` | cancel |
 | `C-x C-c` | quit |
 
@@ -83,6 +85,16 @@ then hides them. While timings are shown:
 - Opening a dependency shows the time that the project you came from spent in it,
   with lines from the gold cube to what it called. This works during a run too.
   `C-c p` there profiles the dependency by itself instead.
+- `C-c r` switches between all the time so far and only the last five seconds,
+  which shows what a long-running program is doing now. To change how far back
+  it goes, set `ast-graph::*recent-seconds*`.
+- `C-c z` counts from zero again. The program is not stopped or changed. After a
+  run has ended, it clears the timings.
+- `C-x C-s` saves the timings and `C-c o` opens saved ones, with their project.
+  What is saved is all the time since the start or the last `C-c z`. A name goes
+  to `~/.local/share/cloud-view/`, and a path with a `/` goes where it says. Saved
+  timings are shown on the source as it is now, so definitions that have been
+  renamed or removed since then are left out.
 
 `C-c p` asks two questions, and `RET` twice takes the defaults:
 

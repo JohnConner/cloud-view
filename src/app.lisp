@@ -141,13 +141,16 @@
   (find name (app-visits app) :test #'string=
         :key (lambda (visit) (project-name (visit-project visit)))))
 
-(defun visit-designator (app designator &key (after #'identity))
+(defun visit-designator (app designator &key (after #'identity) (then #'identity))
   "Make the project that DESIGNATOR names the primary one on screen.
-What was on screen becomes the first cube of its trail."
+What was on screen becomes the first cube of its trail. Calls AFTER with a new graph
+before it is laid out, and THEN with the visit when it is on screen."
   (let ((known (find-visit app designator)))
     (if known
-        (unless (eq known (current-visit app))
-          (return-to app known))
+        (progn
+          (unless (eq known (current-visit app))
+            (return-to app known))
+          (funcall then known))
         (let ((trail (app-visits app)))
           (load-in-background
            app designator
@@ -163,7 +166,8 @@ What was on screen becomes the first cube of its trail."
                (cond (known (return-to app known))
                      (t (push visit (app-visits app))
                         (setf (app-forward app) '())
-                        (arrive app))))))))))
+                        (arrive app)))
+               (funcall then (current-visit app)))))))))
 
 (defun refresh (app)
   "Read the current project again, keeping the layout."
@@ -217,10 +221,11 @@ What was on screen becomes the first cube of its trail."
   visit
   stop       ; function that stops the profiled Lisp, once there is one
   stopped    ; true when the user has stopped it
-  profile)   ; what VISIT shows of it, once there are samples
+  ;; VISIT shows this as soon as there are samples in its project.
+  (profile (make-profile :live t)))
 
-(defun job-running-p (app profile)
-  (and (app-job app) (eq profile (job-profile (app-job app)))))
+(defun job-shown-p (job)
+  (eq (job-profile job) (visit-profile (job-visit job))))
 
 (defun halt (job)
   "Stop JOB in another thread, because reaching another Lisp can take a while."
@@ -235,12 +240,11 @@ What was on screen becomes the first cube of its trail."
       (when (job-stop job) (halt job))
       (set-live app job nil)
       (say app "Stopped profiling ~A~:[~;. q hides the timings~]"
-           (project-name (visit-project (job-visit job))) (job-profile job)))))
+           (project-name (visit-project (job-visit job))) (job-shown-p job)))))
 
 (defun set-live (app job live)
-  (when (job-profile job)
-    (setf (profile-live (job-profile job)) live)
-    (update-inherited-timings app (job-visit job))))
+  (setf (profile-live (job-profile job)) live)
+  (update-inherited-timings app (job-visit job)))
 
 (defun profile-visit (app visit work place)
   "Run WORK in PLACE and show the time it takes on the lines of VISIT, while it runs."
@@ -248,17 +252,17 @@ What was on screen becomes the first cube of its trail."
   (let* ((project (visit-project visit)) (name (project-name project))
          (job (make-job :visit visit)))
     (setf (app-job app) job
+          (profile-work (job-profile job)) (describe-work work)
           (visit-selected visit) nil)  ; or the lines would show only the time beneath it
     (say app "Compiling ~A to profile it... (C-g stops it)" name)
     (flet ((deliver (result show)
-             (let ((paths (trace-paths (visit-graph visit) project (getf result :traces))))
-               (run-in-viewer app (lambda ()
-                                    (cond ((not (eq job (app-job app)))) ; stopped
-                                          ((or (member visit (app-visits app))
-                                               (member visit (app-forward app)))
-                                           (funcall show app job result paths))
-                                          ;; The user has closed the project.
-                                          (t (stop-job app))))))))
+             (run-in-viewer app (lambda ()
+                                  (cond ((not (eq job (app-job app)))) ; stopped
+                                        ((or (member visit (app-visits app))
+                                             (member visit (app-forward app)))
+                                         (funcall show app job result))
+                                        ;; The user has closed the project.
+                                        (t (stop-job app)))))))
       (bt:make-thread
        (lambda ()
          (deliver (handler-case
@@ -273,35 +277,48 @@ What was on screen becomes the first cube of its trail."
                   #'show-end))
        :name "cloud-view profiler"))))
 
-(defun show-samples (app job result paths)
-  "Show the samples so far. Returns NIL if there are none in this project."
-  (let* ((visit (job-visit job)) (graph (visit-graph visit)))
-    (when paths
-      (unless (job-profile job)
-        (remove-profile visit)
-        (setf (job-profile job) (make-profile :live t)
-              (visit-profile visit) (job-profile job)))
-      (setf (profile-seconds (job-profile job)) (getf result :seconds))
-      (update-profile graph (job-profile job) (getf result :traces) paths)
-      ;; The selection may have had no time to show until now.
-      (set-scope graph (job-profile job) (visit-selected visit))
-      (update-inherited-timings app visit)
-      t)))
+(defun describe-work (work)
+  (etypecase work
+    (null "test suite")
+    (string work)
+    ((eql :watch) "watched")
+    (integer (format nil "watched for ~D s" work))))
 
-(defun show-progress (app job result paths)
-  (let ((new (null (job-profile job))))
-    (when (and (show-samples app job result paths) new)
+(defun show-samples (app job result)
+  "Show the samples so far, once there are any in this project."
+  (let* ((visit (job-visit job)) (profile (job-profile job)))
+    (when (getf result :traces)
+      (add-samples profile (getf result :seconds) (getf result :traces))
+      (unless (job-shown-p job)
+        (when (trace-paths (project-node-finder (visit-graph visit) (visit-project visit))
+                           (getf result :traces))
+          (remove-profile visit)
+          (setf (visit-profile visit) profile)))
+      (when (job-shown-p job) (update-counts app visit)))))
+
+(defun update-counts (app visit)
+  "Show what the profile of VISIT has now, there and in the projects opened from it."
+  (let ((graph (visit-graph visit)) (profile (visit-profile visit)))
+    (show-counts graph (visit-project visit) profile)
+    ;; The selection may have had no time to show until now.
+    (set-scope graph profile (visit-selected visit))
+    (update-inherited-timings app visit)))
+
+(defun show-progress (app job result)
+  (let ((shown (job-shown-p job)))
+    (show-samples app job result)
+    (when (and (job-shown-p job) (not shown))
       (say app "~A is running, and the lines follow it. C-g stops it"
            (project-name (visit-project (job-visit job)))))))
 
-(defun show-end (app job result paths)
+(defun show-end (app job result)
   (let ((name (project-name (visit-project (job-visit job))))
         (failure (getf result :failure)))
     ;; When the Lisp died there are no samples, but we have those from before.
-    (show-samples app job result paths)
+    (show-samples app job result)
     (set-live app job nil)
     (setf (app-job app) nil)
-    (let ((profile (job-profile job)))
+    (let ((profile (and (job-shown-p job) (job-profile job))))
       (cond ((and failure (null profile)) (say app "~A" (clip failure 150)))
             ((null profile)
              (say app "Nothing in ~A ran for long enough to measure. ~
@@ -321,16 +338,15 @@ VISIT's own takes precedence."
                (or (null old) (profile-entry old))
                (not (and (app-job app) (eq visit (job-visit (app-job app))))))
       (let* ((graph (visit-graph visit)) (project (visit-project visit))
-             (traces (traces-beneath (visit-graph parent) (visit-project parent)
-                                     (profile-traces from)))
-             (paths (trace-paths graph project traces))
+             (traces (traces-beneath (profile-finder from) (profile-traces from)))
              (cube (find parent (graph-nodes graph) :key #'node-visit)))
-        (when (and paths cube)
+        (when (and cube (or old (trace-paths (project-node-finder graph project) traces)))
           (unless old
             (setf old (make-profile :entry cube) (visit-profile visit) old))
           (setf (profile-seconds old) (profile-seconds from)
+                (profile-recent old) (profile-recent from)
                 (profile-live old) (profile-live from))
-          (update-profile graph old traces paths)
+          (show-traces graph project old traces)
           (set-scope graph old (visit-selected visit)))))))
 
 (defun update-inherited-timings (app visit)
@@ -350,6 +366,67 @@ VISIT's own takes precedence."
            (* 100.0 (/ (profile-samples profile)
                        (max 1 (profile-samples (visit-profile parent)))))
            (project-name (visit-project visit))))))
+
+;;; Recent time, resetting, saving
+
+(defun measured-visit (app)
+  "The visit whose own profile is on screen: the current one, or in a dependency the
+one that its timings come from. Signals an error when there is none."
+  (let ((visit (find-if-not (lambda (visit)
+                              (and (visit-profile visit) (profile-entry (visit-profile visit))))
+                            (app-visits app))))
+    (unless (and visit (visit-profile visit))
+      (error "There are no timings here. C-c p makes them, and C-c o opens saved ones"))
+    visit))
+
+(defun toggle-recent (app)
+  (let* ((visit (measured-visit app)) (profile (visit-profile visit)))
+    (when (null (profile-history profile))
+      (error "There is only a total of these timings"))
+    (setf (profile-recent profile) (not (profile-recent profile)))
+    (update-counts app visit)
+    (say app "Showing ~:[all the time so far~;only the last ~D seconds~]. C-c r switches"
+         (profile-recent profile) *recent-seconds*)))
+
+(defun reset-timings (app)
+  "Count from zero again. A program that is running goes on."
+  (let* ((job (app-job app))
+         (visit (if (and job (job-shown-p job)) (job-visit job) (measured-visit app)))
+         (profile (visit-profile visit))
+         (name (project-name (visit-project visit))))
+    (cond ((and job (eq job (app-job app)) (job-shown-p job))
+           (reset-counts (visit-graph visit) (visit-project visit) profile)
+           (update-counts app visit)
+           (say app "Counting ~A from zero" name))
+          (t
+           (dolist (other (ldiff (app-visits app) (member visit (app-visits app))))
+             (when (and (visit-profile other) (profile-entry (visit-profile other)))
+               (remove-profile other)))
+           (remove-profile visit)
+           (say app "Cleared the timings of ~A" name)))))
+
+(defun save-timings (app visit name)
+  (let ((file (saved-profile-file name)))
+    (save-profile (visit-profile visit) (visit-project visit) file)
+    (say app "Saved ~A" (uiop:native-namestring file))))
+
+(defun open-timings (app name)
+  "Open the project that saved timings are of, and show them."
+  (let* ((saved (read-saved-profile (saved-profile-file name)))
+         (seconds (getf saved :seconds)))
+    (visit-designator
+     app (getf saved :project)
+     :then (lambda (visit)
+             (when (and (app-job app) (eq visit (job-visit (app-job app)))) (stop-job app))
+             (remove-profile visit)
+             (setf (visit-selected visit) nil)
+             (let ((profile (make-profile :all-traces (getf saved :traces) :all-seconds seconds
+                                          :work (getf saved :work))))
+               (setf (visit-profile visit) profile)
+               (update-counts app visit)
+               (say app "~A, saved ~A (~A): ~,1F s, ~D samples in this code. q hides them"
+                    (project-name (visit-project visit)) (getf saved :date)
+                    (clip (getf saved :work) 40) seconds (profile-samples profile)))))))
 
 ;;; Acting on nodes
 
@@ -372,7 +449,9 @@ VISIT's own takes precedence."
 (defun describe-time (profile node)
   (multiple-value-bind (all own) (time-at profile node)
     (if (zerop all)
-        "no time measured, so the lines show the whole project"
+        (if (profile-recent profile)
+            "no recent time"
+            "no time measured, so the lines show the whole project")
         (format nil "~,1F% of the CPU time, ~,1F% in its own code" (* 100 all) (* 100 own)))))
 
 (defun edit-node (app node)

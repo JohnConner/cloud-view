@@ -15,7 +15,9 @@
 (defvar *job* '())
 (defun job (key) (getf *job* key))
 
-(defvar *traces* (make-hash-table :test 'equal) "Stack -> how often it was seen.")
+(defvar *traces* (make-hash-table :test 'equal)
+  "Stack -> (COUNT . STACK), where COUNT is how often it was seen.")
+(defvar *trace-list* '() "The values of *TRACES*, latest first.")
 (defvar *samples* 0)
 (defvar *seconds* 0)
 (defvar *thread* nil "The thread of a job started with START.")
@@ -68,7 +70,10 @@ Local functions and lambdas count as the definition they are in."
                 (when (and frame (not (equal frame (first frames))))
                   (push frame frames)))))
           trace)
-         (incf (gethash frames *traces* 0))))
+         (let ((trace (or (gethash frames *traces*)
+                          (first (push (setf (gethash frames *traces*) (cons 0 frames))
+                                       *trace-list*)))))
+           (incf (car trace)))))
      sb-sprof::*samples*)
     (sb-sprof:reset)))
 
@@ -202,9 +207,9 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
 ;;; Entry points
 
 (defun result (&key failure (runs 0))
+  "What to write. Later results have the same traces in the same places, and more."
   (list :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
-        :traces (loop for frames being the hash-keys of *traces* using (hash-value count)
-                      collect (cons count frames))))
+        :traces (reverse *trace-list*)))
 
 (defun write-result (result file)
   "Write to another file first, so that the viewer never sees half a result."
@@ -219,7 +224,7 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
   "Do the job and write its result."
   (setf *job* (with-open-file (in job-file :external-format :utf-8)
                 (with-standard-io-syntax (read in)))
-        *samples* 0 *seconds* 0)
+        *samples* 0 *seconds* 0 *trace-list* '())
   (clrhash *traces*)
   (let* ((runs 0)
          (failure (handler-case
