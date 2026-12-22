@@ -6,26 +6,34 @@
 (defstruct marks
   key      ; the key that shows and hides them
   title
-  (nodes (make-hash-table :test 'eq)) ; node -> (COLOR . number on its label or NIL)
+  ;; Node -> (COLOR NUMBER LOOK). The number is for the label, or NIL. LOOK is NIL to stand
+  ;; out, :DIM to fade but keep the label, or :PLAIN to look as if nothing was marked.
+  (nodes (make-hash-table :test 'eq))
   (order '())   ; the nodes in the order to go through them
   (edges '())
   (legend '())  ; list of (COLOR LABEL)
+  (describe (constantly nil)) ; function from a node to a line about it, or NIL
   again)        ; function that makes them again for a VISIT with a new graph, or NIL
 
 (defun mark-node (marks node color &optional number)
   (unless (gethash node (marks-nodes marks))
     (setf (marks-order marks) (append (marks-order marks) (list node))))
-  (setf (gethash node (marks-nodes marks)) (cons color number)))
+  (setf (gethash node (marks-nodes marks)) (list color number)))
 
-(defun mark-nodes (marks nodes color &optional (ordered t))
+(defun mark-nodes (marks nodes color &optional (ordered t) look)
   "Mark NODES, and unless ORDERED is NIL go through them after those before."
-  (dolist (node nodes) (setf (gethash node (marks-nodes marks)) (list color)))
+  (dolist (node nodes) (setf (gethash node (marks-nodes marks)) (list color nil look)))
   (when ordered (setf (marks-order marks) (append (marks-order marks) nodes))))
 
 (defun marked-p (visit node)
   "The mark of NODE, or of the definition it is a piece of."
   (let ((marks (visit-marks visit)))
     (and marks (gethash (definition-of node) (marks-nodes marks)))))
+
+(defun describe-mark (visit node)
+  "What there is to say about NODE, or NIL."
+  (let ((marks (visit-marks visit)))
+    (and marks (funcall (marks-describe marks) (definition-of node)))))
 
 (defun show-marks (app visit marks)
   "Show MARKS in VISIT, and all the project if a circle hides some of them."

@@ -568,8 +568,9 @@ one that its timings come from. Signals an error when there is none."
         (set-scope (visit-graph visit) (visit-profile visit) node))
       (follow-selection app)
       (when node
-        (say app "~A~@[  ~A~]~@[  ~A~]" (node-label node)
+        (say app "~A~@[  ~A~]~@[  ~A~]~@[  ~A~]" (node-label node)
              (and (node-file node) (node-place node))
+             (describe-mark visit node)
              (and (visit-profile visit) (node-definition node)
                   (describe-time (visit-profile visit) (or (node-owner node) node))))))))
 

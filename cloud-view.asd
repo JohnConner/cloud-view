@@ -34,6 +34,7 @@
                (:file "path")
                (:file "classes")
                (:file "unused")
+               (:file "coverage")
                (:file "help")
                (:file "listen")
                (:file "changes")

@@ -179,6 +179,7 @@ page with all of them, in your web browser.
 | `p` | show how the selection reaches another definition, or hide that |
 | `u` | mark what nothing refers to, or hide that |
 | `d` | mark what was added or edited since a commit, or hide that |
+| `r` | run the tests and dim what they never reach, or hide that |
 | `t` | show the calls of a function in a running Lisp, or stop that |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
@@ -280,10 +281,24 @@ Times come from sampling every 2 ms, so quick runs show little. Sampling pauses
 for a moment at each update. Functions that the compiler inlined count as part of
 their caller. Macros take no time when the program runs.
 
+### What the tests reach
+
+`r` runs the project's test suite in a new Lisp and dims the functions and methods that
+it never reached. Those that ran are green, or yellow if only a part of their
+expressions did. `C-n` and `C-p` go through the ones that were missed, and a
+selected definition says how much of it ran. `r` again hides this. Instead of the test
+suite you can type an expression, which is evaluated once.
+
+For this, SBCL's `sb-cover` compiles the project so that it keeps track of what
+runs. The compiled files stay apart from all others. Classes and variables keep their
+usual colors, because there is nothing in them to run, and macros do unless the
+tests have used one. A function that was inlined into the tests themselves counts as
+missed. If a test fails, what was reached until then is shown, with the error.
+
 ### Running a project under another account
 
 `C-c u` sets the user account that a new Lisp compiles and runs this project
-under. It is off to begin with, so a project runs under your own account. The
+under, for `C-c p`, `r` and `C-c e`. It is off to begin with, so a project runs under your own account. The
 setting is in `CAST.sexp` next to the project's `.asd` file:
 
     (:PROFILE-USER "cloudview")
@@ -363,6 +378,7 @@ Code runs only when you ask for it, and never in the viewer's own Lisp:
 | When | What runs | Where |
 |---|---|---|
 | `C-c p`, new Lisp | the project, its dependencies, their `.asd` files, and the tests or expression | a new process, under your account or the one set with `C-c u` |
+| `r` | the project, its dependencies, their `.asd` files, and the tests or expression | the same |
 | `C-c e` | the `.asd` files of the project and its dependencies | the same |
 | `C-c p`, running Lisp | what `C-c p` runs in a new Lisp | that Lisp, under its account |
 | Control-click on a variable | `src/value-printer.lisp`, and the program's `print-object` methods | that Lisp, under its account |
@@ -383,6 +399,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
 - `src/emacs.lisp` opens frames, `src/listen.lisp` shows what Emacs asks for, and `src/help.lisp` writes and opens the help page
 - `src/compare.lisp` compares two profiles
+- `src/coverage.lisp` marks what the tests reach
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
 - `src/check.lisp` corrects the view, and `src/asdf-facts.lisp` is the part that asks

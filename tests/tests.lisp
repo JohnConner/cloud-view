@@ -652,6 +652,59 @@ waits for a report that passes a test, and the file whose absence ends the trace
     (is (not (ast-graph::valid-call-p '(1 0 "main" :returned (1) () 0.1 nil))))
     (is (not (ast-graph::valid-call-p '(1 0 "main" :returned ("1" . "2") () 0.1 nil))))))
 
+(test what-an-expression-reaches
+  (call-with-source
+   (lambda (project)
+     (let* ((result (ast-graph::run-job project '(:coverage "(outer -1)") :new #'identity))
+            (coverage (ast-graph::match-coverage project (getf result :coverage) "It"))
+            (graph (build-graph project '()))
+            (reach (ast-graph::reach-of-nodes coverage graph)))
+       (is (null (getf result :failure)))
+       (flet ((reach (label) (gethash (node graph label) reach)))
+         (is (< 0 (reach "outer") 1) "Only one branch ran")
+         (is (eql 1 (reach "wrapped")))
+         (is (eql 0 (reach "never")))
+         (is (eql 1 (reach "size")))
+         (is (eql 1 (reach "size symbol")))
+         (is (eql 0 (reach "size string")))
+         ;; It ran, but only when the file was loaded.
+         (is (eq :unknown (reach "*value*"))))
+       (let* ((app (app-at project)) (visit (first (app-visits app)))
+              (marks (ast-graph::coverage-marks coverage visit)))
+         (ast-graph::show-marks app visit marks)
+         (is (search "It reached 4 of 6 functions" (ast-graph::marks-title marks)))
+         (press app "C-n")
+         (is (string= "never" (node-label (selected app))))
+         (is (search "never reached" (app-message app)))
+         (press app "C-n")
+         (is (string= "size string" (node-label (selected app))))
+         (press app "r")
+         (is (null (ast-graph::visit-marks visit))))))
+   "(progn (defun never () (list 1)))
+(macrolet ((one () 1)) (defun wrapped () (list (one))))
+(defgeneric size (x))
+(defmethod size ((x symbol)) (list x))
+(defmethod size ((x string)) (list x))
+(defvar *value* (list 1))
+(defun outer (x) (if (minusp x) (list (wrapped) (size 'a)) (never)))"))
+
+(test what-a-test-suite-reaches
+  ;; ALEXANDRIA has been compiled as usual, too. That one must not run instead.
+  (let* ((project (load-project "alexandria"))
+         (result (ast-graph::run-job project '(:coverage nil) :new #'identity))
+         (coverage (ast-graph::match-coverage project (getf result :coverage) "Tests")))
+    (is (null (getf result :failure)))
+    (is (eql 1 (ast-graph::reached coverage (definition project "median"))))))
+
+(test coverage-in-the-window
+  (let* ((app (app-at (outer))))
+    (press app "r")
+    (is (search "is reached in" (ast-graph::minibuffer-prompt (app-minibuffer app))))
+    (press app "C-g")
+    (is (not (ast-graph::valid-coverage-p '(("a.lisp" ((1 . 2) 3 1))))))
+    (is (not (ast-graph::valid-coverage-p '(("a.lisp" ((1) 1 3))))))
+    (is (ast-graph::valid-coverage-p '(("a.lisp" ((1 2) 3 1)))))))
+
 (test popup-of-a-value
   (let* ((app (app-at (outer)))
          (graph (ast-graph::visit-graph (first (app-visits app))))

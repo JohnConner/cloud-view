@@ -24,6 +24,7 @@
   "The same for memory, where COUNT is how many bytes were allocated.")
 (defvar *memory-list* '())
 (defvar *memory-notes* 0 "How many samples that comes from.")
+(defvar *coverage* '())
 (defvar *samples* 0)
 (defvar *seconds* 0)
 (defvar *facts* '() "What ASDF knows about the project.")
@@ -345,6 +346,11 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
   (cloud-view-facts::define (job :system))
   (note-facts))
 
+(defun call-to-compile (function)
+  (if (job :coverage)
+      (call-with-coverage function)
+      (call-with-debug-information function)))
+
 (defun load-project ()
   (find-everything)
   (handler-bind ((error #'continue-if-constant-changed))
@@ -355,16 +361,23 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
           (call-with-own-cache
            system
            (lambda ()
-             (call-with-debug-information
+             (call-to-compile
               ;; A running Lisp may have the project loaded already, compiled
               ;; without debug information.
               (lambda () (asdf:load-system system :force (and (job :attached)
                                                               (list system))))))))
-        (call-with-debug-information (lambda () (mapc #'load (job :files))))))
+        (call-to-compile (lambda ()
+                           (mapc (if (job :coverage) #'compile-and-load #'load)
+                                 (job :files))))))
   (note-facts)
   (write-result (result) (job :live)))
 
 ;;; Work to sample
+
+(defun test-system ()
+  "With the same cache as before. Otherwise ASDF would think that the project is not
+compiled yet, and load it once more, compiled as usual."
+  (call-with-own-cache (job :system) (lambda () (asdf:test-system (job :system)))))
 
 (defun run-tests ()
   "Run the test suite, sampling only the tests and not compiling and loading them."
@@ -378,7 +391,7 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
                 (progn (setf testing t)
                        (unwind-protect (call-sampled next)
                          (setf testing nil))))))
-    (unwind-protect (progn (asdf:test-system (job :system)) 1)
+    (unwind-protect (progn (test-system) 1)
       (remove-method #'asdf:perform method)
       (remprop 'asdf:test-op 'around))))
 
@@ -397,8 +410,64 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
                           while (< (get-internal-real-time) end))))
     runs))
 
+;;; Test coverage. SB-COVER has the compiler mark each expression when it runs.
+
+(defun call-with-coverage (function)
+  "Have files that are compiled in FUNCTION keep track of what runs."
+  (require :sb-cover)
+  (let ((quality (find-symbol "STORE-COVERAGE-DATA" "SB-COVER")))
+    (proclaim `(optimize (,quality 3)))
+    (unwind-protect (funcall function)
+      (proclaim `(optimize (,quality 0))))))
+
+(defun compile-and-load (file)
+  (load (compile-file file :output-file (merge-pathnames "compiled.fasl" (job :output)))))
+
+(defparameter *path-depth* 6 "How deep a definition can be inside other forms.")
+
+(defun coverage ()
+  "What has run since the last reset: ((FILE (PATH ALL RAN)...)...). A PATH like (4 2) is
+the second subform, from 0, of toplevel form 4. ALL and RAN count the expressions in it."
+  (loop for (file . records) in (funcall (find-symbol "SAVE-COVERAGE" "SB-COVER"))
+        for counts = (make-hash-table :test 'equal)
+        do (flet ((note (path ran)
+                    ;; Innermost first. :THEN and :ELSE say which way a test went.
+                    (unless (keywordp (first path))
+                      (let* ((path (reverse path))
+                             (path (subseq path 0 (min *path-depth* (length path))))
+                             (count (or (gethash path counts)
+                                        (setf (gethash path counts) (list 0 0)))))
+                        (incf (first count))
+                        (when ran (incf (second count)))))))
+             (if (vectorp (first records)) ; newer versions: paths, and a bit for each
+                 (map nil (lambda (path bit) (note path (eql bit 1)))
+                      (first records) (rest records))
+                 (loop for (path . mark) in records do (note path (eq mark t)))))
+        collect (cons (uiop:native-namestring (or (probe-file file) file))
+                      (loop for path being the hash-keys of counts using (hash-value count)
+                            collect (cons path count)))))
+
+(defun find-coverage ()
+  "Run the tests or the expression, and note what they reach."
+  (let ((finished nil))
+    ;; Some test suites end the Lisp when they are done.
+    (push (lambda ()
+            (unless finished
+              (write-result (list* :coverage (coverage) (result)) (job :output))))
+          sb-ext:*exit-hooks*)
+    ;; Loading the project ran code, too.
+    (funcall (find-symbol "RESET-COVERAGE" "SB-COVER"))
+    (unwind-protect
+         (if (job :expression)
+             (let ((*package* (or (find-package (job :package)) (find-package :cl-user))))
+               (eval (read-from-string (job :expression))))
+             (test-system))
+      (setf *coverage* (coverage)))
+    (setf finished t)))
+
 (defun run-work ()
-  (cond ((job :watch)
+  (cond ((job :coverage) (find-coverage) 1)
+        ((job :watch)
          (call-sampled (lambda ()
                          (if (eq t (job :watch)) (loop (sleep 60)) (sleep (job :watch)))))
          1)
@@ -411,7 +480,8 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
   "What to write. Later results have the same traces in the same places, and more."
   (list :facts *facts* :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
         :traces (reverse *trace-list*)
-        :memory (reverse *memory-list*) :memory-samples *memory-notes*))
+        :memory (reverse *memory-list*) :memory-samples *memory-notes*
+        :coverage *coverage*))
 
 (defun write-result (result file)
   "Write to another file first, so that the viewer never sees half a result."
@@ -437,7 +507,7 @@ it can close this. That also happens when the viewer itself is gone."
   (setf *job* (with-open-file (in job-file :external-format :utf-8)
                 (with-standard-io-syntax (read in)))
         *samples* 0 *seconds* 0 *trace-list* '() *facts* '()
-        *memory-list* '() *memory-notes* 0)
+        *memory-list* '() *memory-notes* 0 *coverage* '())
   (clrhash *traces*)
   (clrhash *memory*)
   (when (job :user) (stop-with-input))

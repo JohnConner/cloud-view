@@ -112,23 +112,17 @@ it has the system already."
 
 (setf *command-group* "Moving between projects")
 
-(defcommand check-project ("C-c e") (app)
-  "Evaluate the .asd file in a separate Lisp, and correct the view"
-  (let* ((visit (or (current-visit app) (error "Open a project first")))
-         (project (visit-project visit))
-         (system (or (visit-system visit)
-                     (error "~A has no .asd file to evaluate" (project-name project))))
-         (user (profile-user project))
-         (token (lambda ()))) ; until there is a way to stop it
-    (when (app-checking app) (error "A check is running already. C-g stops it"))
+(defun run-apart (app project work then)
+  "Do WORK, as for RUN-JOB, in a new Lisp. Calls THEN with its result in the event loop,
+unless the user stops it before."
+  (let ((token (lambda ()))) ; until there is a way to stop it
+    (when (app-checking app) (error "Another Lisp is at work already. C-g stops it"))
     (setf (app-checking app) token)
-    (say app "Evaluating ~A in a separate Lisp~@[ as ~A~]... (C-g stops it)"
-         (file-namestring (system-asd system)) user)
     (flet ((current-p () (eq token (app-checking app))))
       (bt:make-thread
        (lambda ()
          (let ((result (handler-case
-                           (run-job project :check :new
+                           (run-job project work :new
                                     (lambda (stop)
                                       (run-in-viewer
                                        app (lambda ()
@@ -138,23 +132,37 @@ it has the system already."
                                                  (ignore-errors (funcall stop)))))))
                          (error (condition)
                            (list :failure (princ-to-string condition))))))
-           (run-in-viewer
-            app
-            (lambda ()
-              (when (current-p)
-                (setf (app-checking app) nil)
-                (cond ((getf result :failure)
-                       (say app "~A" (clip (substitute #\Space #\Newline (getf result :failure))
-                                           150)))
-                      (t
-                       (note-facts (getf result :facts) (describe-lisp :new))
-                       (cond ((not (known-visit-p app visit)))
-                             ((system-facts (visit-system visit))
-                              (setf (project-checked (visit-project visit)) nil)
-                              (correct-visit app visit))
-                             (t (say app "That Lisp found ~A in another place"
-                                     (project-name project)))))))))))
-       :name "cloud-view check"))))
+           (run-in-viewer app (lambda ()
+                                (when (current-p)
+                                  (setf (app-checking app) nil)
+                                  (funcall then result))))))
+       :name "cloud-view separate Lisp"))))
+
+(defun failure-text (result)
+  "Why the run that gave RESULT failed, on one line, or NIL."
+  (let ((failure (getf result :failure)))
+    (and failure (substitute #\Space #\Newline failure))))
+
+(defcommand check-project ("C-c e") (app)
+  "Evaluate the .asd file in a separate Lisp, and correct the view"
+  (let* ((visit (or (current-visit app) (error "Open a project first")))
+         (project (visit-project visit))
+         (system (or (visit-system visit)
+                     (error "~A has no .asd file to evaluate" (project-name project))))
+         (user (profile-user project)))
+    (run-apart app project :check
+               (lambda (result)
+                 (cond ((failure-text result) (say app "~A" (clip (failure-text result) 150)))
+                       (t
+                        (note-facts (getf result :facts) (describe-lisp :new))
+                        (cond ((not (known-visit-p app visit)))
+                              ((system-facts (visit-system visit))
+                               (setf (project-checked (visit-project visit)) nil)
+                               (correct-visit app visit))
+                              (t (say app "That Lisp found ~A in another place"
+                                      (project-name project))))))))
+    (say app "Evaluating ~A in a separate Lisp~@[ as ~A~]... (C-g stops it)"
+         (file-namestring (system-asd system)) user)))
 
 (defun doubt-text (app)
   "What to warn about in the current view, or NIL."

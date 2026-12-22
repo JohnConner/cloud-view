@@ -508,6 +508,8 @@ can be found."
      (etypecase work
        (null '())
        ((eql :check) (list :check t))
+       ((cons (eql :coverage)) ; and an expression, or NIL for the tests
+        (list :coverage t :expression (second work)))
        (integer (list :watch work))
        ((eql :watch) (list :watch t))
        (string (list :expression work)))
@@ -525,12 +527,13 @@ can be found."
                  ;; systems, and a new Lisp not where the user opened one.
                  :registry (and (eq place :new) (system-directories system))
                  ;; Another account has a home of its own for these.
-                 :cache (if user
-                            (format nil "~A/" (substitute #\- #\/ (system-name system)))
-                            (uiop:native-namestring
-                             (merge-pathnames
-                              (format nil "~A/" (substitute #\- #\/ (system-name system)))
-                              (profile-directory))))))
+                 :cache (let ((name (format nil "~A~:[~;-coverage~]/"
+                                            (substitute #\- #\/ (system-name system))
+                                            (consp work))))
+                          (if user
+                              name
+                              (uiop:native-namestring
+                               (merge-pathnames name (profile-directory)))))))
          (list :files (mapcar #'uiop:native-namestring (project-files project)))))))
 
 (defun last-lines (file)
@@ -687,8 +690,9 @@ the original may be out of reach of the other account."
 
 (defun run-job (project work place on-start &optional (on-progress #'identity))
   "Profile PROJECT and return the runner's result. WORK is NIL for the test suite,
-a string to evaluate, :CHECK to only evaluate the .asd file, a number of seconds to watch what the Lisp does by itself, or
-:WATCH to do that until stopped. PLACE is :NEW, :EMACS or a port. Calls ON-START with
+a string to evaluate, :CHECK to only evaluate the .asd file, (:COVERAGE STRING-OR-NIL) to
+find out what that evaluation or the test suite reaches, a number of seconds to watch what
+the Lisp does by itself, or :WATCH to do that until stopped. PLACE is :NEW, :EMACS or a port. Calls ON-START with
 a function that stops the job, and ON-PROGRESS with each result so far."
   (let* ((user (and (eq place :new) (profile-user project)))
          (directory (if user
