@@ -164,6 +164,7 @@ page with all of them, in your web browser.
 | `C-c u` | choose the user account to profile this project under |
 | `C-c r`, `C-c z` | only recent time or all of it, count from zero |
 | `C-x C-s`, `C-c o` | save timings, open saved ones |
+| `C-c c` | compare with earlier timings, or stop comparing |
 | `C-g` | cancel |
 | `C-x C-c` | quit |
 
@@ -198,6 +199,13 @@ then hides them. While timings are shown:
   to `~/.local/share/cloud-view/`, and a path with a `/` goes where it says. Saved
   timings are shown on the source as it is now, so definitions that have been
   renamed or removed since then are left out.
+- `C-c c` compares the timings with earlier ones, to see if a change helped. Choose
+  the earlier ones among those saved, or both when none are on screen. Lines are blue
+  where the later run is faster and orange where it is slower, and thicker the larger
+  the change. Thin gray ones changed by no more than sampling varies by itself. The
+  percentages are of the earlier run. When both ran the same tests or expression to
+  the end, the times of one run are compared. Otherwise, only how each run divided its
+  time can be, and the legend says so. `C-c c` again shows the plain timings.
 
 `C-c p` asks two questions, and `RET` twice takes the defaults:
 
@@ -324,6 +332,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/keys.lisp` has the commands, chords and minibuffer
 - `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
 - `src/emacs.lisp` opens frames, `src/listen.lisp` shows what Emacs asks for, and `src/help.lisp` writes and opens the help page
+- `src/compare.lisp` compares two profiles
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
 - `src/check.lisp` corrects the view, and `src/asdf-facts.lisp` is the part that asks

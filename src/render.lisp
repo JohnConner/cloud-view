@@ -198,7 +198,7 @@ With a PROFILE, see DRAW-TIMINGS."
                              collect (cons heat edge))
                      #'< :key #'car)))
     (loop for (heat . edge) in edges
-          do (multiple-value-bind (r g b alpha width) (heat-style heat)
+          do (multiple-value-bind (r g b alpha width) (line-style profile edge heat)
                (gl:line-width width)
                (gl:begin :lines)
                (gl:color r g b alpha)
@@ -239,7 +239,7 @@ what is not marked, when something is."
                      (if (and mark (null (node-owner node))) (first mark) (node-color node))
                    (gl:color r g b (cond (marks (if mark 1.0 0.25))
                                          ((and profile (node-definition node)
-                                               (null (gethash node (profile-nodes profile))))
+                                               (not (ran-p profile node)))
                                           0.3)
                                          (t 1.0)))))
                (gl:vertex (node-x node) (node-y node) (node-z node)))
@@ -433,7 +433,7 @@ what is not marked, when something is."
                ((or (cube-p node) (eq :project (node-kind node))) 3)))
         ;; The busiest code is what a profile is for.
         ((and (visit-profile (current-visit app)) (node-definition node)
-              (> (node-share app node) 0.03))
+              (> (abs (node-share app node)) 0.03))
          1.5)
         (t (case (node-kind node)
              (:trail 1) (:project 2) (:dependency 3) (:package 4) (:file 5)
@@ -444,9 +444,15 @@ what is not marked, when something is."
              (t 6)))))
 
 (defun node-share (app node)
-  "The share of the profiled time spent in NODE, or 0."
-  (let ((profile (visit-profile (current-visit app))))
-    (if profile (gethash node (profile-nodes profile) 0.0) 0.0)))
+  "The share of the profiled time spent in NODE, or 0. In a comparison, how much that
+changed."
+  (let* ((profile (visit-profile (current-visit app)))
+         (comparison (and profile (profile-comparison profile))))
+    (cond (comparison
+           (let ((change (gethash node (comparison-nodes comparison))))
+             (if (and change (change-clear change)) (change-size change) 0.0)))
+          (profile (gethash node (profile-nodes profile) 0.0))
+          (t 0.0))))
 
 (defun draw-labels (app)
   "Name as many nodes as fit without names covering each other."
@@ -465,9 +471,13 @@ what is not marked, when something is."
     (loop for (rank depth node x y) in wanted
           while (< drawn 90)
           do (let* ((number (rest (marked-p (current-visit app) node)))
-                    (label (format nil "~@[~D. ~]~A~@[ ~D%~]" number (node-label node)
-                                   (and (plusp (node-share app node))
-                                        (round (* 100 (node-share app node))))))
+                    (label (format nil "~@[~D. ~]~A~@[ ~A%~]" number (node-label node)
+                                   (let ((share (round (* 100 (node-share app node)))))
+                                     (cond ((zerop (node-share app node)) nil)
+                                           ((profile-comparison
+                                             (visit-profile (current-visit app)))
+                                            (format nil "~@D" share))
+                                           (t share)))))
                     (width (text-width font label))
                     (height (font-cell-height font))
                     (offset (if (cube-p node)
@@ -509,7 +519,9 @@ what is not marked, when something is."
             (gl:vertex (+ x (* radius (cos angle))) (+ y (* radius (sin angle))))))
         (gl:end)))))
 
-(defun describe-share (share profile)
+(defun describe-share (node share profile)
+  (when (and profile (profile-comparison profile))
+    (return-from describe-share (describe-change (profile-comparison profile) node)))
   (and (plusp share)
        (format nil "~,1F% of the CPU time~@[ in ~A~]" (* 100 share)
                (and (profile-scope profile) (node-label (profile-scope profile))))))
@@ -532,7 +544,7 @@ what is not marked, when something is."
        (dependency
         (list (dependency-name dependency)
               (format nil "used by ~D definition~:P" (length (dependency-users dependency)))
-              (describe-share share profile)
+              (describe-share node share profile)
               (ecase (dependency-status dependency)
                 (:openable "click: open it here")
                 (:builtin "part of the Lisp system")
@@ -543,7 +555,7 @@ what is not marked, when something is."
                       (or (head-name (definition-cst definition)) "form")
                       (definition-package definition))
               (node-place node)
-              (describe-share share profile)
+              (describe-share node share profile)
               (if (or (null profile) (eq node selected))
                   "click: edit in Emacs"
                   "click: time beneath it, twice: edit in Emacs")
@@ -589,6 +601,8 @@ what is not marked, when something is."
 
 (defun draw-timing-legend (app profile y)
   "What the lines stand for, from no time to the busiest one."
+  (when (profile-comparison profile)
+    (return-from draw-timing-legend (draw-comparison-legend app profile y)))
   (let ((font (app-font app)))
     (draw-text font (format nil "~:[~;Running, ~]~:[~;last ~]~,1F s, ~D samples"
                             (profile-live profile) (profile-recent profile)
@@ -603,6 +617,20 @@ what is not marked, when something is."
                (draw-box 11 (+ top 8 (/ width -2)) 40 width (list r g b) alpha)
                (draw-text font (format nil "~,1F%" (* 100 part (profile-highest profile)))
                           60 top *dim-text*)))))
+
+(defun draw-comparison-legend (app profile y)
+  (let ((font (app-font app)) (comparison (profile-comparison profile)))
+    (draw-text font (describe-whole-change profile) 11 (- y 40) *text*)
+    (draw-text font (format nil "Changes since ~A, in % of ~:[the time~;that run~]~@[, beneath ~A~]"
+                            (comparison-date comparison) (comparison-per-run comparison)
+                            (and (profile-scope profile) (node-label (profile-scope profile))))
+               11 (- y 20) *dim-text*)
+    (loop for (label color width) in (list (list "slower" *slower-color* 5)
+                                           (list "faster" *faster-color* 5)
+                                           (list "no clear change" *same-color* 1))
+          for top from y by 18
+          do (draw-box 11 (+ top 8 (/ width -2)) 40 width color)
+             (draw-text font label 60 top *dim-text*))))
 
 (defun draw-matches (app mini)
   "The candidates, above the minibuffer."

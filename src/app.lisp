@@ -388,6 +388,9 @@ before it is laid out, and THEN with the visit when it is on screen."
   (let ((name (project-name (visit-project (job-visit job))))
         (failure (getf result :failure)))
     (take-facts app job result)
+    ;; Watching a program says nothing about how much work it did.
+    (unless (or failure (uiop:string-prefix-p "watched" (profile-work (job-profile job))))
+      (setf (profile-runs (job-profile job)) (getf result :runs)))
     ;; When the Lisp died there are no samples, but we have those from before.
     (show-samples app job result)
     (set-live app job nil)
@@ -417,6 +420,7 @@ VISIT's own takes precedence."
         (when (and cube (or old (trace-paths (project-node-finder graph project) traces)))
           (unless old
             (setf old (make-profile :entry cube) (visit-profile visit) old))
+          (inherit-comparison old from)
           (setf (profile-seconds old) (profile-seconds from)
                 (profile-recent old) (profile-recent from)
                 (profile-live old) (profile-live from))
@@ -484,8 +488,8 @@ one that its timings come from. Signals an error when there is none."
     (save-profile (visit-profile visit) (visit-project visit) file)
     (say app "Saved ~A" (uiop:native-namestring file))))
 
-(defun open-timings (app name)
-  "Open the project that saved timings are of, and show them."
+(defun open-timings (app name &key (then #'identity))
+  "Open the project that saved timings are of, show them, and call THEN with the visit."
   (let* ((saved (read-saved-profile (saved-profile-file name)))
          (seconds (getf saved :seconds)))
     (visit-designator
@@ -495,12 +499,35 @@ one that its timings come from. Signals an error when there is none."
              (remove-profile visit)
              (setf (visit-selected visit) nil)
              (let ((profile (make-profile :all-traces (getf saved :traces) :all-seconds seconds
-                                          :work (getf saved :work))))
+                                          :work (getf saved :work)
+                                          :runs (getf saved :runs))))
                (setf (visit-profile visit) profile)
                (update-counts app visit)
                (say app "~A, saved ~A (~A): ~,1F s, ~D samples in this code. q hides them"
                     (project-name (visit-project visit)) (getf saved :date)
-                    (clip (getf saved :work) 40) seconds (profile-samples profile)))))))
+                    (clip (getf saved :work) 40) seconds (profile-samples profile)))
+             (funcall then visit)))))
+
+(defun compare-timings (app visit name)
+  "Compare the timings of VISIT with the earlier ones saved as NAME."
+  (let* ((saved (read-saved-profile (saved-profile-file name)))
+         (project (visit-project visit)) (profile (visit-profile visit)))
+    (unless (equal (getf saved :project) (project-designator project))
+      (error "Those timings are of ~A, and these of ~A" (getf saved :project)
+             (project-name project)))
+    (compare-profile (visit-graph visit) project profile saved)
+    (update-counts app visit)
+    (say app "~A.~{ ~A~^,~}. C-c c shows the plain timings" (describe-whole-change profile)
+         (or (loop for (node . change) in (largest-changes (profile-comparison profile) 3)
+                   collect (format nil "~A ~,1F% to ~,1F%" (node-label node)
+                                   (* 100 (change-before change)) (* 100 (change-now change))))
+             (list "No definition clearly changed")))))
+
+(defun stop-comparing (app visit)
+  (setf (profile-comparison (visit-profile visit)) nil)
+  (clrhash (profile-shown (visit-profile visit)))
+  (update-counts app visit)
+  (say app "Showing only the later timings"))
 
 ;;; Acting on nodes
 
@@ -522,6 +549,9 @@ one that its timings come from. Signals an error when there is none."
                   (describe-time (visit-profile visit) (or (node-owner node) node))))))))
 
 (defun describe-time (profile node)
+  (when (profile-comparison profile)
+    (return-from describe-time (or (describe-change (profile-comparison profile) node)
+                                   "no time measured in either")))
   (multiple-value-bind (all own) (time-at profile node)
     (if (zerop all)
         (if (profile-recent profile)

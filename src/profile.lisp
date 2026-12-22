@@ -16,6 +16,8 @@ With a SCOPE they are of the time spent beneath that definition."
   (history '())                        ; COUNTS from the last few seconds, latest first
   (recent nil)                         ; true to show only the last few seconds
   (work "")                            ; what ran, as the user typed it
+  (runs nil)                           ; how often it ran, once that is known
+  (comparison nil)                     ; the COMPARISON with an earlier profile
   ;; What is shown
   (traces '())
   (paths '())                          ; the same as nodes: (COUNT . NODES), outermost first
@@ -158,17 +160,16 @@ that FIND-NODE is for are left out."
         (dolist (branch (cddr root)) (walk branch '())))
       paths)))
 
-(defun measure (graph profile)
-  "Work out the shares of PROFILE from its paths, for its scope."
-  (let ((edges (profile-edges profile)) (nodes (profile-nodes profile))
+(defun count-samples (graph profile paths)
+  "How many samples of PATHS are in each edge and in each node, as two tables, and how
+many there are, all within the scope of PROFILE."
+  (let ((edges (make-hash-table :test 'eq)) (nodes (make-hash-table :test 'eq))
         (scope (profile-scope profile))
         (entries (make-hash-table :test 'eq))
         (total 0))
     (unless (profile-index profile)
       (setf (profile-index profile) (index-edges graph)))
-    (clrhash edges)
-    (clrhash nodes)
-    (loop for (count . whole) in (profile-paths profile)
+    (loop for (count . whole) in paths
           for path = (if scope (member scope whole) whole)
           when path
             do (let ((seen-edges '()))
@@ -189,13 +190,22 @@ that FIND-NODE is for are left out."
                    (incf (gethash node nodes 0) count))
                  (dolist (edge seen-edges)
                    (incf (gethash edge edges 0) count))))
-    (flet ((shares (table)
-             (loop for key being the hash-keys of table using (hash-value count)
+    (values edges nodes total)))
+
+(defun measure (graph profile)
+  "Work out the shares of PROFILE from its paths, for its scope."
+  (multiple-value-bind (edges nodes total)
+      (count-samples graph profile (profile-paths profile))
+    (when (profile-comparison profile) (measure-comparison graph profile edges nodes))
+    (flet ((shares (counts table)
+             (clrhash table)
+             (loop for key being the hash-keys of counts using (hash-value count)
                    do (setf (gethash key table) (/ (float count 1.0) total)))))
-      (shares nodes)
-      (shares edges))
+      (shares nodes (profile-nodes profile))
+      (shares edges (profile-edges profile)))
     (setf (profile-samples profile) (reduce #'+ (profile-paths profile) :key #'car)
-          (profile-highest profile) (loop for share being the hash-values of edges
+          (profile-highest profile) (loop for share being the hash-values
+                                            of (profile-edges profile)
                                           maximize share into highest
                                           finally (return (or highest 0.0))))
     profile))
@@ -206,6 +216,12 @@ that FIND-NODE is for are left out."
     (setf (profile-finder profile) (project-node-finder graph project)))
   (setf (profile-traces profile) traces
         (profile-paths profile) (trace-paths (profile-finder profile) traces))
+  (let ((comparison (profile-comparison profile)))
+    (when comparison
+      (unless (comparison-paths comparison)
+        (setf (comparison-paths comparison)
+              (trace-paths (profile-finder profile) (comparison-traces comparison))))
+      (unless (profile-entry profile) (weigh-comparison profile))))
   (measure graph profile))
 
 (defun apply-samples (graph project traces)
@@ -278,7 +294,10 @@ own code, as shares."
 since the start, or NODE is not a definition, show the whole project."
   (let ((scope (and node (node-definition node) (or (node-owner node) node))))
     ;; In the view of recent time it may be busy again in a moment.
-    (when (and scope (not (profile-recent profile)) (zerop (time-at profile scope)))
+    (when (and scope (not (profile-recent profile)) (zerop (time-at profile scope))
+               (not (and (profile-comparison profile)
+                         (find scope (comparison-paths (profile-comparison profile))
+                               :test #'member))))
       (setf scope nil))
     (unless (eq scope (profile-scope profile))
       (setf (profile-scope profile) scope)
@@ -297,19 +316,35 @@ is for, to look at the time that this project spent in a dependency."
 
 (defun edge-heat (profile edge)
   "How strongly to draw EDGE, from 0 for no time to 1 for the busiest line."
+  (when (profile-comparison profile)
+    (return-from edge-heat (change-heat (profile-comparison profile) edge)))
   (let ((share (gethash edge (profile-edges profile) 0.0)))
     (if (plusp share) (sqrt (/ share (profile-highest profile))) 0.0)))
 
 (defun ease-heat (profile)
   "Move the heat on screen some of the way to what was measured. Call once a frame."
   (let ((shown (profile-shown profile)))
-    (loop for edge being the hash-keys of (profile-edges profile)
+    (loop for edge being the hash-keys of (if (profile-comparison profile)
+                                              (comparison-edges (profile-comparison profile))
+                                              (profile-edges profile))
           unless (gethash edge shown) do (setf (gethash edge shown) 0.0))
     (loop for edge being the hash-keys of shown using (hash-value heat)
           for goal = (edge-heat profile edge)
           do (if (and (zerop goal) (< heat 0.02))
                  (remhash edge shown)
                  (setf (gethash edge shown) (+ heat (* 0.15 (- goal heat))))))))
+
+(defun line-style (profile edge heat)
+  "Red, green, blue, opacity and thickness of the line for EDGE."
+  (if (profile-comparison profile)
+      (change-style (gethash edge (comparison-edges (profile-comparison profile))) heat)
+      (heat-style heat)))
+
+(defun ran-p (profile node)
+  "True if any time was spent in NODE, now or in the profile it is compared with."
+  (or (gethash node (profile-nodes profile))
+      (and (profile-comparison profile)
+           (gethash node (comparison-nodes (profile-comparison profile))))))
 
 (defun remove-profile (visit)
   "Show the plain cloud again."
@@ -727,6 +762,7 @@ a function that stops the job, and ON-PROGRESS with each result so far."
                        :project (project-designator project)
                        :date (date-text)
                        :work (profile-work profile)
+                       :runs (and (null start) (profile-runs profile))
                        :seconds (if start (- seconds (counts-seconds start)) seconds)
                        :traces (if start (traces-since start traces) traces))
                  out)

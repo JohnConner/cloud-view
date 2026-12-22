@@ -551,6 +551,28 @@ While some definitions are marked, that is the next one of those."
                           (open-timings app text))
                         :candidates (matching-names (saved-profile-names))))
 
+(defcommand compare-counters ("C-c c") (app)
+  "Compare with earlier timings: what got faster or slower"
+  (let* ((visit (ignore-errors (measured-visit app)))
+         (names (or (saved-profile-names)
+                    (error "There are no saved timings yet. C-x C-s saves them"))))
+    (flet ((ask (prompt function)
+             (read-from-minibuffer app prompt
+                                   (lambda (text)
+                                     (when (string= text "") (error "No timings given"))
+                                     (funcall function text))
+                                   :candidates (matching-names names))))
+      (cond ((and visit (profile-comparison (visit-profile visit))) (stop-comparing app visit))
+            (visit (ask "Compare with the earlier timings: "
+                        (lambda (before) (compare-timings app visit before))))
+            (t (ask "Earlier timings: "
+                    (lambda (before)
+                      (ask "Compare with the later timings: "
+                           (lambda (later)
+                             (open-timings app later
+                                           :then (lambda (visit)
+                                                   (compare-timings app visit before))))))))))))
+
 ;;; Commands: the view
 
 (setf *command-group* "The view and everything else")
