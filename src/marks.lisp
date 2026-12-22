@@ -12,6 +12,7 @@
   (order '())   ; the nodes in the order to go through them
   (edges '())
   (styles (make-hash-table :test 'eq))   ; edge -> (COLOR ALPHA WIDTH), if not the usual one
+  (directed nil)                         ; whether edges at the selection show which way they go
   (sizes (make-hash-table :test 'eq))    ; node -> factor for its size, if not the usual one
   (warnings (make-hash-table :test 'eq)) ; nodes to put a ring around, all with the value T
   (legend '())  ; list of (COLOR LABEL)

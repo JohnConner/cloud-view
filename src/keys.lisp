@@ -307,9 +307,9 @@ While some definitions are marked, that is the next one of those."
   (let ((graph (current-graph app)))
     (when graph
       (let* ((marks (visit-marks (current-visit app)))
-             (nodes (remove-if-not test (if (and marks (not (eq test #'cube-p)))
-                                            (coerce (marks-order marks) 'vector)
-                                            (graph-nodes graph))))
+             (nodes (if (and marks (not (eq test #'cube-p)))
+                        (coerce (remove-if #'cube-p (marks-order marks)) 'vector)
+                        (remove-if-not test (graph-nodes graph))))
              (count (length nodes))
              (place (position (selected app) nodes)))
         (if (zerop count)

@@ -1695,6 +1695,52 @@ files are known."
         "(in-package :impact-top)" "(defun t1 () (m2))" "(defun core () 2)"
         "(defun t2 () (core))")))))
 
+(test package-view
+  (call-with-systems
+   (lambda (directory)
+     (declare (ignore directory))
+     (let* ((app (app-at (load-project "ties"))) (visit (first (app-visits app)))
+            (graph (ast-graph::visit-graph visit)))
+       (flet ((y (label) (ast-graph::node-y (shown-node app label)))
+              (said (label) (ast-graph::describe-mark visit (shown-node app label))))
+         (ast-graph::select app (node graph "top1"))
+         (press app "k")
+         (is (equal "ties-top" (node-label (selected app))) "Where the selection was")
+         (is (equal '("ties-a" "ties-b" "ties-c") (sort (subseq (marked app) 0 3) #'string<)))
+         (is (string= "ties-top" (fourth (marked app))) "Then from the top down")
+         (is (search "1 circle with 3 packages" (ast-graph::marks-title (current-marks app))))
+         (is (> (y "ties-top") (y "ties-a") (y "ties-low")))
+         (is (= 6 (length (graph-edges (ast-graph::current-graph app)))))
+         ;; The tie to cut is the one with the fewest uses.
+         (is (search "loosest tie in its circle: ties-c uses ties-a 1 time, like a1 in c1"
+                     (said "ties-a")))
+         (is (search "uses ties-b 2" (said "ties-a")))
+         (is (search "used by ties-c 1, ties-top" (said "ties-low")) "Only its package definition says so")
+         (is (string= "uses nothing here" (said "ties-alone")))
+         (press app "C-n" "k")
+         (is (null (ast-graph::visit-circle visit)))
+         (is (null (current-marks app))))))
+   '("ties.asd" "(defsystem \"ties\" :components ((:file \"ties\")))")
+   '("ties.lisp" "(defpackage :ties-low (:use :cl) (:export #:low))"
+     "(defpackage :ties-top (:use :cl :ties-low))" "(defpackage :ties-a (:use :cl))"
+     "(defpackage :ties-b (:use :cl))" "(defpackage :ties-c (:use :cl))"
+     "(defpackage :ties-alone (:use :cl))"
+     "(in-package :ties-low)" "(defun low () 1)"
+     "(in-package :ties-a)" "(defun a1 () (ties-b::b1))" "(defun a2 () (ties-b::b1))"
+     "(in-package :ties-b)" "(defun b1 () (ties-c::c1))" "(defun b2 () (ties-c::c1))"
+     "(in-package :ties-c)" "(defun c1 () (ties-a::a1) (ties-low:low))"
+     "(in-package :ties-top)" "(defun top1 () (ties-a::a2))"))
+  ;; With one package, files are shown.
+  (let ((app (app-at (load-project (uiop:native-namestring
+                                    (asdf:system-relative-pathname "cloud-view" "cloud-view.asd"))))))
+    (press app "k")
+    (is (search " files, each above" (ast-graph::marks-title (current-marks app))))
+    (is-true (shown-node app "circle.lisp"))
+    (press app "g")
+    (let ((visit (first (app-visits app))))
+      (is-true (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
+      (is-true (ast-graph::view-shown-p (first (app-visits app)) "k")))))
+
 (defun run-suite ()
   "Run all tests. What the user has saved makes no difference to them."
   (call-with-empty-data (lambda () (run! :cloud-view))))

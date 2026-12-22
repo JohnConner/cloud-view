@@ -36,6 +36,7 @@
                (:file "unused")
                (:file "coverage")
                (:file "impact")
+               (:file "packages")
                (:file "help")
                (:file "listen")
                (:file "changes")

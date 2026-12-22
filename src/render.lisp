@@ -36,9 +36,9 @@
             do (widen 0 (node-x node) #'min) (widen 1 (node-x node) #'max)
                (widen 2 (node-y node) #'min) (widen 3 (node-y node) #'max)))
     (destructuring-bind (left right bottom top) bounds
-      (values (list (/ (+ left right) 2.0) (/ (+ bottom top) 2.0) 0.0)
-              ;; The bars at the top and the names at the right need some room.
-              (max 5.0 (/ (* 1.25 (max (- top bottom)
+      ;; The bars at the top and the names at the right need some room.
+      (values (list (/ (+ left right) 2.0) (+ (/ (+ bottom top) 2.0) (* 0.07 (- top bottom))) 0.0)
+              (max 5.0 (/ (* 1.35 (max (- top bottom)
                                        (/ (* (- right left) (app-height app)) (app-width app))))
                           (* 2.0 *slope*)))))))
 
@@ -220,12 +220,15 @@ With a PROFILE, see DRAW-TIMINGS."
                (draw-edge-line edge)
                (gl:end)))))
 
-(defun draw-marked-edges (marks)
+(defun draw-marked-edges (marks lit)
   (let ((by-width (make-hash-table)))
     (dolist (edge (marks-edges marks))
       (destructuring-bind (color alpha width)
           (or (gethash edge (marks-styles marks))
               (list (first (gethash (edge-to edge) (marks-nodes marks))) 0.95 4.0))
+        (cond ((not (marks-directed marks)))
+              ((eq lit (edge-from edge)) (setf color *uses-color* alpha 1.0))
+              ((eq lit (edge-to edge)) (setf color *used-by-color* alpha 1.0)))
         (push (list* edge alpha color) (gethash width by-width))))
     (loop for width being the hash-keys of by-width using (hash-value edges)
           do (gl:line-width width)
@@ -322,7 +325,7 @@ what is not marked, when something is."
     (gl:depth-mask nil)
     (draw-edges graph lit profile (visit-circle visit) (visit-marks visit))
     (when profile (draw-timings profile (visit-circle visit)))
-    (when (visit-marks visit) (draw-marked-edges (visit-marks visit)))
+    (when (visit-marks visit) (draw-marked-edges (visit-marks visit) lit))
     (gl:depth-mask t)
     (draw-points app graph profile)
     (gl:disable :depth-test)))

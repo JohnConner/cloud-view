@@ -134,6 +134,13 @@ affected functions that no test reaches have a yellow ring, because a break ther
 go unnoticed. All this is what could be affected, not what will break, and a call by a
 name that is made at run time doesn't show.
 
+`k` shows which package uses which. Each package is above what it uses, and lines are
+thicker the more definitions are involved. Packages that need each other, directly or
+around a corner, are red and stand in a ring. Selecting one says what it uses, what uses
+it, and which tie in its ring is the loosest, so the easiest to cut. Lines from the
+selection are green toward what it uses and pink from what uses it. For a project with
+one package, `k` shows its files this way. `k` again shows the whole project.
+
 `d` marks what was added or edited since a git commit, and in blue what uses that.
 Choose a commit, branch or tag, or press `RET` for what is not committed yet. Each
 definition is compared by itself, so moving or indenting one doesn't count. The echo
@@ -193,6 +200,7 @@ page with all of them, in your web browser.
 | `u` | mark what nothing refers to, or hide that |
 | `d` | mark what was added or edited since a commit, or hide that |
 | `a` | show what a change to the selection could affect, or hide that |
+| `k` | show which package uses which, or hide that |
 | `r` | run the tests and dim what they never reach, or hide that |
 | `t` | show the calls of a function in a running Lisp, or stop that |
 | `i` | save the view as a PNG image |
@@ -423,6 +431,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/emacs.lisp` opens frames, `src/listen.lisp` shows what Emacs asks for, and `src/help.lisp` writes and opens the help page
 - `src/compare.lisp` compares two profiles
 - `src/coverage.lisp` marks what the tests reach
+- `src/packages.lisp` shows which package uses which
 - `src/impact.lisp` shows what a change could affect, here and in other projects
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
