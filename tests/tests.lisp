@@ -1579,6 +1579,122 @@ waits for a report that passes a test, and the file whose absence ends the trace
       (unwind-protect (let ((ast-graph::*data-directory* directory)) (funcall function))
         (uiop:delete-directory-tree directory :validate t)))))
 
+(defun call-with-systems (function &rest files)
+  "Call FUNCTION in a directory with FILES, a list of names and their lines. Their .asd
+files are known."
+  (uiop:with-temporary-file (:pathname temporary)
+    (let ((directory (uiop:ensure-directory-pathname
+                      (concatenate 'string (uiop:native-namestring temporary) "-systems"))))
+      (ensure-directories-exist directory)
+      (unwind-protect
+           (progn
+             (loop for (name . lines) in files
+                   do (with-open-file (out (merge-pathnames name directory) :direction :output)
+                        (format out "~{~A~%~}" lines)))
+             (dolist (asd (directory (merge-pathnames "*.asd" directory)))
+               (ast-graph::open-asd asd))
+             (funcall function directory))
+        (uiop:delete-directory-tree directory :validate t)))))
+
+(defun current-marks (app) (ast-graph::visit-marks (first (app-visits app))))
+
+(defun shown-node (app label) (node (ast-graph::current-graph app) label))
+
+(defun done-looking (app)
+  (wait-until app (lambda ()
+                    (let ((circle (ast-graph::visit-circle (first (app-visits app)))))
+                      (and circle (ast-graph::impact-done (ast-graph::circle-about circle)))))))
+
+(test impact-of-a-change
+  (call-with-empty-data
+   (lambda ()
+     (call-with-systems
+      (lambda (directory)
+        (declare (ignore directory))
+        (let* ((app (app-at (load-project "impact-base"))) (visit (first (app-visits app)))
+               (graph (ast-graph::visit-graph visit))
+               (places (map 'list #'ast-graph::node-position (graph-nodes graph))))
+          ;; IMPACT-MID is only found because IMPACT-TOP needs it.
+          (ast-graph::write-search-list '("impact-top" "alexandria" "no-such-system"))
+          (press app "a")
+          (is (search "Select the definition" (app-message app)))
+          (ast-graph::select app (node graph "core"))
+          (press app "a")
+          (is (equal '("core" "near" "place" "far" "test in-here") (marked app)))
+          (is-true (done-looking app))
+          (is (search "affect 2 direct, 1 indirect, 2 other projects, 3 tests"
+                      (ast-graph::marks-title (current-marks app))))
+          (is (null (shown-node app "unrelated")))
+          (is (equal '("core" "near" "place" "test direct" "far" "test in-here" "test deep")
+                     (marked app)))
+          ;; Nearer is closer to the middle, and larger.
+          (flet ((distance (label)
+                   (reduce #'+ (ast-graph::node-position (shown-node app label))
+                           :key (lambda (place) (* place place))))
+                 (size (label) (ast-graph::mark-size visit (shown-node app label))))
+            (is (< (distance "core") (distance "near") (distance "far")
+                   (distance "impact-mid: 3 uses")))
+            (is (> (size "near") (size "far"))))
+          (is (equal ast-graph::*test-color*
+                     (first (ast-graph::marked-p visit (shown-node app "test deep")))))
+          (press app "C-n")
+          (is (search "directly" (app-message app)))
+          ;; Without a run of the tests there is no telling what they miss.
+          (is (zerop (hash-table-count (ast-graph::marks-warnings (current-marks app)))))
+          (is (find "r finds what is never tested" (ast-graph::marks-legend (current-marks app))
+                    :key #'second :test #'string=))
+          (let ((coverage (ast-graph::make-coverage)))
+            (loop for (label ran) in '(("core" 1) ("near" 1) ("far" 0))
+                  do (setf (gethash (ast-graph::definition-key
+                                     (definition (visit-project visit) label))
+                                    (ast-graph::coverage-counts coverage))
+                           (list 1 ran)))
+            (setf (ast-graph::visit-coverage visit) coverage))
+          (press app "g")
+          (is (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
+          (is (equal '("far")
+                     (loop for node being the hash-keys of (ast-graph::marks-warnings
+                                                            (current-marks app))
+                           collect (node-label node))))
+          (is-true (shown-node app "impact-mid: 3 uses") "What was found stays")
+          ;; The same key goes back to how it was.
+          (ast-graph::select app nil)
+          (press app "a")
+          (is (null (current-marks app)))
+          (is (null (ast-graph::visit-circle (first (app-visits app)))))
+          (is (equal places (map 'list #'ast-graph::node-position
+                                 (graph-nodes (ast-graph::current-graph app)))))
+          ;; A cube opens its project with what was found there marked.
+          (ast-graph::select app (shown-node app "core"))
+          (press app "a")
+          (is-true (done-looking app))
+          (ast-graph::activate app (shown-node app "impact-mid: 3 uses"))
+          (is-true (wait-until app (lambda () (equal "impact-mid" (current-name app)))))
+          (is (equal '("m1" "m2" "m-internal") (marked app)))
+          (press app "a")
+          (is (null (current-marks app)))))
+      '("impact-base.asd"
+        "(defsystem \"impact-base\" :components ((:file \"base\")))"
+        "(defsystem \"impact-base/tests\" :depends-on (\"impact-base\") :components ((:file \"base-tests\")))")
+      '("base.lisp" "(defpackage :impact-base (:use :cl) (:export #:core #:place))"
+        "(in-package :impact-base)" "(defun core () 1)" "(defun near () (core))"
+        "(defun far () (near))" "(defun unrelated (core) core)"
+        "(defclass place () ((at :initform (core) :accessor place-at)))"
+        "(test in-here (near))")
+      '("base-tests.lisp" "(defpackage :impact-base-tests (:use :cl :impact-base))"
+        "(in-package :impact-base-tests)" "(defun helper () (impact-base::far))"
+        "(test direct (core))" "(test deep (helper))" "(test other (list 1))")
+      '("impact-mid.asd"
+        "(defsystem \"impact-mid\" :depends-on (\"impact-base\") :components ((:file \"mid\")))")
+      '("mid.lisp" "(defpackage :impact-mid (:use :cl :impact-base) (:export #:m2))"
+        "(in-package :impact-mid)" "(defun m1 () (core))" "(defun m2 () (m1))"
+        "(defun m-internal () (impact-base::near))" "(defun not-me (core) core)")
+      '("impact-top.asd"
+        "(defsystem \"impact-top\" :depends-on (\"impact-mid\") :components ((:file \"top\")))")
+      '("top.lisp" "(defpackage :impact-top (:use :cl) (:import-from :impact-mid #:m2))"
+        "(in-package :impact-top)" "(defun t1 () (m2))" "(defun core () 2)"
+        "(defun t2 () (core))")))))
+
 (defun run-suite ()
   "Run all tests. What the user has saved makes no difference to them."
   (call-with-empty-data (lambda () (run! :cloud-view))))

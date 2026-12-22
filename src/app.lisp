@@ -42,6 +42,7 @@
   (tracing nil)          ; the TRACING whose calls are shown
   (bookmarks :unknown)   ; list of BOOKMARKs once the file has been read
   (search-index (make-hash-table :test 'equal :synchronized t)) ; designator -> SEARCHED
+  (use-index (make-hash-table :test 'equal :synchronized t)) ; designator -> USED-NAMES
   (results '())          ; functions from other threads, run by the event loop
   (lock (bt:make-lock "cloud-view"))
   (system-names :unknown))
@@ -162,7 +163,7 @@
     (leave-circle old)
     (copy-layout (visit-graph old) graph)
     (when (> (length (graph-nodes graph)) *large-graph*) (setf (graph-heat graph) 0.0))
-    (make-visit :project project :graph graph)))
+    (make-visit :project project :graph graph :coverage (visit-coverage old))))
 
 ;;; Moving between projects
 
@@ -173,6 +174,14 @@
         (app-aim-moving app) nil
         (app-aim-mouse app) nil
         (app-pan app) (list 0.0 0.0)))
+
+(defun reset-view (app)
+  "RESET-CAMERA, and look at a flat view straight, but at a cloud from above."
+  (let ((flat (flat-view (current-visit app))))
+    (reset-camera app)
+    (setf (app-hover app) nil)
+    (cond (flat (setf (app-rot-x app) 0.0 (app-rot-y app) 0.0))
+          ((zerop (app-rot-x app)) (setf (app-rot-x app) 20.0)))))
 
 (defun describe-visit (app)
   (let ((project (visit-project (current-visit app))))
@@ -256,6 +265,7 @@ before it is laid out, and THEN with the visit when it is on screen."
              (keep-opened app (project-designator project) visit since)
              (setf (visit-circle visit) (visit-circle old)
                    (visit-marks visit) (visit-marks old)
+                   (visit-coverage visit) (visit-coverage old)
                    (visit-selected visit) (visit-selected old))
              (let ((project (visit-project visit)) (graph (visit-graph visit)))
                (setf (visit-graph visit) (visit-graph old))
@@ -597,18 +607,20 @@ one that its timings come from. Signals an error when there is none."
                    (run-in-viewer app (lambda () (say app "~A" message))))))
 
 (defun open-cube (app node)
-  (if (eq :trail (node-kind node))
-      (return-to app (node-visit node))
-      (let* ((dependency (node-dependency node))
-             (name (dependency-name dependency)))
-        ;; SYS may have been set since the project was read.
-        (when (string= name "sbcl")
-          (setf (dependency-status dependency) (system-status name)))
-        (ecase (dependency-status dependency)
-          (:openable (visit-designator app name))
-          (:builtin (say app "~:[~A is part of the Lisp system, with no project source to show~;~*~A~]"
-                         (string= name "sbcl") name (sbcl-source-advice)))
-          (:missing (say app "~A is not installed. Try (ql:quickload ~S)" name name))))))
+  (cond
+    ((node-opens node) (funcall (node-opens node) app))
+    ((eq :trail (node-kind node)) (return-to app (node-visit node)))
+    (t
+     (let* ((dependency (node-dependency node))
+            (name (dependency-name dependency)))
+       ;; SYS may have been set since the project was read.
+       (when (string= name "sbcl")
+         (setf (dependency-status dependency) (system-status name)))
+       (ecase (dependency-status dependency)
+         (:openable (visit-designator app name))
+         (:builtin (say app "~:[~A is part of the Lisp system, with no project source to show~;~*~A~]"
+                        (string= name "sbcl") name (sbcl-source-advice)))
+         (:missing (say app "~A is not installed. Try (ql:quickload ~S)" name name)))))))
 
 (defun activate (app node)
   "What clicking NODE does. While timings are on screen, the first click on a

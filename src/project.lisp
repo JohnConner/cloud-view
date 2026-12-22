@@ -253,6 +253,17 @@ It may leave with THROW, so call it only where nothing is half done.")
   "What reading the files of a project produces."
   (packages '()) (definitions '()) (loads '()) (skipped 0))
 
+(defparameter *test-heads*
+  '("TEST" "DEF-TEST" "DEFTEST" "DEFINE-TEST" "DEFINE-TEST-CASE" "TEST-CASE" "SUBTEST")
+  "What the usual test libraries define a test with.")
+
+(defun test-label (head form)
+  "The label of a test with a name, whose definition doesn't start with DEF, or NIL."
+  (and (member head *test-heads* :test #'equal)
+       (consp (cdr form))
+       (let ((name (nth-value 1 (defined-name (second form)))))
+         (and name (format nil "test ~A" name)))))
+
 (defun scan-file (file system scan)
   (scan-text (file-text file) file system scan))
 
@@ -306,7 +317,9 @@ It may leave with THROW, so call it only where nothing is half done.")
                     (note-loads form head)
                     (add-toplevel-form cst head)))))
              (add-toplevel-form (cst head)
-               (add cst nil (format nil "(~(~A~) ...)" (or head "")) :form))
+               (add cst nil (or (test-label head (cst-form cst))
+                                (format nil "(~(~A~) ...)" (or head "")))
+                    :form))
              (note-exports (form)
                (let ((names (second form)))
                  (when (and (consp names) (eq (first names) 'quote))
@@ -338,9 +351,9 @@ It may leave with THROW, so call it only where nothing is half done.")
 
 ;;; Which system defines which package
 
-(defvar *package-index* (make-hash-table :test 'equal)
+(defvar *package-index* (make-hash-table :test 'equal :synchronized t)
   "Package names and nicknames -> PACKAGE-INFO, for every system looked at.")
-(defvar *indexed-systems* (make-hash-table :test 'equal))
+(defvar *indexed-systems* (make-hash-table :test 'equal :synchronized t))
 
 (defun index-package (pkg)
   (dolist (name (cons (pkg-name pkg) (pkg-nicknames pkg)))
@@ -520,26 +533,30 @@ SBCL's own packages are too entangled to work out from its source, but they are 
       (unless (string= home "COMMON-LISP")
         (values (gethash (cons home (ref-name ref)) (resolver-definitions resolver)))))))
 
-(defun resolve-from-source (resolver ref package-name)
+(defun symbol-place (resolver ref package-name)
+  "The home of the symbol that REF is in the package PACKAGE-NAME, as from SYMBOL-HOME."
   (let* ((name (ref-name ref))
          (here (find-pkg resolver package-name))
          (prefix (ref-package ref))
          (written (and (stringp prefix)
                        (or (and here (cdr (assoc prefix (pkg-local-nicknames here)
                                                  :test #'string=)))
-                           prefix)))
-         (home (cond ((eq prefix :uninterned) nil)
-                     (written
-                      (let ((pkg (find-pkg resolver written)))
-                        (cond (pkg (symbol-home resolver pkg name))
-                              ((common-lisp-name-p written) nil)
-                              (t written))))
-                     (here (symbol-home resolver here name)))))
+                           prefix))))
+    (cond ((eq prefix :uninterned) nil)
+          (written
+           (let ((pkg (find-pkg resolver written)))
+             (cond (pkg (symbol-home resolver pkg name))
+                   ((common-lisp-name-p written) nil)
+                   (t written))))
+          (here (symbol-home resolver here name)))))
+
+(defun resolve-from-source (resolver ref package-name)
+  (let ((home (symbol-place resolver ref package-name)))
     (typecase home
       (string (live-package-system home))
       (package-info
        (if (eq home (gethash (pkg-name home) (resolver-packages resolver)))
-           (gethash (cons (pkg-name home) name) (resolver-definitions resolver))
+           (gethash (cons (pkg-name home) (ref-name ref)) (resolver-definitions resolver))
            (pkg-system home))))))
 
 (defun resolve (resolver ref package-name)
@@ -694,12 +711,29 @@ into account, and doesn't know those of other macros."
         (:function nil)
         (t (gethash name called))))))
 
+(defun map-uses (function definition resolver)
+  "Call FUNCTION with each REF in DEFINITION that stands for something outside of it, and
+with what RESOLVE says about that."
+  (let ((outside-p nil)) ; function from LOCAL-NAMES, once it is needed
+    (map-refs
+     (lambda (ref)
+       (let ((target (resolve resolver ref (definition-package definition))))
+         (when (and target
+                    ;; Only a variable is used by binding it.
+                    (or (and (definition-p target)
+                             (or (eq :variable (definition-kind target))
+                                 (uiop:string-prefix-p "*" (ref-name ref))))
+                        (funcall (or outside-p
+                                     (setf outside-p (local-names (definition-cst definition))))
+                                 (ref-name ref))))
+           (funcall function ref target))))
+     (definition-cst definition))))
+
 (defun link-project (name packages definitions declared &optional live-p)
   "Fill in what each definition uses. Returns the project's dependencies."
   (let ((resolver (make-project-resolver packages definitions live-p))
         (dependencies (make-hash-table :test 'equal))
-        (order '()) (done 0) (total (length definitions))
-        (outside-p nil)) ; function from LOCAL-NAMES for the definition at hand
+        (order '()) (done 0) (total (length definitions)))
     (flet ((dependency (system)
              (or (gethash system dependencies)
                  (progn (push system order)
@@ -709,31 +743,20 @@ into account, and doesn't know those of other macros."
       (mapc #'dependency declared)
       (dolist (definition definitions)
         (when (zerop (mod (incf done) 100)) (note-progress :link done total))
-        (setf outside-p nil)
-        (map-refs
-         (lambda (ref)
-           (let ((target (resolve resolver ref (definition-package definition))))
-             ;; Only a variable is used by binding it.
-             (when (and target
-                        (not (and (definition-p target)
-                                  (or (eq :variable (definition-kind target))
-                                      (uiop:string-prefix-p "*" (ref-name ref)))))
-                        (not (funcall (or outside-p
-                                          (setf outside-p
-                                                (local-names (definition-cst definition))))
-                                      (ref-name ref))))
-               (setf target nil))
-             (typecase target
-               (definition
-                (unless (eq target definition)
-                  (pushnew target (definition-local-uses definition))))
-               (string
-                (unless (or (string= target name)
-                            (member target (definition-dependency-uses definition)
-                                    :test #'string=))
-                  (push target (definition-dependency-uses definition))
-                  (push definition (dependency-users (dependency target))))))))
-         (definition-cst definition))))
+        (map-uses
+         (lambda (ref target)
+           (declare (ignore ref))
+           (etypecase target
+             (definition
+              (unless (eq target definition)
+                (pushnew target (definition-local-uses definition))))
+             (string
+              (unless (or (string= target name)
+                          (member target (definition-dependency-uses definition)
+                                  :test #'string=))
+                (push target (definition-dependency-uses definition))
+                (push definition (dependency-users (dependency target)))))))
+         definition resolver)))
     (mapcar (lambda (system) (gethash system dependencies)) (nreverse order))))
 
 ;;; Loading

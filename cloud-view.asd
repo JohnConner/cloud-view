@@ -35,6 +35,7 @@
                (:file "classes")
                (:file "unused")
                (:file "coverage")
+               (:file "impact")
                (:file "help")
                (:file "listen")
                (:file "changes")

@@ -160,6 +160,7 @@ to 1, or :UNKNOWN for what doesn't run, like a class, or was not compiled."
           (cond ((stringp coverage) (say app "~A" (clip coverage 150)))
                 ((known-visit-p app visit)
                  (let ((marks (coverage-marks coverage visit)))
+                   (setf (visit-coverage visit) coverage)
                    (show-marks app visit marks)
                    (say app "~:[C-n goes through what was never reached~;~:*It stopped with: ~
                              ~A~]" (and failure (clip failure 120))))))))))

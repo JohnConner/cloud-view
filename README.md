@@ -121,6 +121,19 @@ only hints: code can also be called by a name that is made at run time, from ano
 project, or from tests that are a system of their own. What macros other than the
 standard ones define is left out, because it is often found in some other way.
 
+`a` shows what could be affected by changing the selected definition, as rings around
+it. Whatever uses it directly is closest, large and bright, and each step further is
+smaller and dimmer. Tests are green, so you can see which to run after the change. Other
+projects are cubes at the edge, with the number of their definitions that could be
+affected. A click opens the project with those marked. `C-n` goes through everything,
+closest first, and `a` again shows the whole project.
+
+It looks in the projects you have opened and those on the list of `l`, in the systems
+that lead from there to this one, and in this project's test system. Once `r` has run,
+affected functions that no test reaches have a yellow ring, because a break there would
+go unnoticed. All this is what could be affected, not what will break, and a call by a
+name that is made at run time doesn't show.
+
 `d` marks what was added or edited since a git commit, and in blue what uses that.
 Choose a commit, branch or tag, or press `RET` for what is not committed yet. Each
 definition is compared by itself, so moving or indenting one doesn't count. The echo
@@ -179,6 +192,7 @@ page with all of them, in your web browser.
 | `p` | show how the selection reaches another definition, or hide that |
 | `u` | mark what nothing refers to, or hide that |
 | `d` | mark what was added or edited since a commit, or hide that |
+| `a` | show what a change to the selection could affect, or hide that |
 | `r` | run the tests and dim what they never reach, or hide that |
 | `t` | show the calls of a function in a running Lisp, or stop that |
 | `i` | save the view as a PNG image |
@@ -409,6 +423,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/emacs.lisp` opens frames, `src/listen.lisp` shows what Emacs asks for, and `src/help.lisp` writes and opens the help page
 - `src/compare.lisp` compares two profiles
 - `src/coverage.lisp` marks what the tests reach
+- `src/impact.lisp` shows what a change could affect, here and in other projects
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
 - `src/check.lisp` corrects the view, and `src/asdf-facts.lisp` is the part that asks

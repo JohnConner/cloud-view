@@ -22,10 +22,11 @@
 (defparameter *class-step* 5.0 "How far a subclass is to the right.")
 (defparameter *class-gap* 0.7 "How far the classes below each other are apart.")
 
-(defun class-graph (project whole)
-  "The classes of PROJECT in a tree, with nodes from its graph WHOLE. A superclass from
-elsewhere gets a node of its own. Other superclasses than the first are lines across."
-  (let ((graph (make-graph :heat 0.0))
+(defun class-tree (project whole)
+  "The classes of PROJECT in a tree, with nodes from its graph WHOLE, as a list of lists
+like (NODE X Y), and the edges between them. A superclass from elsewhere gets a node of
+its own. Other superclasses than the first are lines across."
+  (let ((placed '()) (edges '()) (heights (make-hash-table :test 'eq))
         (resolver (make-project-resolver (project-packages project) (project-definitions project)
                                          (project-live-p project)))
         (nodes (make-hash-table :test 'eq)) (outside (make-hash-table :test 'equal))
@@ -80,17 +81,16 @@ elsewhere gets a node of its own. Other superclasses than the first are lines ac
              (place (node x top)
                "Put NODE and what is beneath it from TOP down. Returns the next free Y."
                (setf (gethash node used) t)
-               (vector-push-extend node (graph-nodes graph))
                (let ((y top) (below (sort (copy-list (gethash node children)) #'name<)))
                  (dolist (child below)
                    (setf y (place child (+ x *class-step*) y)))
-                 (move-node node (list x
-                                       (if below
-                                           (/ (+ (node-y (first below))
-                                                 (node-y (first (last below))))
-                                              2.0)
-                                           top)
-                                       0.0))
+                 (setf (gethash node heights)
+                       (if below
+                           (/ (+ (gethash (first below) heights)
+                                 (gethash (first (last below)) heights))
+                              2.0)
+                           top))
+                 (push (list node x (gethash node heights)) placed)
                  (if below y (- top *class-gap*)))))
       (setf roots (sort roots (lambda (a b)
                                 (let ((m (size a)) (n (size b)))
@@ -106,29 +106,22 @@ elsewhere gets a node of its own. Other superclasses than the first are lines ac
             (setf y 0.0 width 0))
           (setf width (max width (depth root)))
           (setf y (- (place root x y) (if (gethash root children) (* 0.6 *class-gap*) 0.0))))))
-    (loop for node across (graph-nodes graph)
+    (loop for (node) in placed
           do (dolist (parent (gethash node parents))
                (when (gethash parent used)
-                 (vector-push-extend (make-edge :from node :to parent :kind :inherits)
-                                     (graph-edges graph)))))
-    graph))
+                 (push (make-edge :from node :to parent :kind :inherits) edges))))
+    (values (nreverse placed) (nreverse edges))))
 
 (defun draw-classes (visit)
   "Show the class tree in VISIT."
   (leave-circle visit)
   (contract-all (visit-graph visit))
-  (let ((places (make-hash-table :test 'eq)))
-    (loop for node across (graph-nodes (visit-graph visit))
-          do (setf (gethash node places) (node-position node)))
-    (let ((circle (make-circle :graph (class-graph (visit-project visit) (visit-graph visit)))))
-      (loop for node across (graph-nodes (circle-graph circle))
-            do (setf (gethash node (circle-places circle))
-                     (or (gethash node places) (node-position node))))
-      (when (zerop (length (graph-nodes (circle-graph circle))))
-        (error "~A defines no classes" (project-name (visit-project visit))))
-      (unless (find (visit-selected visit) (graph-nodes (circle-graph circle)))
-        (setf (visit-selected visit) nil))
-      (setf (visit-circle visit) circle))))
+  (multiple-value-bind (nodes edges) (class-tree (visit-project visit) (visit-graph visit))
+    (when (null nodes) (error "~A defines no classes" (project-name (visit-project visit))))
+    (show-view visit "c" nodes edges
+               :title (format nil "~D classes, each to the right of its superclass"
+                              (length nodes))
+               :again #'draw-classes)))
 
 (defun open-class (app node)
   "Go to a superclass that another project defines."
@@ -149,9 +142,7 @@ elsewhere gets a node of its own. Other superclasses than the first are lines ac
 (defcommand show-classes ("c") (app)
   "Show which class inherits from which, or everything"
   (let ((visit (or (current-visit app) (error "Open a project first"))))
-    (cond ((class-view-p visit) (show-whole app))
+    (cond ((view-shown-p visit "c") (show-whole app))
           (t (draw-classes visit)
-             (reset-camera app)
-             (setf (app-hover app) nil
-                   (app-rot-x app) 0.0 (app-rot-y app) 0.0)
+             (reset-view app)
              (say app "Each class is to the right of its first superclass. c shows everything")))))

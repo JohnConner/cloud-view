@@ -15,6 +15,7 @@
   dependency  ; the DEPENDENCY behind a cube
   visit       ; the VISIT behind a :trail cube
   file (line 1) (column 1)
+  opens       ; for a cube that does more than opening a project: function of the APP
   owner)      ; for syntax tree nodes, the definition node they hang from
 
 (defstruct edge
@@ -34,6 +35,7 @@
   (marks nil)  ; MARKS on some of its nodes, or NIL
   selected   ; a NODE or NIL
   bookmarks  ; what BOOKMARKED-NODES found last
+  coverage   ; the last COVERAGE of its project, or NIL
   profile)   ; a PROFILE while its timings are shown
 
 (defun cube-p (node)

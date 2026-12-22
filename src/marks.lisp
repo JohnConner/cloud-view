@@ -11,6 +11,9 @@
   (nodes (make-hash-table :test 'eq))
   (order '())   ; the nodes in the order to go through them
   (edges '())
+  (styles (make-hash-table :test 'eq))   ; edge -> (COLOR ALPHA WIDTH), if not the usual one
+  (sizes (make-hash-table :test 'eq))    ; node -> factor for its size, if not the usual one
+  (warnings (make-hash-table :test 'eq)) ; nodes to put a ring around, all with the value T
   (legend '())  ; list of (COLOR LABEL)
   (describe (constantly nil)) ; function from a node to a line about it, or NIL
   again)        ; function that makes them again for a VISIT with a new graph, or NIL
@@ -40,10 +43,11 @@
   (let ((circle (visit-circle visit)))
     (setf (visit-marks visit) marks)
     (when (and circle
-               (notevery (lambda (node) (gethash node (circle-places circle)))
-                         (marks-order marks)))
+               (or (and (circle-key circle) (null (circle-title circle))) ; it was all marks
+                   (notevery (lambda (node) (gethash node (circle-places circle)))
+                             (marks-order marks))))
       (leave-circle visit)
-      (when (eq visit (current-visit app)) (reset-camera app)))))
+      (when (eq visit (current-visit app)) (reset-view app)))))
 
 (defun marks-shown-p (visit key)
   (let ((marks (visit-marks visit)))

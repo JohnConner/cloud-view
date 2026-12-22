@@ -6,13 +6,22 @@
 ;;; project, so the selection, the timings and the keys work on it as they are.
 
 (defstruct circle
-  center  ; the node it is about, or NIL when it is the view of all classes
+  center  ; the node it is about, or NIL
   steps   ; how far it goes
   graph
+  ;; Other views than the circle around a node are flat drawings of a part of the project.
+  key     ; the key that shows and hides such a view, or NIL for a circle
+  title   ; what to say about it, or NIL when its marks say it
+  about   ; what the view needs to know besides, such as an IMPACT
+  again   ; function that draws it again for a VISIT with a new graph
   (places (make-hash-table :test 'eq))) ; node -> where it is in the whole project
 
-(defun class-view-p (visit)
-  (and (visit-circle visit) (null (circle-center (visit-circle visit)))))
+(defun flat-view (visit)
+  "The key of the flat view that VISIT shows, or NIL."
+  (and (visit-circle visit) (circle-key (visit-circle visit))))
+
+(defun view-shown-p (visit key)
+  (equal key (flat-view visit)))
 
 (defun circle-nodes (circle)
   "Its definitions and cubes, without pieces of syntax trees."
@@ -91,10 +100,29 @@ A cube is where the project ends, so nothing is followed through one."
               unless (gethash node (circle-places circle)) do (move-node node place)))
       (setf (visit-circle visit) circle))))
 
+(defun show-view (visit key nodes edges &key title again)
+  "Show only NODES, which have their places already, and EDGES in VISIT. NODES are a list
+of lists like (NODE X Y). Those from its graph go back to where they were afterwards."
+  (leave-circle visit)
+  (contract-all (visit-graph visit))
+  (let* ((graph (make-graph :heat 0.0))
+         (circle (make-circle :key key :graph graph :title title :again again)))
+    (loop for (node x y) in nodes
+          do (setf (gethash node (circle-places circle)) (node-position node))
+             (move-node node (list (float x 1.0) (float y 1.0) 0.0))
+             (vector-push-extend node (graph-nodes graph)))
+    (dolist (edge edges) (vector-push-extend edge (graph-edges graph)))
+    (unless (find (visit-selected visit) (graph-nodes graph))
+      (setf (visit-selected visit) nil))
+    (setf (visit-circle visit) circle)))
+
 (defun leave-circle (visit)
   "Show the whole project again, as it was."
   (let ((circle (shiftf (visit-circle visit) nil)))
     (when circle
+      ;; A flat view may have marks that make no sense without it.
+      (when (and (visit-marks visit) (equal (circle-key circle) (marks-key (visit-marks visit))))
+        (setf (visit-marks visit) nil))
       (contract-all (circle-graph circle))
       (maphash #'move-node (circle-places circle))
       (let ((selected (visit-selected visit)))
@@ -112,13 +140,15 @@ A cube is where the project ends, so nothing is followed through one."
 
 (defun change-graph (visit project graph)
   "Show PROJECT, read anew as GRAPH, in VISIT: same layout, selection and circle."
-  (let ((circle (visit-circle visit)) (classes (class-view-p visit)))
+  (let ((circle (visit-circle visit)))
     (leave-circle visit)
     (copy-layout (visit-graph visit) graph)
     (setf (visit-project visit) project
           (visit-graph visit) graph
           (visit-selected visit) (find-same-node (visit-selected visit) graph))
+    (make-marks-again visit)
     (let ((center (and circle (find-same-node (circle-center circle) graph))))
-      (cond (center (draw-circle-around visit center (circle-steps circle)))
-            (classes (ignore-errors (draw-classes visit)))))
-    (make-marks-again visit)))
+      (cond ((and circle (circle-again circle))
+             ;; There may be nothing left to show.
+             (ignore-errors (funcall (circle-again circle) visit)))
+            (center (draw-circle-around visit center (circle-steps circle)))))))

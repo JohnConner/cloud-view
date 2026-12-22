@@ -26,6 +26,22 @@
                                              (expt (- (node-z node) z) 2)))))
     (values (list x y z) (sqrt farthest))))
 
+(defun flat-bounds (app graph)
+  "The middle of GRAPH, a flat view, and how far away the camera has to be to see it all."
+  (let ((bounds (list nil nil nil nil)))
+    (flet ((widen (index value function)
+             (setf (nth index bounds)
+                   (if (nth index bounds) (funcall function value (nth index bounds)) value))))
+      (loop for node across (graph-nodes graph)
+            do (widen 0 (node-x node) #'min) (widen 1 (node-x node) #'max)
+               (widen 2 (node-y node) #'min) (widen 3 (node-y node) #'max)))
+    (destructuring-bind (left right bottom top) bounds
+      (values (list (/ (+ left right) 2.0) (/ (+ bottom top) 2.0) 0.0)
+              ;; The bars at the top and the names at the right need some room.
+              (max 5.0 (/ (* 1.25 (max (- top bottom)
+                                       (/ (* (- right left) (app-height app)) (app-width app))))
+                          (* 2.0 *slope*)))))))
+
 (defparameter *aim-speed* 0.03
   "How much of the way to the place under the mouse the view drifts in each frame.")
 
@@ -41,11 +57,10 @@ and fit the cloud unless zoomed by hand."
       (multiple-value-bind (middle radius) (cloud-bounds graph)
         (setf (app-radius app) (max 3.0 radius))
         (when (app-auto-fit app)
-          (let ((fit (* (cond (focus 0.75)
-                               ;; A tree is flat, so there is no corner to turn into view.
-                               ((class-view-p (current-visit app)) 1.5)
-                               (t 1.9))
-                         (app-radius app))))
+          (let ((fit (* (if focus 0.75 1.9) (app-radius app))))
+            ;; A flat view has no corner to turn into view, and may be wide and low.
+            (when (and (flat-view (current-visit app)) (not focus))
+              (setf (values middle fit) (flat-bounds app graph)))
             (incf (app-distance app) (* 0.08 (- fit (app-distance app))))))
         (setf (app-center app)
               (mapcar (lambda (now goal)
@@ -206,18 +221,30 @@ With a PROFILE, see DRAW-TIMINGS."
                (gl:end)))))
 
 (defun draw-marked-edges (marks)
-  (gl:line-width 4.0)
-  (gl:begin :lines)
-  (dolist (edge (marks-edges marks))
-    (destructuring-bind (r g b) (first (gethash (edge-to edge) (marks-nodes marks)))
-      (gl:color r g b 0.95))
-    (draw-edge-line edge))
-  (gl:end))
+  (let ((by-width (make-hash-table)))
+    (dolist (edge (marks-edges marks))
+      (destructuring-bind (color alpha width)
+          (or (gethash edge (marks-styles marks))
+              (list (first (gethash (edge-to edge) (marks-nodes marks))) 0.95 4.0))
+        (push (list* edge alpha color) (gethash width by-width))))
+    (loop for width being the hash-keys of by-width using (hash-value edges)
+          do (gl:line-width width)
+             (gl:begin :lines)
+             (loop for (edge alpha r g b) in edges
+                   do (gl:color r g b alpha)
+                      (draw-edge-line edge))
+             (gl:end))))
+
+(defun mark-size (visit node)
+  "What the marks in VISIT say about the size of NODE, or 1."
+  (let ((marks (visit-marks visit)))
+    (if marks (gethash (definition-of node) (marks-sizes marks) 1.0) 1.0)))
 
 (defun point-size (app node)
   (* (max 0.8 (min 1.6 (/ (app-height app) 800.0)))
      (let ((mark (marked-p (current-visit app) node)))
        (if (and mark (null (third mark)) (null (node-owner node))) 1.5 1.0))
+     (mark-size (current-visit app) node)
      (case (node-kind node)
        (:project 18.0) (:package 13.0) (:file 9.0)
        ((:list :atom) 5.5)
@@ -386,48 +413,66 @@ what is not marked, when something is."
                (draw-text font ">" x (+ y 3) *dim-text*)
                (incf x 16)))))))
 
-(defun draw-circle-bar (app)
-  "What is on screen when it is not the whole project, and the ways to change that."
-  (let* ((visit (current-visit app)) (circle (and visit (visit-circle visit)))
-         (font (app-font app)) (y (+ *bar-height* 88)))
-    (when circle
-      (let ((text (if (class-view-p visit)
-                      (format nil "~D classes, each to the right of its superclass"
-                              (length (circle-nodes circle)))
-                      (format nil "Around ~A: ~D of ~D, ~D step~:P"
-                              (clip (node-label (circle-center circle)) 40)
-                              (length (circle-nodes circle))
-                              (length (project-definitions (visit-project visit)))
-                              (circle-steps circle))))
-            (x 8))
-        (draw-text font text (+ x 4) (+ y 3) '(1.0 1.0 1.0))
-        (incf x (+ 18 (text-width font text)))
-        (loop for (label command) in (if (class-view-p visit)
-                                         '(("All  c" show-whole))
-                                         '(("Wider  w" widen-circle)
-                                           ("Narrower  n" narrow-circle)
-                                           ("All  f" show-whole)))
-              do (let ((command command))
-                   (setf x (draw-button app label x y 24
-                                        (lambda (app)
-                                          (handler-case (funcall command app)
-                                            (error (condition) (say app "~A" condition))))))))))))
+(defun draw-behind (x y width)
+  "Dim what is behind a line of text, so that it can be read."
+  (draw-box (- x 4) y (+ width 8) 24 '(0.04 0.04 0.07) 0.8))
 
-(defun draw-marks-bar (app)
-  "What is marked, and the way to end that."
+(defun draw-circle-bar (app)
+  "What is on screen when it is not the whole project, and the ways to change that.
+Returns true if there is anything to say about it."
+  (let* ((visit (current-visit app)) (circle (and visit (visit-circle visit)))
+         (font (app-font app)) (y (+ *bar-height* 88))
+         (text (and circle
+                    (if (circle-key circle)
+                        (circle-title circle)
+                        (format nil "Around ~A: ~D of ~D, ~D step~:P"
+                                (clip (node-label (circle-center circle)) 40)
+                                (length (circle-nodes circle))
+                                (length (project-definitions (visit-project visit)))
+                                (circle-steps circle)))))
+         (x 8))
+    (when text
+      (draw-behind (+ x 4) y (text-width font text))
+      (draw-text font text (+ x 4) (+ y 3) '(1.0 1.0 1.0))
+      (incf x (+ 18 (text-width font text)))
+      (loop for (label command) in (if (circle-key circle)
+                                       (list (list (format nil "All  ~A" (circle-key circle))
+                                                   'show-whole))
+                                       '(("Wider  w" widen-circle)
+                                         ("Narrower  n" narrow-circle)
+                                         ("All  f" show-whole)))
+            do (let ((command command))
+                 (setf x (draw-button app label x y 24
+                                      (lambda (app)
+                                        (handler-case (funcall command app)
+                                          (error (condition) (say app "~A" condition)))))))))
+    text))
+
+(defun hide-marks (app visit)
+  "Take the marks in VISIT away, and the flat view that they belong to."
+  (if (equal (flat-view visit) (marks-key (visit-marks visit)))
+      (show-whole app)
+      (setf (visit-marks visit) nil)))
+
+(defun draw-marks-bar (app below)
+  "What is marked, and the way to end that. BELOW is true if the bar above it is there."
   (let* ((visit (current-visit app)) (marks (and visit (visit-marks visit)))
-         (font (app-font app)) (y (+ *bar-height* 88 (if (and visit (visit-circle visit)) 30 0))))
+         (font (app-font app)) (y (+ *bar-height* 88 (if below 30 0))))
     (when marks
       (let ((x 12))
+        (draw-behind x y (text-width font (marks-title marks)))
         (draw-text font (marks-title marks) x (+ y 3) '(1.0 1.0 1.0))
-        (incf x (+ 14 (text-width font (marks-title marks))))
+        (cond ((> (length (marks-title marks)) 60) (incf y 24))
+              (t (incf x (+ 14 (text-width font (marks-title marks))))))
+        (draw-behind x y (reduce #'+ (marks-legend marks)
+                                     :key (lambda (entry) (+ 27 (text-width font (second entry))))))
         (loop for (color label) in (marks-legend marks)
               do (draw-box x (+ y 9) 8 8 color)
                  (draw-text font label (+ x 13) (+ y 3) *dim-text*)
                  (incf x (+ 27 (text-width font label))))
         (draw-button app (format nil "Hide  ~A" (marks-key marks)) x y 24
                      (lambda (app)
-                       (setf (visit-marks visit) nil)
+                       (hide-marks app visit)
                        (say app "")))))))
 
 (defun label-rank (app node)
@@ -473,11 +518,12 @@ changed."
             do (multiple-value-bind (x y depth)
                    (funcall project (node-x node) (node-y node) (node-z node))
                  (when (and x (< -50 x (app-width app)) (< *bar-height* y (app-height app)))
-                   (push (list rank depth node x y) wanted))))
+                   (push (list rank (/ depth (mark-size (current-visit app) node)) node x y)
+                         wanted))))
     (setf wanted (sort wanted (lambda (a b)
                                 (or (< (first a) (first b))
                                     (and (= (first a) (first b)) (< (second a) (second b)))))))
-    (loop for (rank depth node x y) in wanted
+    (loop for (rank nil node x y) in wanted
           while (< drawn 90)
           do (let* ((number (second (marked-p (current-visit app) node)))
                     (label (format nil "~@[~D. ~]~:[~;* ~]~A~@[ ~A%~]" number
@@ -491,10 +537,7 @@ changed."
                                            (t share)))))
                     (width (text-width font label))
                     (height (font-cell-height font))
-                    (offset (if (cube-p node)
-                                (/ (* 1.1 (cube-half app node) (app-height app) 0.5)
-                                   (* *slope* depth))
-                                4))
+                    (offset (if (cube-p node) (* 1.1 (cube-reach app node)) 4))
                     (left (if (cube-p node) (- x (/ width 2)) (+ x 9)))
                     (top (if (cube-p node) (+ y offset 4) (- y (/ height 2)))))
                (unless (and (plusp rank)
@@ -516,15 +559,21 @@ changed."
                               (t *dim-text*))
                             (if (< rank 5) 1.0 0.85)))))))
 
-(defun draw-ring (app node)
+(defun cube-reach (app node)
+  "Half the side of a cube, in pixels."
+  (let ((depth (nth-value 2 (funcall (make-projector app)
+                                     (node-x node) (node-y node) (node-z node)))))
+    (/ (* (cube-half app node) (app-height app) 0.5) (* *slope* depth))))
+
+(defun draw-ring (app node &optional (color '(1.0 1.0 1.0)) (wider 5))
   (multiple-value-bind (x y depth)
       (funcall (make-projector app) (node-x node) (node-y node) (node-z node))
     (when x
       (let ((radius (if (cube-p node)
                         (/ (* 1.9 (cube-half app node) (app-height app) 0.5) (* *slope* depth))
-                        (+ 5 (* 0.5 (point-size app node))))))
+                        (+ wider (* 0.5 (point-size app node))))))
         (gl:line-width 2.0)
-        (gl:color 1.0 1.0 1.0 0.9)
+        (destructuring-bind (r g b) color (gl:color r g b 0.9))
         (gl:begin :line-loop)
         (dotimes (i 32)
           (let ((angle (* i 2.0 (/ (coerce pi 'single-float) 32.0))))
@@ -546,6 +595,7 @@ changed."
      (cond
        ((eq :trail (node-kind node))
         (list (node-label node) "viewed before this project" "click: go back to it"))
+       ((node-opens node) (list (node-label node) "click: open it there"))
        ((outside-class-p node)
         (list (node-label node)
               (if dependency
@@ -913,14 +963,16 @@ changed."
   (setf (app-regions app) '())
   (when (current-graph app)
     (draw-labels app)
+    (when (visit-marks (current-visit app))
+      (loop for node being the hash-keys of (marks-warnings (visit-marks (current-visit app)))
+            do (draw-ring app node *warning-color* 3)))
     (when (selected app) (draw-ring app (selected app)))
     (draw-legend app))
   (unless *for-image*
     (draw-toolbar app)
     (draw-check app))
   (draw-trail app)
-  (draw-circle-bar app)
-  (draw-marks-bar app)
+  (draw-marks-bar app (draw-circle-bar app))
   (unless (or (current-graph app) (app-loading app) (app-minibuffer app))
     (let ((text "Press C-x C-f or click Open project to choose what to view"))
       (draw-text (app-font app) text
