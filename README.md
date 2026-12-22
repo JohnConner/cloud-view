@@ -181,6 +181,7 @@ page with all of them, in your web browser.
 | `d` | mark what was added or edited since a commit, or hide that |
 | `r` | run the tests and dim what they never reach, or hide that |
 | `t` | show the calls of a function in a running Lisp, or stop that |
+| `i` | save the view as a PNG image |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
@@ -193,6 +194,14 @@ page with all of them, in your web browser.
 | `C-x C-c` | quit |
 
 `ESC` works as Meta, as in Emacs, so it does not close the window.
+
+## Saving an image
+
+`i` saves what is on screen as a PNG file, for documentation for example. The toolbar,
+other buttons and the line at the bottom are left out. Labels, legends, marks,
+timings and open popups are in it, and the size is that of the window. The suggested
+name is one that is free, in `~/Pictures` if there is such a directory. A file that
+exists is never written over.
 
 ## Watching a function in a running Lisp
 
@@ -409,6 +418,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/bookmarks.lisp` keeps bookmarks and notes
 - `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes
+- `src/image.lisp` saves the view as an image
 - `src/preview.lisp` shows source
 - `src/trace.lisp` shows calls, and `src/tracer.lisp` is the part that runs in the other Lisp
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that

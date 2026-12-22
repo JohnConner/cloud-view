@@ -705,6 +705,29 @@ waits for a report that passes a test, and the file whose absence ends the trace
     (is (not (ast-graph::valid-coverage-p '(("a.lisp" ((1) 1 3))))))
     (is (ast-graph::valid-coverage-p '(("a.lisp" ((1 2) 3 1)))))))
 
+(test saving-an-image
+  (let ((app (app-at (outer))))
+    (uiop:with-temporary-file (:pathname taken :type "png")
+      (let ((free (concatenate 'string (uiop:native-namestring taken) "-2")))
+        (press app "i")
+        (is (string= "Save image as: " (ast-graph::minibuffer-prompt (app-minibuffer app))))
+        (is (search "outer" (ast-graph::minibuffer-text (app-minibuffer app))))
+        (press app "C-g")
+        (signals error (ast-graph::image-file ""))
+        (signals error (ast-graph::image-file (uiop:native-namestring taken)))
+        (signals error (ast-graph::image-file "/no/such/directory/a.png"))
+        (let ((file (ast-graph::image-file free)))
+          (is (string= "png" (pathname-type file)))
+          (is (equalp #(4 5 6 1 2 3) (ast-graph::upside-down #(1 2 3 4 5 6) 1 2)))
+          (unwind-protect
+               (progn
+                 (ast-graph::write-image file (make-array 18 :initial-element 7) 3 2)
+                 (with-open-file (in file :element-type '(unsigned-byte 8))
+                   (is (equal '(137 80 78 71) (loop repeat 4 collect (read-byte in)))))
+                 (signals error (ast-graph::write-image file (make-array 18 :initial-element 7)
+                                                        3 2)))
+            (uiop:delete-file-if-exists file)))))))
+
 (test popup-of-a-value
   (let* ((app (app-at (outer)))
          (graph (ast-graph::visit-graph (first (app-visits app))))

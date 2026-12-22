@@ -3,7 +3,7 @@
   :author "James Price"
   :version "0.2.0"
   :depends-on ("sdl2" "cl-opengl" "eclector" "cl-ppcre" "bordeaux-threads"
-               "zpb-ttf" "cl-vectors" "cl-paths-ttf"
+               "zpb-ttf" "cl-vectors" "cl-paths-ttf" "zpng"
                "usocket" "babel" (:feature :sbcl (:require "sb-posix"))
                (:feature :sbcl (:require "sb-bsd-sockets")))
   :pathname "src/"
@@ -39,6 +39,7 @@
                (:file "listen")
                (:file "changes")
                (:file "render")
+               (:file "image")
                (:file "viewer"))
   :in-order-to ((test-op (test-op "cloud-view/tests"))))
 

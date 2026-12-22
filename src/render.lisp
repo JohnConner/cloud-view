@@ -341,8 +341,11 @@ what is not marked, when something is."
 (defun mouse-in-p (app x y width height)
   (and (<= x (app-mouse-x app) (+ x width)) (<= y (app-mouse-y app) (+ y height))))
 
+(defvar *for-image* nil "True while drawing what is saved, without buttons and prompts.")
+
 (defun draw-button (app label x y height function &key (color *text*) (fill '(0.16 0.18 0.26)))
   "Returns the X after the button."
+  (when *for-image* (return-from draw-button x))
   (let* ((font (app-font app)) (width (+ 18 (text-width font label))))
     (draw-box x y width height
               (if (mouse-in-p app x y width height) '(0.28 0.32 0.46) fill) 0.95)
@@ -372,7 +375,7 @@ what is not marked, when something is."
 (defun draw-trail (app)
   "The way back as a row of names, oldest first."
   (let ((x 8) (y (+ *bar-height* 8)) (font (app-font app)))
-    (dolist (visit (reverse (app-visits app)))
+    (dolist (visit (if *for-image* (list (current-visit app)) (reverse (app-visits app))))
       (let ((name (project-name (visit-project visit))) (visit visit))
         (cond ((eq visit (current-visit app))
                (draw-text font name (+ x 4) (+ y 3) *text*))
@@ -732,13 +735,15 @@ changed."
     (let ((message (app-message app)))
       (draw-text font (clip message 80) (+ x 330) (+ y 10) '(1.0 0.92 0.55)))))
 
+(defparameter *echo-height* 26)
+
 (defun draw-echo-area (app)
   (let* ((font (app-font app)) (mini (app-minibuffer app))
-         (top (- (app-height app) 26)))
+         (top (- (app-height app) *echo-height*)))
     (cond ((and mini (minibuffer-panel mini)) (funcall (minibuffer-panel mini) app))
           ((and mini (minibuffer-matches mini)) (draw-matches app mini)))
-    (draw-box 0 top (app-width app) 26 '(0.08 0.09 0.13) 0.97)
-    (add-region app 0 top (app-width app) 26 #'identity)
+    (draw-box 0 top (app-width app) *echo-height* '(0.08 0.09 0.13) 0.97)
+    (add-region app 0 top (app-width app) *echo-height* #'identity)
     (cond (mini
            (let ((x (+ 8 (text-width font (minibuffer-prompt mini)))))
              (draw-text font (minibuffer-prompt mini) 8 (+ top 4) '(0.45 0.75 1.0))
@@ -910,9 +915,10 @@ changed."
     (draw-labels app)
     (when (selected app) (draw-ring app (selected app)))
     (draw-legend app))
-  (draw-toolbar app)
+  (unless *for-image*
+    (draw-toolbar app)
+    (draw-check app))
   (draw-trail app)
-  (draw-check app)
   (draw-circle-bar app)
   (draw-marks-bar app)
   (unless (or (current-graph app) (app-loading app) (app-minibuffer app))
@@ -920,13 +926,14 @@ changed."
       (draw-text (app-font app) text
                  (floor (- (app-width app) (text-width (app-font app) text)) 2)
                  (floor (app-height app) 2) *dim-text*)))
-  (when (and (app-hover app) (not (app-help-p app)) (not (app-drag app)))
+  (when (and (app-hover app) (not *for-image*) (not (app-help-p app)) (not (app-drag app)))
     (draw-node-box app (app-hover app)))
   (when (app-tracing app) (draw-calls app (app-tracing app)))
   (when (app-popup app) (draw-popup app (app-popup app)))
-  (when (app-loading app) (draw-loading app (app-loading app)))
-  (when (app-help-p app) (draw-help app))
-  (draw-echo-area app))
+  (unless *for-image*
+    (when (app-loading app) (draw-loading app (app-loading app)))
+    (when (app-help-p app) (draw-help app))
+    (draw-echo-area app)))
 
 (defun draw-frame (app)
   (gl:viewport 0 0 (app-width app) (app-height app))

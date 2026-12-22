@@ -38,6 +38,7 @@
   (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
   (checking nil)         ; function that stops the check of an .asd file that is going on
   (attached nil)         ; running Lisp to read variables in: :EMACS or a port
+  (image nil)            ; file to save the next frame to
   (tracing nil)          ; the TRACING whose calls are shown
   (bookmarks :unknown)   ; list of BOOKMARKs once the file has been read
   (search-index (make-hash-table :test 'equal :synchronized t)) ; designator -> SEARCHED

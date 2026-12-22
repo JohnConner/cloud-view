@@ -192,6 +192,7 @@ things pass under the mouse as the view drifts, and following those would run aw
           (:idle ()
                  (when (app-quit app) (sdl2:push-event :quit))
                  (update app)
+                 (when (app-image app) (save-image app))
                  (draw-frame app)
                  (sdl2:gl-swap-window win)
                  (sdl2:delay 10))
