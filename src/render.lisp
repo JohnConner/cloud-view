@@ -568,6 +568,28 @@ and fit the cloud unless zoomed by hand."
           do (draw-text font keys (+ x 14) top (kind-color :trail))
              (draw-text font documentation (+ x 330) top *text*))))
 
+(defparameter *loading-delay* 0.3 "Seconds before the loading bar shows.")
+
+(defun draw-loading (app loading)
+  "The loading bar. Quick loads come and go without it."
+  (when (> (- (get-internal-real-time) (loading-start loading))
+           (* *loading-delay* internal-time-units-per-second))
+    (let* ((font (app-font app)) (done (loading-done loading))
+           (percent (format nil "~D%" (floor (* 100 done))))
+           (width (min 460 (- (app-width app) 20))) (height 82)
+           (x (floor (- (app-width app) width) 2))
+           (y (floor (- (app-height app) height) 2))
+           (inside (- width 28))
+           (title (clip (format nil "Loading ~A" (loading-name loading))
+                        (max 10 (- (floor inside (font-advance font)) 6)))))
+      (draw-box (1- x) (1- y) (+ width 2) (+ height 2) '(0.28 0.32 0.46) 0.9)
+      (draw-box x y width height '(0.09 0.10 0.16) 0.97)
+      (draw-text font title (+ x 14) (+ y 10) *text*)
+      (draw-text font percent (- (+ x width) 14 (text-width font percent)) (+ y 10) *text*)
+      (draw-box (+ x 14) (+ y 36) inside 10 '(0.18 0.20 0.30))
+      (draw-box (+ x 14) (+ y 36) (* inside done) 10 '(0.25 0.62 1.0))
+      (draw-text font (loading-stage loading) (+ x 14) (+ y 54) *dim-text*))))
+
 (defun draw-popup (app popup)
   "The value of a variable, near where it was clicked."
   (let* ((font (app-font app)) (lines (popup-lines popup))
@@ -623,6 +645,7 @@ and fit the cloud unless zoomed by hand."
   (when (and (app-hover app) (not (app-help-p app)) (not (app-drag app)))
     (draw-node-box app (app-hover app)))
   (when (app-popup app) (draw-popup app (app-popup app)))
+  (when (app-loading app) (draw-loading app (app-loading app)))
   (when (app-help-p app) (draw-help app))
   (draw-echo-area app))
 

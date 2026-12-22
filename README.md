@@ -43,8 +43,15 @@ always has some, but they often name the machine it was built on. Put this in
 
     (sb-ext:set-sbcl-source-location "/path/to/sbcl/")
 
-It shows the files that this kind of machine is built from, about 15,000
-definitions, and takes some seconds to open.
+It shows the files that this kind of machine is built from, more than 15,000
+definitions, and takes 10 to 20 seconds to open the first time.
+
+## Loading
+
+A bar shows how far along a project is when opening it takes a while. `C-g`
+cancels. Projects stay in memory until you leave the viewer, so opening one again
+is quick. A project whose files have changed since is read again, and `g` reads
+the one on screen again at any time.
 
 ## Values of variables
 

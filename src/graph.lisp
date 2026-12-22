@@ -250,20 +250,29 @@
               (graph-nodes graph) (refill kept-nodes)
               (graph-heat graph) 0.6)))))
 
+(defun map-node-keys (function graph)
+  "Call FUNCTION with each node of GRAPH and a key that finds the same node in another
+graph of the project: its label and file, and how many like it came before."
+  (let ((counts (make-hash-table :test 'equal)))
+    (loop for node across (graph-nodes graph)
+          unless (node-owner node) ; pieces of a syntax tree
+            do (let ((key (list (if (cube-p node) :cube (node-kind node)) (node-label node)
+                                (and (node-file node) (namestring (node-file node))))))
+                 ;; A file with code in two packages has two nodes, for example.
+                 (funcall function node (cons (incf (gethash key counts 0)) key))))))
+
 (defun copy-layout (from to)
-  "Put the nodes of TO where nodes with the same label and file are in FROM."
+  "Put the nodes of TO where the same nodes are in FROM."
   (let ((places (make-hash-table :test 'equal)))
-    (flet ((key (node) (list (node-kind node) (node-label node)
-                             (and (node-file node) (namestring (node-file node))))))
-      (loop for node across (graph-nodes from)
-            do (setf (gethash (key node) places) node))
-      (loop for node across (graph-nodes to)
-            for old = (gethash (key node) places)
-            when old
-              do (setf (node-x node) (node-x old)
-                       (node-y node) (node-y old)
-                       (node-z node) (node-z old)))
-      (setf (graph-heat to) 0.3))))
+    (map-node-keys (lambda (node key) (setf (gethash key places) node)) from)
+    (map-node-keys (lambda (node key)
+                     (let ((old (gethash key places)))
+                       (when old
+                         (setf (node-x node) (node-x old)
+                               (node-y node) (node-y old)
+                               (node-z node) (node-z old)))))
+                   to)
+    (setf (graph-heat to) 0.3)))
 
 ;;; 2. FORCE-DIRECTED 3D PHYSICS STEP
 

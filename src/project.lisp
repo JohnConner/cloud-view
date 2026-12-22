@@ -53,6 +53,32 @@
   (print-unreadable-object (project stream :type t)
     (princ (project-name project) stream)))
 
+;;; How far opening a project is
+
+(defparameter *stages*
+  '((:read 0.0 0.58 "Reading the source")
+    (:index 0.58 0.63 "Looking up dependencies")
+    (:link 0.63 0.66 "Finding what uses what")
+    (:layout 0.66 1.0 "Arranging the cloud"))
+  "The parts of opening a project, with their shares of the time for a large one.")
+
+(defvar *report-progress* nil
+  "NIL, or a function to call with the share that is done and the name of the stage.
+It may leave with THROW, so call it only where nothing is half done.")
+
+(defun note-progress (stage done total)
+  "DONE of TOTAL in STAGE are done."
+  (when *report-progress*
+    (destructuring-bind (start end name) (rest (assoc stage *stages*))
+      (funcall *report-progress*
+               (+ start (* (- end start) (if (plusp total) (min 1.0 (/ done total 1.0)) 1.0)))
+               name))))
+
+(defun file-size (file)
+  (or (ignore-errors (with-open-file (in file :element-type '(unsigned-byte 8))
+                       (file-length in)))
+      0))
+
 ;;; Finding systems
 
 (defun installed-system-names ()
@@ -557,7 +583,7 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
   "Fill in what each definition uses. Returns the project's dependencies."
   (let ((resolver (make-project-resolver packages definitions live-p))
         (dependencies (make-hash-table :test 'equal))
-        (order '()))
+        (order '()) (done 0) (total (length definitions)))
     (flet ((dependency (system)
              (or (gethash system dependencies)
                  (progn (push system order)
@@ -566,6 +592,7 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
                                                :status (system-status system)))))))
       (mapc #'dependency declared)
       (dolist (definition definitions)
+        (when (zerop (mod (incf done) 100)) (note-progress :link done total))
         (map-refs
          (lambda (ref)
            (let ((target (resolve resolver ref (definition-package definition))))
@@ -586,9 +613,15 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
 
 (defun build-project (name designator files declared &key live-p)
   (let ((scan (make-scan)))
-    (dolist (file files)
-      (handler-case (scan-file file name scan)
-        (file-error () (incf (scan-skipped scan)))))
+    (loop with sizes = (mapcar #'file-size files)
+          with total = (reduce #'+ sizes)
+          for file in files
+          for size in sizes
+          for done = 0 then (+ done before)
+          for before = size
+          do (note-progress :read done total)
+             (handler-case (scan-file file name scan)
+               (file-error () (incf (scan-skipped scan)))))
     (let* ((definitions (nreverse (scan-definitions scan)))
            (packages (nreverse (scan-packages scan)))
            (declared (or declared (remove name (nreverse (scan-loads scan)) :test #'string=))))
@@ -603,7 +636,11 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
             (push (make-package-info :name used :system name
                                      :file (definition-file definition))
                   packages))))
-      (mapc #'index-system declared)
+      (loop with total = (length declared)
+            for system in declared
+            for done from 0
+            do (note-progress :index done total)
+               (index-system system))
       ;; What the others see of SBCL comes from its live packages.
       (unless live-p (mapc #'index-package packages))
       (make-project :name name :designator designator :files files

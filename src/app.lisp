@@ -30,7 +30,8 @@
   (popup nil)            ; the POPUP with a variable's value
   ;; Everything else
   (paused nil) (quit nil)
-  (loading nil)          ; name of the project being read, while that runs
+  (loading nil)          ; the LOADING that is going on, or NIL
+  (opened (make-hash-table :test 'equal)) ; designator -> OPENED, for the whole session
   (load-id 0)
   (job nil)              ; the JOB that is being profiled
   (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
@@ -65,27 +66,40 @@
                      (shiftf (app-results app) '()))))
     (mapc #'funcall (reverse functions))))
 
+(defstruct loading
+  "Work on opening a project, for the loading bar."
+  name
+  (start (get-internal-real-time))
+  (done 0.0)  ; from 0 to 1
+  (stage ""))
+
 (defun load-in-background (app label load show)
   "Call LOAD in another thread, then SHOW with its value in the event loop."
   (cancel-loading app)
-  (let ((id (app-load-id app)))
-    (setf (app-loading app) label)
-    (say app "Reading ~A..." label)
+  (let ((id (app-load-id app)) (loading (make-loading :name label)))
+    (setf (app-loading app) loading)
+    (say app "Loading ~A... (C-g cancels)" label)
     (bt:make-thread
      (lambda ()
-       (let* ((failure nil)
-              (value (handler-case (funcall load)
-                       (error (condition)
-                         (setf failure (substitute #\Space #\Newline
-                                                   (princ-to-string condition)))
-                         nil))))
-         (run-in-viewer app
-                        (lambda ()
-                          (when (= id (app-load-id app)) ; not cancelled with C-g
-                            (setf (app-loading app) nil)
-                            (if failure
-                                (say app "~A" (clip failure 140))
-                                (funcall show value)))))))
+       (catch 'cancelled
+         (let* ((failure nil)
+                (*report-progress*
+                  (lambda (done stage)
+                    (unless (= id (app-load-id app)) (throw 'cancelled nil))
+                    (setf (loading-stage loading) stage
+                          (loading-done loading) done)))
+                (value (handler-case (funcall load)
+                         (error (condition)
+                           (setf failure (substitute #\Space #\Newline
+                                                     (princ-to-string condition)))
+                           nil))))
+           (run-in-viewer app
+                          (lambda ()
+                            (when (= id (app-load-id app)) ; not cancelled with C-g
+                              (setf (app-loading app) nil)
+                              (if failure
+                                  (say app "~A" (clip failure 140))
+                                  (funcall show value))))))))
      :name "cloud-view reader")))
 
 (defun cancel-loading (app)
@@ -97,13 +111,47 @@
 
 (defun settle (graph)
   "Untangle GRAPH before it is first shown."
-  (let ((large (> (length (graph-nodes graph)) *large-graph*)))
-    (loop with end = (+ (get-internal-real-time)
-                        (* (if large 6 3/2) internal-time-units-per-second))
-          repeat 150
-          while (< (get-internal-real-time) end)
-          do (step-physics graph))
+  (let* ((large (> (length (graph-nodes graph)) *large-graph*))
+         (start (get-internal-real-time))
+         (limit (* (if large 6 3/2) internal-time-units-per-second))
+         (steps 150))
+    (loop for step below steps
+          for time = (- (get-internal-real-time) start)
+          while (< time limit)
+          do (note-progress :layout (max (/ step steps) (/ time limit)) 1)
+             (step-physics graph))
     (when large (setf (graph-heat graph) 0.0))))
+
+;;; Keeping what has been opened
+
+(defstruct opened
+  visit   ; the last one of the project
+  since)  ; when reading it began
+
+(defun keep-opened (app designator visit since)
+  (let ((opened (make-opened :visit visit :since since)))
+    (setf (gethash designator (app-opened app)) opened
+          (gethash (project-designator (visit-project visit)) (app-opened app)) opened)))
+
+(defun up-to-date-p (opened)
+  "True unless a file of the project has changed or gone since it was read."
+  (let* ((project (visit-project (opened-visit opened)))
+         (designator (project-designator project))
+         (system (and (not (project-live-p project))
+                      (not (path-designator-p designator))
+                      (find-system designator))))
+    (every (lambda (file)
+             (let ((date (and (probe-file file) (file-write-date file))))
+               (and date (< date (opened-since opened)))))
+           (append (and system (list (system-asd system))) (project-files project)))))
+
+(defun visit-again (opened trail)
+  "A new visit of a project that has been read already, with its cloud as it was."
+  (let* ((old (opened-visit opened)) (project (visit-project old))
+         (graph (build-graph project trail)))
+    (copy-layout (visit-graph old) graph)
+    (when (> (length (graph-nodes graph)) *large-graph*) (setf (graph-heat graph) 0.0))
+    (make-visit :project project :graph graph)))
 
 ;;; Moving between projects
 
@@ -154,16 +202,22 @@ before it is laid out, and THEN with the visit when it is on screen."
           (unless (eq known (current-visit app))
             (return-to app known))
           (funcall then known))
-        (let ((trail (app-visits app)))
+        (let ((trail (app-visits app))
+              (opened (gethash designator (app-opened app)))
+              (since (get-universal-time)))
           (load-in-background
            app designator
            (lambda ()
-             (let* ((project (load-project designator))
-                    (graph (build-graph project trail)))
-               (funcall after graph)
-               (settle graph)
-               (make-visit :project project :graph graph)))
+             (if (and opened (up-to-date-p opened))
+                 (progn (setf since (opened-since opened))
+                        (visit-again opened trail))
+                 (let* ((project (load-project designator))
+                        (graph (build-graph project trail)))
+                   (funcall after graph)
+                   (settle graph)
+                   (make-visit :project project :graph graph))))
            (lambda (visit)
+             (keep-opened app designator visit since)
              ;; A path or a package name can turn out to be a project we have.
              (let ((known (find-visit app (project-name (visit-project visit)))))
                (cond (known (return-to app known))
@@ -178,7 +232,8 @@ before it is laid out, and THEN with the visit when it is on screen."
     (when old
       (let* ((trail (rest (app-visits app)))
              (project (visit-project old))
-             (selected (visit-selected old)))
+             (selected (visit-selected old))
+             (since (get-universal-time)))
         (load-in-background
          app (project-name project)
          (lambda ()
@@ -187,6 +242,7 @@ before it is laid out, and THEN with the visit when it is on screen."
              (make-visit :project new :graph graph)))
          (lambda (visit)
            (when (eq old (current-visit app))
+             (keep-opened app (project-designator project) visit since)
              (copy-layout (visit-graph old) (visit-graph visit))
              ;; The code that is running is not this code any more.
              (when (and (app-job app) (eq old (job-visit (app-job app)))) (stop-job app))

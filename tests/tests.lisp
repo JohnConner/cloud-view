@@ -648,3 +648,87 @@
            (signals error (ast-graph::profile-user project))
            (signals error (ast-graph::run-job project "1" :new #'identity)))
          (is (null cl-user::*sprung*)))))))
+
+;;; Opening projects
+
+(defun wait-until (app test)
+  "Run what other threads hand to the viewer until TEST is true, for some seconds."
+  (loop repeat 200
+        do (ast-graph::run-results app)
+        until (funcall test)
+        do (sleep 0.05)
+        finally (return (funcall test))))
+
+(test opened-projects-are-kept
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((app (app-at (outer))) (path (uiop:native-namestring directory))
+           (file (uiop:subpathname directory "small.lisp")) (reads 0))
+       (flet ((date (seconds) ; before now, or it might count as changed
+                (let ((time (- (+ (get-universal-time) seconds)
+                               (encode-universal-time 0 0 0 1 1 1970 0))))
+                  (sb-posix:utimes (uiop:native-namestring file) time time)))
+              (open-it ()
+                (ast-graph::visit-designator app path)
+                (is (wait-until app (lambda () (null (ast-graph::app-loading app)))))
+                (visit-project (first (app-visits app)))))
+         (sb-int:encapsulate 'ast-graph::scan-file 'cloud-view-test
+                             (lambda (original &rest arguments)
+                               (incf reads)
+                               (apply original arguments)))
+         (unwind-protect
+              (let ((project (progn (date -60) (open-it))) (places '()))
+                (is (= 1 reads))
+                (setf places (map 'list #'node-x (graph-nodes (ast-graph::current-graph app))))
+                (press app "M-,")
+                (is (eq project (open-it)))
+                (is (= 1 reads))
+                (is (equal places (map 'list #'node-x
+                                       (graph-nodes (ast-graph::current-graph app)))))
+                (is (= 2 (length (app-visits app))))
+                ;; A changed file is read again, and so is any with g.
+                (press app "M-,")
+                (date 5)
+                (is (not (eq project (open-it))))
+                (is (= 2 reads))
+                (press app "g")
+                (is (wait-until app (lambda () (null (ast-graph::app-loading app)))))
+                (is (= 3 reads)))
+           (sb-int:unencapsulate 'ast-graph::scan-file 'cloud-view-test)))))))
+
+(test progress-of-loading
+  (let ((seen '()))
+    (let ((ast-graph::*report-progress* (lambda (done stage) (push (cons done stage) seen))))
+      (ast-graph::settle (build-graph (outer) '())))
+    (let ((numbers (mapcar #'car (reverse seen))))
+      (is (zerop (first numbers)))
+      (is (< 0.9 (car (last numbers)) 1.01))
+      (is (apply #'<= numbers)))
+    (is (= 4 (length (remove-duplicates (cons "Finding what uses what" (mapcar #'cdr seen))
+                                        :test #'string=)))))
+  ;; C-g makes the thread stop at the next report.
+  (let ((app (make-app)) (steps 0))
+    (ast-graph::load-in-background
+     app "endless"
+     (lambda () (loop (incf steps) (ast-graph::note-progress :read 1 2) (sleep 0.01)))
+     #'identity)
+    (is (wait-until app (lambda () (plusp steps))))
+    (is (< 0.2 (ast-graph::loading-done (ast-graph::app-loading app)) 0.4))
+    (press app "C-g")
+    (is (null (ast-graph::app-loading app)))
+    (sleep 0.2)
+    (let ((before steps))
+      (sleep 0.1)
+      (is (= before steps)))))
+
+(test nodes-that-look-alike-keep-their-places
+  (call-with-project-copy
+   (lambda (directory)
+     (with-open-file (out (uiop:subpathname directory "two.lisp") :direction :output)
+       (write-string "(in-package :a) (defun f ()) (in-package :b) (defun f ())" out))
+     (let* ((project (load-project (uiop:native-namestring directory)))
+            (from (build-graph project '())) (to (build-graph project '())))
+       (is (= 2 (count "two.lisp" (graph-nodes from) :key #'node-label :test #'string=)))
+       (ast-graph::copy-layout from to)
+       (is (equal (map 'list #'node-x (graph-nodes from))
+                  (map 'list #'node-x (graph-nodes to))))))))
