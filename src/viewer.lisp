@@ -130,7 +130,10 @@ things pass under the mouse as the view drifts, and following those would run aw
         (and (not (app-drag app)) (not (app-minibuffer app)) (not (app-help-p app))
              (node-under-mouse app))))
 
+(defvar *running-app* nil "The APP whose window opened last.")
+
 (defun run-viewer (app)
+  (setf *running-app* app)
   (sdl2:with-init (:video)
     (sdl2:with-window (win :title "Cloud View" :w (app-width app) :h (app-height app)
                            :flags '(:opengl :shown :resizable))
@@ -188,4 +191,15 @@ a directory, .asd file or .lisp file. Without one, ask in the window."
 
 (defun main ()
   "Entry point of the cloud-view script, which passes its argument in the environment."
+  ;; When stopping, SBCL waits a minute for the window's thread, which never
+  ;; ends by itself. Close the window instead, and don't wait long after errors.
+  #+sbcl
+  (setf sb-ext:*exit-timeout* 2)
+  #+sbcl
+  (sb-sys:enable-interrupt sb-unix:sigterm
+                           (lambda (&rest arguments)
+                             (declare (ignore arguments))
+                             (if *running-app*
+                                 (setf (app-quit *running-app*) t)
+                                 (sb-ext:exit :code 143 :abort t))))
   (view (uiop:getenvp "CLOUD_VIEW_PROJECT")))
