@@ -132,6 +132,53 @@
     (press app "C-x" "C-c")
     (is-true (app-quit app))))
 
+(defun on-screen (app node)
+  (multiple-value-list (funcall (ast-graph::make-projector app) (node-x node)
+                                (ast-graph::node-y node) (ast-graph::node-z node))))
+
+(defun aimed-app ()
+  "An app with a turned and panned view, and its node run away from the middle."
+  (let* ((app (app-at (outer)))
+         (run (node (ast-graph::current-graph app) "run")))
+    (dotimes (i 100) (step-physics (ast-graph::current-graph app)))
+    (setf (ast-graph::app-rot-y app) 35.0
+          (ast-graph::app-distance app) 40.0
+          (ast-graph::app-pan app) (list 60.0 -45.0))
+    (destructuring-bind (x y depth) (on-screen app run)
+      (declare (ignore depth))
+      (setf (ast-graph::app-mouse-x app) x (ast-graph::app-mouse-y app) y))
+    (values app run)))
+
+(test point-under-mouse
+  (multiple-value-bind (app run) (aimed-app)
+    (destructuring-bind (x y depth) (on-screen app run)
+      (is (every (lambda (a b) (< (abs (- a b)) 0.01))
+                 (ast-graph::point-at app x y depth)
+                 (list (node-x run) (ast-graph::node-y run) (ast-graph::node-z run)))))))
+
+(test wheel-moves-to-the-mouse
+  (multiple-value-bind (app run) (aimed-app)
+    (flet ((off-center ()
+             (destructuring-bind (x y depth) (on-screen app run)
+               (declare (ignore depth))
+               (+ (abs (- x 600)) (abs (- y 400)))))
+           (frames (count) (dotimes (i count) (ast-graph::follow-camera app))))
+      (let ((before (off-center)))
+        (ast-graph::handle-wheel app 1)
+        (is (< (ast-graph::app-distance app) 40.0))
+        (frames 5)
+        (is (< 5 (off-center) (* 1.2 before)) "It moves slowly")
+        (let ((aim (ast-graph::app-aim app)))
+          (ast-graph::handle-wheel app 1)
+          (is (eq aim (ast-graph::app-aim app)) "It keeps its aim while the mouse is still"))
+        (frames 400)
+        (is (< (off-center) 2))
+        (ast-graph::handle-wheel app -3)
+        (frames 100)
+        (is (< (off-center) 2) "Zooming out keeps the middle")
+        (press app "C-l")
+        (is (null (ast-graph::app-aim app)))))))
+
 (test minibuffer-editing
   (let ((app (make-app)))
     (press app "C-x" "C-f" "a" "b" "/" "c" "d" "C-b" "DEL")

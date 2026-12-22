@@ -35,6 +35,13 @@ one file.
 - Clicking a definition opens it in a new Emacs frame. Press `g` in the viewer
   after editing to read the source again.
 
+## Mouse
+
+Drag to rotate, and drag with the right button to pan. Zooming in with the wheel
+also moves the view slowly until what you point at is in the middle. Zooming out
+keeps the middle where it is, and `C-l` shows the whole project again. To change
+the speed, set `ast-graph::*aim-speed*`.
+
 ## Keys
 
 `C-h b` lists them all in the window.

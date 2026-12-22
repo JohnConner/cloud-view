@@ -64,7 +64,8 @@
             (case button
               (1 (incf (app-rot-y app) (* dx 0.5))
                (incf (app-rot-x app) (* dy 0.5)))
-              (t (incf (first (app-pan app)) dx)
+              (t (stop-aiming app)
+               (incf (first (app-pan app)) dx)
                (incf (second (app-pan app)) dy)))))))))
 
 (defun handle-button-up (app button x y)
@@ -80,10 +81,41 @@
                        (activate app node)
                        (select app node)))))))))
 
+(defparameter *aim-pause* 1.0
+  "Seconds without the wheel after which it aims anew, even if the mouse is still.")
+
+(defun aim-at-mouse (app)
+  "Let the view drift until what is under the mouse is in the middle.
+While the wheel keeps turning and the mouse stays put, keep the first aim: other
+things pass under the mouse as the view drifts, and following those would run away."
+  (let ((x (app-mouse-x app)) (y (app-mouse-y app))
+        (now (/ (get-internal-real-time) internal-time-units-per-second)))
+    (when (and (current-graph app)
+               (< -1 x (app-width app)) (< -1 y (app-height app))
+               (not (region-at app x y)))
+      (destructuring-bind (&optional old-x old-y time) (app-aim-mouse app)
+        (cond ((and time (app-aim app)
+                    (< (- now time) *aim-pause*)
+                    (<= (+ (abs (- x old-x)) (abs (- y old-y))) *click-slack*))
+               (setf (third (app-aim-mouse app)) now))
+              (t (setf (app-aim app) (point-at app x y (depth-under-mouse app))
+                       (app-aim-moving app) t
+                       (app-aim-mouse app) (list x y now)
+                       (app-focus app) nil)))))))
+
+(defun stop-aiming (app)
+  "Leave the view where it has drifted to, for the user to move it by hand."
+  (when (app-aim app)
+    (setf (app-aim app) (copy-list (app-center app))
+          (app-aim-moving app) nil
+          (app-aim-mouse app) nil)))
+
 (defun handle-wheel (app amount)
   (if (and (app-minibuffer app) (minibuffer-matches (app-minibuffer app)))
       (move-match app (- amount))
-      (zoom app (expt 0.9 amount))))
+      (progn
+        (when (plusp amount) (aim-at-mouse app))
+        (zoom app (expt 0.9 amount)))))
 
 ;;; Main loop
 

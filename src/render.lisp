@@ -26,21 +26,30 @@
                                              (expt (- (node-z node) z) 2)))))
     (values (list x y z) (sqrt farthest))))
 
+(defparameter *aim-speed* 0.03
+  "How much of the way to the place under the mouse the view drifts in each frame.")
+
 (defun follow-camera (app)
-  "Ease the camera towards the focused node, and fit the cloud unless zoomed by hand."
+  "Ease the camera towards the focused node or the place the user zoomed in on,
+and fit the cloud unless zoomed by hand."
   (let ((graph (current-graph app)) (focus (app-focus app)))
     (when graph
+      (when focus (setf (app-aim app) nil (app-aim-moving app) nil))
+      (when (app-aim-moving app)
+        (setf (app-pan app)
+              (mapcar (lambda (pan) (* pan (- 1.0 *aim-speed*))) (app-pan app))))
       (multiple-value-bind (middle radius) (cloud-bounds graph)
         (setf (app-radius app) (max 3.0 radius))
         (when (app-auto-fit app)
           (let ((fit (* (if focus 0.75 1.9) (app-radius app))))
             (incf (app-distance app) (* 0.08 (- fit (app-distance app))))))
         (setf (app-center app)
-              (mapcar (lambda (now goal) (+ now (* 0.12 (- goal now))))
+              (mapcar (lambda (now goal)
+                        (+ now (* (if (app-aim app) *aim-speed* 0.12) (- goal now))))
                       (app-center app)
-                      (if focus
-                          (list (node-x focus) (node-y focus) (node-z focus))
-                          middle)))))))
+                      (cond (focus (list (node-x focus) (node-y focus) (node-z focus)))
+                            ((app-aim app))
+                            (t middle))))))))
 
 (defun make-projector (app)
   "A function from a point to window X and Y and its depth, or NIL if it is behind us."
@@ -62,6 +71,44 @@
               (values (+ w pan-x (/ (* scale x1) depth))
                       (- (+ h pan-y) (/ (* scale y1) depth))
                       depth))))))))
+
+(defun point-at (app x y depth)
+  "The point DEPTH away that is drawn at X, Y in the window. Undoes MAKE-PROJECTOR."
+  (flet ((turn (degrees)
+           (let ((angle (* degrees (/ pi 180.0))))
+             (values (coerce (cos angle) 'single-float) (coerce (sin angle) 'single-float)))))
+    (multiple-value-bind (ca sa) (turn (app-rot-x app))
+      (multiple-value-bind (cb sb) (turn (app-rot-y app))
+        (destructuring-bind (pan-x pan-y) (app-pan app)
+          (let* ((w (/ (app-width app) 2.0)) (h (/ (app-height app) 2.0))
+                 (size (/ (* depth *slope*) h))
+                 (right (* size (- x w pan-x)))
+                 (up (* size (- (+ h pan-y) y)))
+                 (near (- (app-distance app) depth))
+                 (back (- (* ca near) (* sa up))))
+            (mapcar #'+ (app-center app)
+                    (list (- (* cb right) (* sb back))
+                          (+ (* ca up) (* sa near))
+                          (+ (* sb right) (* cb back))))))))))
+
+(defun depth-under-mouse (app)
+  "How far away the code at the mouse is: the node there, or else the nodes around it."
+  (let* ((project (make-projector app)) (node (node-under-mouse app))
+         (total 0.0) (weights 0.0))
+    (flet ((locate (node) (funcall project (node-x node) (node-y node) (node-z node))))
+      (if node
+          (nth-value 2 (locate node))
+          (loop for node across (graph-nodes (current-graph app))
+                do (multiple-value-bind (x y depth) (locate node)
+                     (when x
+                       (let ((weight (/ (expt (+ 900.0 (expt (- x (app-mouse-x app)) 2)
+                                                 (expt (- y (app-mouse-y app)) 2))
+                                              2))))
+                         (incf total (* weight depth))
+                         (incf weights weight))))
+                finally (return (if (plusp weights)
+                                    (/ total weights)
+                                    (app-distance app))))))))
 
 (defun set-camera (app)
   (let* ((near 0.1)
@@ -435,7 +482,7 @@
                        '(("" "")
                          ("click" "Open a definition in Emacs, or a cube here")
                          ("right click" "Select without opening")
-                         ("drag, wheel" "Rotate, zoom. Drag with the right button to pan"))))
+                         ("drag, wheel" "Rotate, zoom to the mouse. Drag with the right button to pan"))))
          (row-height (min *line-height* (floor (- (app-height app) 120) (length rows))))
          (height (+ 16 (* row-height (length rows))))
          (x (floor (- (app-width app) width) 2))

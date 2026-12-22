@@ -13,6 +13,9 @@
   (center (list 0.0 0.0 0.0))
   (pan (list 0.0 0.0))   ; offset of the view, from dragging with the right button
   (focus nil)            ; node to keep in the middle
+  (aim nil)              ; point to keep in the middle, from zooming in with the mouse
+  (aim-moving nil)       ; true while the view may still be drifting to AIM
+  (aim-mouse nil)        ; (x y time) of the last turn of the wheel towards AIM
   (radius 5.0)
   ;; Window and mouse
   (width 1200) (height 800) font
@@ -102,6 +105,9 @@
 (defun reset-camera (app)
   (setf (app-auto-fit app) t
         (app-focus app) nil
+        (app-aim app) nil
+        (app-aim-moving app) nil
+        (app-aim-mouse app) nil
         (app-pan app) (list 0.0 0.0)))
 
 (defun describe-visit (app)
