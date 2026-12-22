@@ -401,6 +401,57 @@
       (setf (app-hover app) nil)
       (select app node))))
 
+;;; Commands: showing only a part
+
+(defun definition-of (node)
+  "NODE, or for a piece of a syntax tree the definition that it is in."
+  (or (node-owner node) node))
+
+(defun show-circle (app center steps)
+  (let ((visit (current-visit app)))
+    (draw-circle-around visit center steps)
+    (reset-camera app)
+    (setf (app-hover app) nil)
+    (select app center)
+    (say app "~A, with what it uses and what uses it, ~D step~:P away. ~
+              w widens it, n narrows it, f shows everything"
+         (node-label center) steps)))
+
+(defun show-whole (app)
+  (leave-circle (current-visit app))
+  (reset-camera app)
+  (setf (app-hover app) nil)
+  (say app "Showing the whole project"))
+
+(defcommand focus-definition ("f") (app)
+  "Show only what the selection uses and is used by, or all"
+  (let* ((visit (or (current-visit app) (error "Open a project first")))
+         (circle (visit-circle visit))
+         (node (and (selected app) (definition-of (selected app)))))
+    (cond ((and circle (or (null node) (eq node (circle-center circle)))) (show-whole app))
+          ((null node) (error "Select a definition first, for example with a right click"))
+          ((or (node-definition node) (node-dependency node)) (show-circle app node 1))
+          (t (error "~A is not a definition or a cube" (node-label node))))))
+
+(defun current-circle (app)
+  (or (and (current-visit app) (visit-circle (current-visit app)))
+      (error "Select a definition and press f first")))
+
+(defcommand widen-circle ("w") (app)
+  "After f: show one step more of uses and users"
+  (let* ((circle (current-circle app)) (count (length (circle-nodes circle))))
+    (show-circle app (circle-center circle) (1+ (circle-steps circle)))
+    (when (= count (length (circle-nodes (current-circle app))))
+      (show-circle app (circle-center circle) (circle-steps circle))
+      (say app "Nothing else is connected to ~A this way" (node-label (circle-center circle))))))
+
+(defcommand narrow-circle ("n") (app)
+  "After f: show one step less"
+  (let ((circle (current-circle app)))
+    (if (= 1 (circle-steps circle))
+        (say app "This is the smallest circle. f shows everything")
+        (show-circle app (circle-center circle) (1- (circle-steps circle))))))
+
 ;;; Commands: profiling
 
 (setf *command-group* "Profiling")

@@ -21,17 +21,8 @@
 
 (defun replace-content (app visit project graph)
   "Show PROJECT, read anew, in VISIT, with everything else as it was."
-  (let ((selected (visit-selected visit)) (old (visit-profile visit)))
-    (copy-layout (visit-graph visit) graph)
-    (setf (visit-project visit) project
-          (visit-graph visit) graph
-          (visit-selected visit)
-          (and selected
-               (find-if (lambda (node)
-                          (and (eq (node-kind node) (node-kind selected))
-                               (string= (node-label node) (node-label selected))
-                               (equal (node-file node) (node-file selected))))
-                        (graph-nodes graph))))
+  (let ((old (visit-profile visit)))
+    (change-graph visit project graph)
     (when (eq visit (current-visit app))
       (setf (app-hover app) nil (app-focus app) nil))
     (when old

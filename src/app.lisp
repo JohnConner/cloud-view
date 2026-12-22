@@ -43,9 +43,13 @@
 
 (defun current-visit (app) (first (app-visits app)))
 
+(defun shown-graph (visit)
+  "The part of the graph of VISIT that is on screen."
+  (if (visit-circle visit) (circle-graph (visit-circle visit)) (visit-graph visit)))
+
 (defun current-graph (app)
   (let ((visit (current-visit app)))
-    (and visit (visit-graph visit))))
+    (and visit (shown-graph visit))))
 
 (defun selected (app)
   (let ((visit (current-visit app)))
@@ -150,6 +154,7 @@
   "A new visit of a project that has been read already, with its cloud as it was."
   (let* ((old (opened-visit opened)) (project (visit-project old))
          (graph (build-graph project trail)))
+    (leave-circle old)
     (copy-layout (visit-graph old) graph)
     (when (> (length (graph-nodes graph)) *large-graph*) (setf (graph-heat graph) 0.0))
     (make-visit :project project :graph graph)))
@@ -234,7 +239,6 @@ before it is laid out, and THEN with the visit when it is on screen."
     (when old
       (let* ((trail (rest (app-visits app)))
              (project (visit-project old))
-             (selected (visit-selected old))
              (since (get-universal-time)))
         (load-in-background
          app (project-name project)
@@ -245,17 +249,17 @@ before it is laid out, and THEN with the visit when it is on screen."
          (lambda (visit)
            (when (eq old (current-visit app))
              (keep-opened app (project-designator project) visit since)
-             (copy-layout (visit-graph old) (visit-graph visit))
+             (setf (visit-circle visit) (visit-circle old)
+                   (visit-selected visit) (visit-selected old))
+             (let ((project (visit-project visit)) (graph (visit-graph visit)))
+               (setf (visit-graph visit) (visit-graph old))
+               (change-graph visit project graph))
              ;; The code that is running is not this code any more.
              (when (and (app-job app) (eq old (job-visit (app-job app)))) (stop-job app))
              (setf (first (app-visits app)) visit
                    (app-focus app) nil
                    (app-hover app) nil)
-             (when selected
-               (select app (find-if (lambda (node)
-                                      (and (eq (node-kind node) (node-kind selected))
-                                           (string= (node-label node) (node-label selected))))
-                                    (graph-nodes (visit-graph visit)))))
+             (when (selected app) (select app (selected app)))
              (describe-visit app)
              (inherit-timings app visit (first trail)))))))))
 

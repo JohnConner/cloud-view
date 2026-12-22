@@ -17,6 +17,7 @@
                (:static-file "profile-runner.lisp")
                (:file "font")
                (:file "app")
+               (:file "circle")
                (:file "keys")
                (:static-file "asdf-facts.lisp")
                (:file "check")

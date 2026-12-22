@@ -812,3 +812,50 @@
       (is (not (eq graph (ast-graph::visit-graph visit))))
       (is (ast-graph::app-popup app)) ; the value that the user asked for
       (is (= 1 (share "helper"))))))
+
+;;; Showing only a part
+
+(defun shown-labels (app)
+  (sort (map 'list #'node-label (graph-nodes (ast-graph::current-graph app))) #'string<))
+
+(test a-circle-around-a-definition
+  (let* ((app (app-at (outer))) (visit (first (app-visits app)))
+         (graph (ast-graph::visit-graph visit)) (count (length (graph-nodes graph)))
+         (helper (node graph "helper")))
+    (dotimes (i 20) (step-physics graph))
+    (let ((places (map 'list #'ast-graph::node-position (graph-nodes graph))))
+      (press app "f")
+      (is (search "Select a definition" (app-message app)))
+      (ast-graph::select app helper)
+      (press app "f")
+      (is (equal '("*count*" "helper" "run") (shown-labels app)))
+      ;; What else run uses is not on the way from or to helper.
+      (press app "w")
+      (is (search "Nothing else" (app-message app)))
+      (is (equal '("*count*" "helper" "run") (shown-labels app)))
+      (press app "n")
+      (is (search "smallest" (app-message app)))
+      (dotimes (i 20) (step-physics (ast-graph::current-graph app)))
+      (press app "+")
+      (is (> (length (shown-labels app)) 3))
+      ;; Another selection moves the circle.
+      (ast-graph::select app (node graph "run"))
+      (press app "f")
+      (is (equal '("helper" "inner" "run") (shown-labels app)))
+      (press app "w")
+      (is (equal '("*count*" "helper" "inner" "run") (shown-labels app)))
+      (press app "f")
+      (is (null (ast-graph::visit-circle visit)))
+      (is (= count (length (graph-nodes graph))))
+      (is (equal places (map 'list #'ast-graph::node-position (graph-nodes graph)))))))
+
+(test a-circle-survives-reading-again
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))))
+    (ast-graph::select app (node (ast-graph::visit-graph visit) "run"))
+    (press app "f")
+    (press app "g")
+    (is (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
+    (is (equal '("helper" "inner" "run") (shown-labels app)))
+    (is (eq (selected app) (node (ast-graph::current-graph app) "run")))
+    (press app "f")
+    (is (> (length (shown-labels app)) 3))))

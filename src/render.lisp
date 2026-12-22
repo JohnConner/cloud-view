@@ -141,8 +141,12 @@ and fit the cloud unless zoomed by hand."
     (gl:vertex (node-x a) (node-y a) (node-z a))
     (gl:vertex (node-x b) (node-y b) (node-z b))))
 
-(defun draw-edges (graph lit profile)
-  "Edges of the node LIT are drawn brighter. With a PROFILE, see DRAW-TIMINGS."
+(defparameter *uses-color* '(0.25 0.90 0.55))
+(defparameter *used-by-color* '(1.0 0.45 0.60))
+
+(defun draw-edges (graph lit profile circle)
+  "Edges of the node LIT are drawn brighter, and those from its users in another color.
+With a PROFILE, see DRAW-TIMINGS."
   (let* ((edges (graph-edges graph))
          (fade (* (if profile 0.35 1.0)
                   (min 1.0 (sqrt (/ 500.0 (max 1 (length edges))))))))
@@ -154,7 +158,14 @@ and fit the cloud unless zoomed by hand."
             do (let ((bright (and lit (or (eq (edge-from edge) lit) (eq (edge-to edge) lit)))))
                  (ecase (edge-kind edge)
                    (:syntax (gl:color 0.35 0.55 0.85 (if bright 0.9 (* 0.40 (max 0.4 fade)))))
-                   (:semantic (gl:color 0.25 0.90 0.55 (if bright 0.8 (* 0.18 fade))))
+                   (:semantic (destructuring-bind (r g b)
+                                  (if (and bright (eq (edge-to edge) lit))
+                                      *used-by-color*
+                                      *uses-color*)
+                                (gl:color r g b (cond (bright 0.8)
+                                                      ;; There is room to see them.
+                                                      (circle (* 0.40 fade))
+                                                      (t (* 0.18 fade))))))
                    (:boundary (gl:color 0.45 0.55 0.85 (if bright 0.8 (* 0.30 fade)))))
                  (draw-edge-line edge)))
     (gl:end)
@@ -172,11 +183,14 @@ and fit the cloud unless zoomed by hand."
           (+ 0.25 (* 0.75 heat))
           (+ 1.0 (* 7.0 heat))))
 
-(defun draw-timings (profile)
+(defun draw-timings (profile circle)
   "Lines are brighter, more opaque and thicker the more CPU time was spent in the call."
   (let ((edges (sort (loop for edge being the hash-keys of (profile-shown profile)
                              using (hash-value heat)
-                           collect (cons heat edge))
+                           when (or (null circle)
+                                    (and (gethash (edge-from edge) (circle-places circle))
+                                         (gethash (edge-to edge) (circle-places circle))))
+                             collect (cons heat edge))
                      #'< :key #'car)))
     (loop for (heat . edge) in edges
           do (multiple-value-bind (r g b alpha width) (heat-style heat)
@@ -256,8 +270,8 @@ and fit the cloud unless zoomed by hand."
           when (cube-p node) do (draw-cube app node lit))
     ;; Lines are translucent, so they must not hide the points behind them.
     (gl:depth-mask nil)
-    (draw-edges graph lit profile)
-    (when profile (draw-timings profile))
+    (draw-edges graph lit profile (visit-circle (current-visit app)))
+    (when profile (draw-timings profile (visit-circle (current-visit app))))
     (gl:depth-mask t)
     (draw-points app graph profile)
     (gl:disable :depth-test)))
@@ -344,6 +358,27 @@ and fit the cloud unless zoomed by hand."
                                     :color (kind-color :trail) :fill '(0.18 0.16 0.08)))
                (draw-text font ">" x (+ y 3) *dim-text*)
                (incf x 16)))))))
+
+(defun draw-circle-bar (app)
+  "What is on screen when it is not the whole project, and the ways to change that."
+  (let* ((visit (current-visit app)) (circle (and visit (visit-circle visit)))
+         (font (app-font app)) (y (+ *bar-height* 88)))
+    (when circle
+      (let ((text (format nil "Around ~A: ~D of ~D, ~D step~:P"
+                          (clip (node-label (circle-center circle)) 40)
+                          (length (circle-nodes circle))
+                          (length (project-definitions (visit-project visit)))
+                          (circle-steps circle)))
+            (x 8))
+        (draw-text font text (+ x 4) (+ y 3) '(1.0 1.0 1.0))
+        (incf x (+ 18 (text-width font text)))
+        (loop for (label command) in '(("Wider  w" widen-circle) ("Narrower  n" narrow-circle)
+                                       ("All  f" show-whole))
+              do (let ((command command))
+                   (setf x (draw-button app label x y 24
+                                        (lambda (app)
+                                          (handler-case (funcall command app)
+                                            (error (condition) (say app "~A" condition))))))))))))
 
 (defun label-rank (app node)
   "Lower ranks get their label first. NIL means no label."
@@ -488,6 +523,13 @@ and fit the cloud unless zoomed by hand."
           do (draw-box (if cube 9 11) (+ top (if cube 4 6)) (if cube 11 7) (if cube 11 7)
                        (kind-color kind))
              (draw-text font label 28 top *dim-text*))
+    (when (or (app-hover app) (selected app))
+      (loop for (color label) in (list (list *uses-color* "what it uses")
+                                       (list *used-by-color* "what uses it"))
+            for x in '(9 160)
+            do (draw-box x (- y 14) 14 2 color)
+               (draw-text font label (+ x 19) (- y 22) *dim-text*))
+      (decf y 24))
     (let ((profile (visit-profile (current-visit app))))
       (when profile (draw-timing-legend app profile (- y 58))))))
 
@@ -669,6 +711,7 @@ and fit the cloud unless zoomed by hand."
   (draw-toolbar app)
   (draw-trail app)
   (draw-check app)
+  (draw-circle-bar app)
   (unless (or (current-graph app) (app-loading app) (app-minibuffer app))
     (let ((text "Press C-x C-f or click Open project to choose what to view"))
       (draw-text (app-font app) text

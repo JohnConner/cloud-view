@@ -29,6 +29,7 @@
 (defstruct visit
   "A project the user has opened."
   project graph
+  (circle nil) ; the CIRCLE that is shown instead of all of GRAPH, or NIL
   selected   ; a NODE or NIL
   profile)   ; a PROFILE while its timings are shown
 

@@ -83,6 +83,17 @@ It is the global value, not one that a thread has bound for itself. The program
 goes on meanwhile. Only the start of a very large value is shown, and printing
 stops after five seconds. Printing uses the program's own `print-object` methods.
 
+## Showing only a part
+
+`f` shows only the selected definition or cube with what it uses and what uses it,
+and hides everything else. `w` widens this circle by a step and `n` narrows it. Each
+step goes on in the same direction: to what the used code uses, and to the users of
+the users. `f` on another selection moves the circle there, and `f` on the same one,
+or with nothing selected, shows the whole project again.
+
+Lines from the selection, or from what the mouse is on, are green toward what it uses
+and pink from what uses it.
+
 ## Mouse
 
 Drag to rotate, and drag with the right button to pan. Zooming in with the wheel
@@ -105,6 +116,7 @@ page with all of them, in your web browser.
 | `C-f`, `C-b` | next, previous cube |
 | `RET` or `M-.` | open the selection |
 | `C-s`, `C-r` | search by name |
+| `f`, `w`, `n` | show only what is around the selection, or all; widen, narrow |
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
@@ -249,6 +261,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/project.lisp` finds definitions, dependencies, and what uses what
 - `src/graph.lisp` builds the cloud and lays it out
 - `src/app.lisp` holds the state and moves between projects
+- `src/circle.lisp` shows a definition with only what is around it
 - `src/keys.lisp` has the commands, chords and minibuffer
 - `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
 - `src/emacs.lisp` opens frames, and `src/help.lisp` writes and opens the help page
