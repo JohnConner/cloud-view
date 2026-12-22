@@ -7,10 +7,14 @@
 ;;; sides talk through files, so the other Lisp must be on this machine.
 
 (defstruct profile
-  "Shares are of the CPU time spent in the project and what it calls, from 0 to 1.
+  "Shares are of the CPU time spent in the project and what it calls, from 0 to 1, or of
+the memory that was allocated there.
 With a SCOPE they are of the time spent beneath that definition."
   ;; What the profiler saw since it started, and what of that to show.
   (all-traces '())                     ; (COUNT . FRAMES), innermost frame first
+  (all-memory '())                     ; the same with bytes allocated as COUNT
+  (memory-samples 0)                   ; how many samples those come from
+  (measure :time)                      ; or :MEMORY: which of the two to show
   (all-seconds 0.0)
   (start nil)                          ; COUNTS when the user reset them, or NIL
   (history '())                        ; COUNTS from the last few seconds, latest first
@@ -233,27 +237,31 @@ many there are, all within the scope of PROFILE."
 
 (defparameter *recent-seconds* 5 "How far back the view of recent time goes.")
 
-(defstruct (counts (:constructor make-counts (seconds numbers)))
+(defstruct (counts (:constructor make-counts (seconds time memory)))
   "How far the profiler was at some time."
   seconds
-  numbers)  ; a vector with the count of each trace, in the order of the traces
+  time      ; a vector with the count of each trace, in the order of the traces
+  memory)   ; the same for memory
 
 (defun current-counts (profile)
   (make-counts (profile-all-seconds profile)
-               (map 'vector #'car (profile-all-traces profile))))
+               (map 'vector #'car (profile-all-traces profile))
+               (map 'vector #'car (profile-all-memory profile))))
 
-(defun traces-since (counts traces)
+(defun traces-since (counts traces measure)
   "TRACES without what COUNTS had already."
-  (loop with numbers = (counts-numbers counts)
+  (loop with numbers = (if (eq measure :memory) (counts-memory counts) (counts-time counts))
         for (count . frames) in traces
         for index from 0
         for new = (- count (if (< index (length numbers)) (aref numbers index) 0))
         when (plusp new) collect (cons new frames)))
 
-(defun add-samples (profile seconds traces)
+(defun add-samples (profile seconds traces &optional memory (memory-samples 0))
   "Take in a newer result of the same run."
   (setf (profile-all-seconds profile) seconds
-        (profile-all-traces profile) traces)
+        (profile-all-traces profile) traces
+        (profile-all-memory profile) memory
+        (profile-memory-samples profile) memory-samples)
   (push (current-counts profile) (profile-history profile))
   ;; Keep one that is old enough, and all the later ones.
   (let ((old (member-if (lambda (counts)
@@ -269,9 +277,13 @@ many there are, all within the scope of PROFILE."
                                        (- (profile-all-seconds profile) *recent-seconds*)))
                                  (profile-history profile)))
                    (profile-start profile)))
-        (traces (profile-all-traces profile)) (seconds (profile-all-seconds profile)))
+        (traces (if (eq :memory (profile-measure profile))
+                    (profile-all-memory profile)
+                    (profile-all-traces profile)))
+        (seconds (profile-all-seconds profile)))
     (setf (profile-seconds profile) (if since (- seconds (counts-seconds since)) seconds))
-    (show-traces graph project profile (if since (traces-since since traces) traces))))
+    (show-traces graph project profile
+                 (if since (traces-since since traces (profile-measure profile)) traces))))
 
 (defun reset-counts (graph project profile)
   "Start counting again from here."
@@ -490,6 +502,8 @@ can be found."
            :package (main-package-name project)
            :seconds *profile-seconds*
            :attached (and (not (eq place :new)) t)
+           ;; This works with the garbage collector, so not in someone's running program.
+           :memory (eq place :new)
            :user user)
      (etypecase work
        (null '())
@@ -772,8 +786,10 @@ a function that stops the job, and ON-PROGRESS with each result so far."
   "Write the counts of PROFILE since its start or last reset to FILE."
   (when (probe-file file)
     (error "~A exists already. Choose another name." (uiop:native-namestring file)))
-  (let ((start (profile-start profile)) (traces (profile-all-traces profile))
-        (seconds (profile-all-seconds profile)))
+  (let* ((start (profile-start profile)) (traces (profile-all-traces profile))
+         (seconds (profile-all-seconds profile))
+         (all-memory (profile-all-memory profile))
+         (memory (if start (traces-since start all-memory :memory) all-memory)))
     (ensure-directories-exist file)
     (with-open-file (out file :direction :output :external-format :utf-8)
       (with-standard-io-syntax
@@ -784,7 +800,11 @@ a function that stops the job, and ON-PROGRESS with each result so far."
                        :work (profile-work profile)
                        :runs (and (null start) (profile-runs profile))
                        :seconds (if start (- seconds (counts-seconds start)) seconds)
-                       :traces (if start (traces-since start traces) traces))
+                       :traces (if start (traces-since start traces :time) traces)
+                       :memory memory
+                       :memory-samples (round (* (profile-memory-samples profile)
+                                                 (reduce #'+ memory :key #'car))
+                                              (max 1 (reduce #'+ all-memory :key #'car))))
                  out)
           (terpri out))))))
 

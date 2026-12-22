@@ -20,6 +20,10 @@
 (defvar *traces* (make-hash-table :test 'equal)
   "Stack -> (COUNT . STACK), where COUNT is how often it was seen.")
 (defvar *trace-list* '() "The values of *TRACES*, latest first.")
+(defvar *memory* (make-hash-table :test 'equal)
+  "The same for memory, where COUNT is how many bytes were allocated.")
+(defvar *memory-list* '())
+(defvar *memory-notes* 0 "How many samples that comes from.")
 (defvar *samples* 0)
 (defvar *seconds* 0)
 (defvar *facts* '() "What ASDF knows about the project.")
@@ -63,22 +67,182 @@ Local functions and lambdas count as the definition they are in."
      (lambda (thread trace)
        (declare (ignore thread))
        (incf *samples*)
-       (let ((frames '()))
+       (let ((frames '()) (noting nil))
          ;; Outermost first, so FRAMES ends up with the innermost first.
          (sb-sprof::map-trace-pc-locs
           (lambda (info pc)
             (declare (ignore pc))
             (when (typep info 'sb-di::compiled-debug-fun)
               (let ((frame (describe-frame (sb-di:debug-fun-name info))))
+                (when (equal frame '("CLOUD-VIEW-RUNNER" "NOTE-ALLOCATION")) (setf noting t))
                 (when (and frame (not (equal frame (first frames))))
                   (push frame frames)))))
           trace)
-         (let ((trace (or (gethash frames *traces*)
-                          (first (push (setf (gethash frames *traces*) (cons 0 frames))
-                                       *trace-list*)))))
-           (incf (car trace)))))
+         ;; The time that watching the memory takes is not the project's.
+         (unless noting
+           (let ((trace (or (gethash frames *traces*)
+                            (first (push (setf (gethash frames *traces*) (cons 0 frames))
+                                         *trace-list*)))))
+             (incf (car trace))))))
      sb-sprof::*samples*)
     (sb-sprof:reset)))
+
+;;; Memory. SBCL's own allocation profiler leaves out the function that allocates and
+;;; counts large arrays like small ones. But whenever so many bytes have been allocated,
+;;; SBCL interrupts the thread that allocates to collect garbage. Here it is made to do
+;;; that more often. Each time we note who it was, and mostly let the garbage be.
+;;;
+;;; The places of the samples are at random on the line of all bytes ever allocated, so
+;;; an allocation is hit in proportion to its size. This works with the inside of SBCL,
+;;; so it is only done in a Lisp that was started for the purpose.
+
+(defvar *watching* nil "True while memory is watched, in all threads.")
+(sb-ext:defglobal *step* 0)       ; bytes between two samples, on average
+(sb-ext:defglobal *collect-at* 0) ; bytes in use at which garbage is really collected
+(sb-ext:defglobal *between* 0)    ; what BYTES-CONSED-BETWEEN-GCS was
+(sb-ext:defglobal *noting* 0)     ; time it took to note samples, and since when
+(sb-ext:defglobal *since* 0)
+(sb-ext:defglobal *shared* (vector 0 '())) ; where the next sample is, and the new ones
+(declaim (type (simple-array sb-ext:word (1)) *random*))
+(sb-ext:defglobal *random* (make-array 1 :element-type 'sb-ext:word :initial-element 0))
+(defvar *asked* nil "True in a thread that has called GC.")
+(defvar *in-note* nil "True in a thread that is noting a sample.")
+
+(defun memory-watchable-p ()
+  (and (member :x86-64 *features*) (member :gencgc *features*) (member :linux *features*)
+       (not (member :sb-safepoint *features*)) (not (member :mark-region-gc *features*))
+       (sb-sys:find-foreign-symbol-address "auto_gc_trigger")
+       (sb-sys:find-foreign-symbol-address "bytes_allocated")
+       (sb-sys:find-foreign-symbol-address "bytes_consed_between_gcs")
+       (fboundp 'sb-kernel::sub-gc) (boundp 'sb-kernel::*n-bytes-freed-or-purified*)
+       t))
+
+(defmacro in-use () '(sb-alien:extern-alien "bytes_allocated" sb-alien:unsigned-long))
+(defmacro gc-trigger () '(sb-alien:extern-alien "auto_gc_trigger" sb-alien:unsigned-long))
+(defmacro gc-between ()
+  '(sb-alien:extern-alien "bytes_consed_between_gcs" sb-alien:unsigned-long))
+
+(defun ever-allocated ()
+  (+ (in-use) (symbol-value 'sb-kernel::*n-bytes-freed-or-purified*)))
+
+(defun random-fraction ()
+  "Above 0, and up to 1. RANDOM is not made for several threads at once; this is splitmix64."
+  (flet ((mix (number shift factor)
+           (ldb (byte 64 0) (* (logxor number (ash number (- shift))) factor))))
+    (let* ((next (sb-ext:atomic-incf (aref *random* 0)
+                     (- #x9E3779B97F4A7C15 (expt 2 64)))) ; signed, for ATOMIC-INCF
+           (mixed (mix (mix next 30 #xBF58476D1CE4E5B9) 27 #x94D049BB133111EB)))
+      (/ (1+ (ldb (byte 53 11) (logxor mixed (ash mixed -31)))) (expt 2d0 53)))))
+
+(defun gap ()
+  "Random, so that the samples fall evenly on all bytes."
+  (max 16 (round (* *step* (- (log (random-fraction)))))))
+
+(defun set-gc-trigger ()
+  "Have SBCL call SUB-GC at the next sample, or when it is time to collect garbage."
+  (setf (gc-trigger)
+        (min *collect-at*
+             (max 0 (- (svref *shared* 0)
+                       (symbol-value 'sb-kernel::*n-bytes-freed-or-purified*))))))
+
+(defun adjust-step (now)
+  "Look less often when that takes more than 4% of the time, and more often again when it
+takes much less."
+  (let ((passed (- now *since*)))
+    (when (> passed (/ internal-time-units-per-second 10))
+      (cond ((> (* 25 *noting*) passed) (setf *step* (min (* 2 *step*) (* 32 1024 1024))))
+            ((< (* 100 *noting*) passed) (setf *step* (max (floor *step* 2) (* 512 1024)))))
+      (setf *noting* 0 *since* now))))
+
+(defun note-allocation ()
+  "Note the stack, for each sample that lies in what was allocated since the last one."
+  (let* ((now (ever-allocated)) (bytes 0) (names '()) (start (get-internal-real-time))
+         (step *step*)) ; the next place was chosen with this
+    (adjust-step start)
+    (loop for place = (svref *shared* 0)
+          while (<= place now)
+          do (when (eql place (sb-ext:compare-and-swap (svref *shared* 0) place (+ place (gap))))
+               (incf bytes step)
+               (setf step *step*)))
+    (when (plusp bytes)
+      (let ((sb-kernel:*handler-clusters* nil))
+        ;; Also when the stack is nearly full.
+        (handler-case
+            (loop for frame = (sb-di:top-frame) then (sb-di:frame-down frame)
+                  repeat 200 while frame
+                  do (push (sb-di:debug-fun-name (sb-di:frame-debug-fun frame)) names))
+          (serious-condition () nil)))
+      (sb-ext:atomic-push (cons bytes (nreverse names)) (svref *shared* 1))
+      (incf *noting* (- (get-internal-real-time) start)))))
+
+(defun collect-garbage-and-go-on (sub-gc generation)
+  (prog1 (funcall sub-gc generation)
+    (let ((used (in-use)))
+      (setf *collect-at* (+ used (min *between*
+                                      (floor (- (sb-ext:dynamic-space-size) used) 2)))))
+    (set-gc-trigger)))
+
+(defun watch-memory (sub-gc generation)
+  "Called instead of SBCL's SUB-GC. Its value 0 means that nothing is left to do."
+  (cond ((or (not *watching*) sb-kernel::*gc-inhibit*) (funcall sub-gc generation))
+        (*asked* (collect-garbage-and-go-on sub-gc generation))
+        (t
+         ;; Not in WITHOUT-GCING: looking at the stack takes locks, and another thread may
+         ;; hold one while it is stopped for a collection.
+         (sb-sys:without-interrupts
+           (unless *in-note*
+             (let ((*in-note* t))
+               (note-allocation)))
+           (cond ((>= (in-use) *collect-at*) (collect-garbage-and-go-on sub-gc generation))
+                 (t (set-gc-trigger)
+                    (setf sb-kernel::*gc-pending* nil)
+                    0))))))
+
+(defun watch-gc (gc &rest arguments)
+  (let ((*asked* t)) (apply gc arguments)))
+
+(defun start-watching-memory ()
+  (when (and (job :memory) (memory-watchable-p))
+    (setf (aref *random* 0) (random (expt 2 64) (make-random-state t))
+          *step* (* 512 1024)
+          *noting* 0 *since* (get-internal-real-time)
+          *between* (gc-between)
+          *collect-at* (gc-trigger)
+          *shared* (vector (+ (ever-allocated) (gap)) '())
+          ;; SBCL looks ahead only at allocations that are larger than this.
+          (gc-between) 65536
+          *watching* t)
+    (sb-int:encapsulate 'sb-ext:gc 'cloud-view #'watch-gc)
+    (sb-int:encapsulate 'sb-kernel::sub-gc 'cloud-view #'watch-memory)
+    (set-gc-trigger)))
+
+(defun stop-watching-memory ()
+  (when *watching*
+    (setf *watching* nil)
+    (sb-int:unencapsulate 'sb-kernel::sub-gc 'cloud-view)
+    (sb-int:unencapsulate 'sb-ext:gc 'cloud-view)
+    (setf (gc-between) *between*
+          (gc-trigger) *collect-at*)
+    (merge-memory-notes)))
+
+(defun merge-memory-notes ()
+  "Add the new samples to *MEMORY*."
+  (loop for (bytes . names) in (loop for new = (svref *shared* 1)
+                                     when (eq new (sb-ext:compare-and-swap
+                                                   (svref *shared* 1) new '()))
+                                       return (reverse new))
+        do (let ((frames '()))
+             (dolist (name names)
+               (let ((frame (describe-frame name)))
+                 (when (and frame (not (equal frame (first frames)))
+                            (string/= (first frame) "CLOUD-VIEW-RUNNER"))
+                   (push frame frames))))
+             (setf frames (nreverse frames))
+             (incf *memory-notes*)
+             (incf (car (or (gethash frames *memory*)
+                            (first (push (setf (gethash frames *memory*) (cons 0 frames))
+                                         *memory-list*))))
+                   bytes))))
 
 (defun start-sampling ()
   (sb-sprof:start-profiling :mode :cpu :sample-interval 0.002 :max-samples 100000))
@@ -93,6 +257,7 @@ or less often if there are so many that it takes long. Sampling pauses meanwhile
              (unwind-protect
                   (ignore-errors
                    (note-samples)
+                   (merge-memory-notes)
                    (funcall note-time)
                    (write-result (result) (job :live)))
                (start-sampling))
@@ -105,6 +270,7 @@ or less often if there are so many that it takes long. Sampling pauses meanwhile
     (flet ((note-time ()
              (setf *seconds* (+ before (/ (- (get-internal-real-time) start)
                                           internal-time-units-per-second)))))
+      (start-watching-memory)
       (start-sampling)
       (let ((reporter (sb-thread:make-thread #'report-while-running
                                              :arguments (list finished #'note-time)
@@ -113,6 +279,7 @@ or less often if there are so many that it takes long. Sampling pauses meanwhile
           (sb-thread:signal-semaphore finished)
           (sb-thread:join-thread reporter :default nil)
           (sb-sprof:stop-profiling)
+          (stop-watching-memory)
           (note-time)
           (note-samples))))))
 
@@ -243,7 +410,8 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
 (defun result (&key failure (runs 0))
   "What to write. Later results have the same traces in the same places, and more."
   (list :facts *facts* :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
-        :traces (reverse *trace-list*)))
+        :traces (reverse *trace-list*)
+        :memory (reverse *memory-list*) :memory-samples *memory-notes*))
 
 (defun write-result (result file)
   "Write to another file first, so that the viewer never sees half a result."
@@ -268,8 +436,10 @@ it can close this. That also happens when the viewer itself is gone."
   "Do the job and write its result."
   (setf *job* (with-open-file (in job-file :external-format :utf-8)
                 (with-standard-io-syntax (read in)))
-        *samples* 0 *seconds* 0 *trace-list* '() *facts* '())
+        *samples* 0 *seconds* 0 *trace-list* '() *facts* '()
+        *memory-list* '() *memory-notes* 0)
   (clrhash *traces*)
+  (clrhash *memory*)
   (when (job :user) (stop-with-input))
   (let* ((runs 0)
          (failure (handler-case

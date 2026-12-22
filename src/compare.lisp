@@ -6,7 +6,9 @@
 (defstruct comparison
   "The earlier profile. Values are parts of the time that the earlier run took in the
 project it was of, so 1.0 means as much time as that whole run."
-  traces paths     ; of the earlier profile, as in PROFILE
+  time memory      ; traces of the earlier profile, as in PROFILE
+  (unit 1.0)       ; of memory, how many bytes a sample stands for
+  traces paths     ; those that are shown
   samples          ; how many of them were in the project
   runs work date
   (per-run nil)    ; true if both say how often the work ran, so that times compare
@@ -52,8 +54,9 @@ dependency opened from it goes by the same numbers."
   (let* ((base (float (comparison-samples comparison) 1.0))
          (ratio (comparison-ratio comparison))
          (size (abs (- (* now ratio) before)))
-         ;; Counts of samples vary by about their square root.
-         (chance (sqrt (+ before 1.0 (* ratio ratio (+ now 1.0))))))
+         ;; Numbers of samples vary by about their square root.
+         (unit (comparison-unit comparison))
+         (chance (sqrt (* unit (+ before unit (* ratio ratio (+ now unit)))))))
     (make-change (/ before base) (/ (* now ratio) base)
                  (and (> size (* 2.5 chance)) (> (/ size base) 0.002)))))
 
@@ -79,10 +82,27 @@ dependency opened from it goes by the same numbers."
 (defun compare-profile (graph project profile saved)
   "Compare PROFILE with SAVED, which READ-SAVED-PROFILE returned."
   (setf (profile-comparison profile)
-        (make-comparison :traces (getf saved :traces) :runs (getf saved :runs)
+        (make-comparison :time (getf saved :traces) :memory (getf saved :memory)
+                         :runs (getf saved :runs)
                          :work (getf saved :work) :date (getf saved :date)))
-  (clrhash (profile-shown profile))
+  (choose-comparison profile)
   (show-counts graph project profile))
+
+(defun choose-comparison (profile)
+  "Compare what PROFILE shows, which is time or memory, with the same of before."
+  (let ((comparison (profile-comparison profile)))
+    (clrhash (profile-shown profile))
+    (when comparison
+      (let ((memory (eq :memory (profile-measure profile))))
+        (setf (comparison-paths comparison) nil
+              (comparison-traces comparison) (if memory
+                                                 (comparison-memory comparison)
+                                                 (comparison-time comparison))
+              (comparison-unit comparison)
+              (if memory
+                  (/ (float (reduce #'+ (profile-all-memory profile) :key #'car) 1.0)
+                     (max 1 (profile-memory-samples profile)))
+                  1.0))))))
 
 (defun inherit-comparison (profile from)
   "PROFILE shows what the project of FROM spent in a dependency. Compare that too."
@@ -91,6 +111,7 @@ dependency opened from it goes by the same numbers."
           (and comparison
                (make-comparison
                 :traces (traces-beneath (profile-finder from) (comparison-traces comparison))
+                :unit (comparison-unit comparison)
                 :samples (comparison-samples comparison) :ratio (comparison-ratio comparison)
                 :per-run (comparison-per-run comparison) :runs (comparison-runs comparison)
                 :work (comparison-work comparison) :date (comparison-date comparison))))))
@@ -112,9 +133,9 @@ dependency opened from it goes by the same numbers."
 
 (defun describe-factor (before now)
   "How much faster or slower NOW is, in words."
-  (cond ((and (zerop before) (zerop now)) "no time in either")
+  (cond ((and (zerop before) (zerop now)) "nothing in either")
         ((zerop before) "new")
-        ((zerop now) "no time any more")
+        ((zerop now) "nothing any more")
         ((< (abs (- now before)) (* 0.02 before)) "about the same")
         ((< now before) (format nil "~,1Fx less" (/ before now)))
         (t (format nil "~,1Fx more" (/ now before)))))
@@ -131,17 +152,20 @@ dependency opened from it goes by the same numbers."
 
 (defun describe-whole-change (profile)
   "How the run as a whole changed, or why that can't be said."
-  (let ((comparison (profile-comparison profile)))
+  (let ((comparison (profile-comparison profile))
+        (memory (eq :memory (profile-measure profile))))
     (if (comparison-per-run comparison)
         (let ((change (find-change comparison (comparison-samples comparison)
                                    (reduce #'+ (profile-paths profile) :key #'car))))
-          (cond ((not (change-clear change)) "No clear change in the time of a whole run")
+          (cond ((not (change-clear change))
+                 (format nil "No clear change in the ~:[time~;memory~] of a whole run" memory))
                 ((< (change-now change) (change-before change))
-                 (format nil "A whole run is ~,1Fx faster"
+                 (format nil "A whole run ~:[is ~,1Fx faster~;allocates ~,1Fx less~]" memory
                          (/ (change-before change) (max 0.001 (change-now change)))))
-                (t (format nil "A whole run is ~,1Fx slower"
+                (t (format nil "A whole run ~:[is ~,1Fx slower~;allocates ~,1Fx more~]" memory
                            (/ (change-now change) (change-before change))))))
-        "These compare parts of each run, not how long it took")))
+        (format nil "These compare parts of each run, not how ~:[long it took~;much it allocated~]"
+                memory))))
 
 (defun largest-changes (comparison count)
   "The definitions with the largest clear changes, as a list of (NODE . CHANGE)."

@@ -527,7 +527,7 @@ changed."
   (when (and profile (profile-comparison profile))
     (return-from describe-share (describe-change (profile-comparison profile) node)))
   (and (plusp share)
-       (format nil "~,1F% of the CPU time~@[ in ~A~]" (* 100 share)
+       (format nil "~,1F% of the ~A~@[ in ~A~]" (* 100 share) (measure-name profile)
                (and (profile-scope profile) (node-label (profile-scope profile))))))
 
 (defun describe-node (node share profile selected)
@@ -606,16 +606,25 @@ changed."
     (let ((profile (visit-profile (current-visit app))))
       (when profile (draw-timing-legend app profile (- y 58))))))
 
+(defun bytes-text (bytes)
+  (loop for (unit size) in '(("GB" 1e9) ("MB" 1e6) ("KB" 1e3))
+        when (>= bytes size) return (format nil "~,1F ~A" (/ bytes size) unit)
+        finally (return (format nil "~D bytes" bytes))))
+
 (defun draw-timing-legend (app profile y)
   "What the lines stand for, from no time to the busiest one."
   (when (profile-comparison profile)
     (return-from draw-timing-legend (draw-comparison-legend app profile y)))
   (let ((font (app-font app)))
-    (draw-text font (format nil "~:[~;Running, ~]~:[~;last ~]~,1F s, ~D samples"
+    (draw-text font (format nil "~:[~;Running, ~]~:[~;last ~]~,1F s, ~A"
                             (profile-live profile) (profile-recent profile)
-                            (profile-seconds profile) (profile-samples profile))
+                            (profile-seconds profile)
+                            (if (eq :memory (profile-measure profile))
+                                (format nil "~A allocated" (bytes-text (profile-samples profile)))
+                                (format nil "~D samples" (profile-samples profile))))
                11 (- y 40) (if (profile-live profile) '(1.0 0.80 0.60) *dim-text*))
-    (draw-text font (format nil "CPU time in each call~@[ beneath ~A~]"
+    (draw-text font (format nil "~:[CPU time~;Memory allocated~] in each call~@[ beneath ~A~]"
+                            (eq :memory (profile-measure profile))
                             (and (profile-scope profile) (node-label (profile-scope profile))))
                11 (- y 20) *text*)
     (loop for part in '(1.0 0.25 0.05)
@@ -626,14 +635,18 @@ changed."
                           60 top *dim-text*)))))
 
 (defun draw-comparison-legend (app profile y)
-  (let ((font (app-font app)) (comparison (profile-comparison profile)))
+  (let ((font (app-font app)) (comparison (profile-comparison profile))
+        (memory (eq :memory (profile-measure profile))))
     (draw-text font (describe-whole-change profile) 11 (- y 40) *text*)
-    (draw-text font (format nil "Changes since ~A, in % of ~:[the time~;that run~]~@[, beneath ~A~]"
+    (draw-text font (format nil "Changes since ~A, in % of ~:[the ~A~;that run~*~]~@[, beneath ~A~]"
                             (comparison-date comparison) (comparison-per-run comparison)
+                            (measure-name profile)
                             (and (profile-scope profile) (node-label (profile-scope profile))))
                11 (- y 20) *dim-text*)
-    (loop for (label color width) in (list (list "slower" *slower-color* 5)
-                                           (list "faster" *faster-color* 5)
+    (loop for (label color width) in (list (list (if memory "more memory" "slower")
+                                                 *slower-color* 5)
+                                           (list (if memory "less memory" "faster")
+                                                 *faster-color* 5)
                                            (list "no clear change" *same-color* 1))
           for top from y by 18
           do (draw-box 11 (+ top 8 (/ width -2)) 40 width color)

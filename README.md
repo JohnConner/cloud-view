@@ -183,6 +183,7 @@ page with all of them, in your web browser.
 | `C-c p`, `q` | profile, stop or hide the timings |
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
 | `C-c u` | choose the user account to profile this project under |
+| `C-c m` | switch between CPU time and allocated memory |
 | `C-c r`, `C-c z` | only recent time or all of it, count from zero |
 | `C-x C-s`, `C-c o` | save timings, open saved ones |
 | `C-c c` | compare with earlier timings, or stop comparing |
@@ -210,6 +211,13 @@ then hides them. While timings are shown:
 - Opening a dependency shows the time that the project you came from spent in it,
   with lines from the gold cube to what it called. This works during a run too.
   `C-c p` there profiles the dependency by itself instead.
+- `C-c m` switches the lines between CPU time and the memory that was allocated, in
+  the same run. This works in a comparison and with saved timings too. Memory is
+  what was allocated, also if it was freed since. It is sampled about every 512 KB,
+  so what allocates little may not show, and it can slow a program that allocates a lot by up to about a third.
+  The `C-c c` colors then mean less and more memory. Memory is measured only in a
+  new Lisp: it works through SBCL's garbage collector, where a fault would end your
+  running program. Timings saved before this existed have CPU time only.
 - `C-c r` switches between all the time so far and only the last five seconds,
   which shows what a long-running program is doing now. To change how far back
   it goes, set `ast-graph::*recent-seconds*`.

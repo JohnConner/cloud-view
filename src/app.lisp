@@ -362,7 +362,8 @@ before it is laid out, and THEN with the visit when it is on screen."
   "Show the samples so far, once there are any in this project."
   (let* ((visit (job-visit job)) (profile (job-profile job)))
     (when (getf result :traces)
-      (add-samples profile (getf result :seconds) (getf result :traces))
+      (add-samples profile (getf result :seconds) (getf result :traces)
+                   (getf result :memory) (getf result :memory-samples 0))
       (unless (job-shown-p job)
         (when (trace-paths (project-node-finder (visit-graph visit) (visit-project visit))
                            (getf result :traces))
@@ -403,9 +404,9 @@ before it is laid out, and THEN with the visit when it is on screen."
              (say app "Nothing in ~A ran for long enough to measure. ~
                        Try C-c p with an expression that calls it" name))
             (t (say app "~A: ~,1F s, ~D samples in this code~@[. It stopped with: ~A~]. ~
-                         q hides the timings"
+                         q hides the timings~:[~;, C-c m shows memory~]"
                     name (profile-seconds profile) (profile-samples profile)
-                    (and failure (clip failure 60))))))))
+                    (and failure (clip failure 60)) (profile-all-memory profile)))))))
 
 ;;; Timings of a dependency, from profiling the project that uses it
 
@@ -423,7 +424,8 @@ VISIT's own takes precedence."
           (unless old
             (setf old (make-profile :entry cube) (visit-profile visit) old))
           (inherit-comparison old from)
-          (setf (profile-seconds old) (profile-seconds from)
+          (setf (profile-measure old) (profile-measure from)
+                (profile-seconds old) (profile-seconds from)
                 (profile-recent old) (profile-recent from)
                 (profile-live old) (profile-live from))
           (show-traces graph project old traces)
@@ -441,8 +443,9 @@ VISIT's own takes precedence."
   (let* ((visit (current-visit app)) (profile (visit-profile visit))
          (parent (second (app-visits app))))
     (when (and profile (profile-entry profile) parent (visit-profile parent))
-      (say app "~A spent ~,1F% of its time in ~A. q hides the timings"
-           (project-name (visit-project parent))
+      (say app "~A ~:[spent ~,1F% of its time~;allocated ~,1F% of its memory~] in ~A. ~
+                q hides the timings"
+           (project-name (visit-project parent)) (eq :memory (profile-measure profile))
            (* 100.0 (/ (profile-samples profile)
                        (max 1 (profile-samples (visit-profile parent)))))
            (project-name (visit-project visit))))))
@@ -467,6 +470,23 @@ one that its timings come from. Signals an error when there is none."
     (update-counts app visit)
     (say app "Showing ~:[all the time so far~;only the last ~D seconds~]. C-c r switches"
          (profile-recent profile) *recent-seconds*)))
+
+(defun toggle-memory (app)
+  "Switch between CPU time and memory, also in a comparison."
+  (let* ((visit (measured-visit app)) (profile (visit-profile visit))
+         (comparison (profile-comparison profile))
+         (memory (eq :time (profile-measure profile))))
+    (when (and memory (null (profile-all-memory profile)))
+      (error "~:[These timings have CPU time only. Memory is measured in a new Lisp, and ~
+              older saved timings lack it~;No memory use yet. It is measured only in a new Lisp~]"
+             (profile-live profile)))
+    (when (and memory comparison (null (comparison-memory comparison)))
+      (error "The earlier timings have CPU time only, so memory can't be compared"))
+    (setf (profile-measure profile) (if memory :memory :time))
+    (choose-comparison profile)
+    (update-counts app visit)
+    (say app "Showing ~:[CPU time~;the memory that was allocated~]. C-c m switches~@[. ~A~]"
+         memory (and comparison (describe-whole-change profile)))))
 
 (defun reset-timings (app)
   "Count from zero again. A program that is running goes on."
@@ -501,6 +521,8 @@ one that its timings come from. Signals an error when there is none."
              (remove-profile visit)
              (setf (visit-selected visit) nil)
              (let ((profile (make-profile :all-traces (getf saved :traces) :all-seconds seconds
+                                          :all-memory (getf saved :memory)
+                                          :memory-samples (getf saved :memory-samples 0)
                                           :work (getf saved :work)
                                           :runs (getf saved :runs))))
                (setf (visit-profile visit) profile)
@@ -553,13 +575,17 @@ one that its timings come from. Signals an error when there is none."
 (defun describe-time (profile node)
   (when (profile-comparison profile)
     (return-from describe-time (or (describe-change (profile-comparison profile) node)
-                                   "no time measured in either")))
+                                   "nothing measured in either")))
   (multiple-value-bind (all own) (time-at profile node)
     (if (zerop all)
         (if (profile-recent profile)
-            "no recent time"
-            "no time measured, so the lines show the whole project")
-        (format nil "~,1F% of the CPU time, ~,1F% in its own code" (* 100 all) (* 100 own)))))
+            "nothing recent"
+            "nothing measured, so the lines show the whole project")
+        (format nil "~,1F% of the ~A, ~,1F% in its own code" (* 100 all)
+                (measure-name profile) (* 100 own)))))
+
+(defun measure-name (profile)
+  (if (eq :memory (profile-measure profile)) "memory" "CPU time"))
 
 (defun edit-node (app node)
   (say app "Opening ~A in Emacs" (node-place node))

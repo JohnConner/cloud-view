@@ -528,6 +528,10 @@ While some definitions are marked, that is the next one of those."
   "Show the CPU time of the last few seconds, or all of it"
   (toggle-recent app))
 
+(defcommand switch-to-memory ("C-c m") (app)
+  "Switch between CPU time and allocated memory"
+  (toggle-memory app))
+
 (defcommand reset-counters ("C-c z") (app)
   "Count CPU time from zero again, without stopping the program"
   (reset-timings app))
