@@ -10,6 +10,8 @@
 
 (defstruct popup
   title
+  (node nil)  ; the definition whose source it shows, or NIL for a value
+  (color (kind-color :variable))
   (header '()) ; lines about the value, above the value itself
   (lines '())
   (first 0)   ; the line at the top
@@ -29,8 +31,9 @@
 
 (defun wrap-lines (text columns)
   "The lines of TEXT, with those longer than COLUMNS cut into pieces."
-  (loop for line in (uiop:split-string (string-right-trim '(#\Newline) text)
-                                       :separator '(#\Newline))
+  (loop for line in (or (uiop:split-string (string-right-trim '(#\Newline) text)
+                                           :separator '(#\Newline))
+                        '("")) ; an empty line is one too
         append (loop for start from 0 by columns
                      collect (subseq line start (min (length line) (+ start columns)))
                      while (< (+ start columns) (length line)))))

@@ -83,6 +83,13 @@ It is the global value, not one that a thread has bound for itself. The program
 goes on meanwhile. Only the start of a very large value is shown, and printing
 stops after five seconds. Printing uses the program's own `print-object` methods.
 
+## Reading the source
+
+`v` shows the selected definition in a popup: what kind it is and where, its
+arguments, docstring and code. While it is open it follows the selection, so `C-n`
+and `C-p` leaf through the project. `C-v`, `M-v` and the wheel scroll it. `v` again,
+`C-g` or a click elsewhere closes it.
+
 ## Showing only a part
 
 `f` shows only the selected definition or cube with what it uses and what uses it,
@@ -116,6 +123,7 @@ page with all of them, in your web browser.
 | `C-f`, `C-b` | next, previous cube |
 | `RET` or `M-.` | open the selection |
 | `C-s`, `C-r` | search by name |
+| `v` | show the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | show only what is around the selection, or all; widen, narrow |
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
@@ -269,6 +277,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
   `src/profile-runner.lisp` is the part that runs in the other Lisp
 - `src/check.lisp` corrects the view, and `src/asdf-facts.lisp` is the part that asks
   ASDF in the other Lisp
+- `src/preview.lisp` shows source
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that
   runs in the other Lisp
 

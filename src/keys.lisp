@@ -549,13 +549,20 @@
   (setf (app-auto-fit app) nil
         (app-distance app) (max 0.5 (min 900.0 (* factor (app-distance app))))))
 
+(defun scroll-page (app direction)
+  "Scroll the popup, if there is one, by a page. Returns true if so."
+  (let ((popup (app-popup app)))
+    (when popup
+      (scroll-popup popup (* direction (max 1 (- (popup-shown popup) 2))))
+      t)))
+
 (defcommand zoom-in ("C-v" "<next>") (app)
-  "Move closer"
-  (zoom app 0.8))
+  "Move closer, or scroll down in a popup"
+  (or (scroll-page app 1) (zoom app 0.8)))
 
 (defcommand zoom-out ("M-v" "<prior>") (app)
-  "Move away"
-  (zoom app 1.25))
+  "Move away, or scroll up in a popup"
+  (or (scroll-page app -1) (zoom app 1.25)))
 
 (defcommand recenter ("C-l") (app)
   "Fit the whole project in the window"

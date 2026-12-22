@@ -859,3 +859,56 @@
     (is (eq (selected app) (node (ast-graph::current-graph app) "run")))
     (press app "f")
     (is (> (length (shown-labels app)) 3))))
+
+;;; Source in a popup
+
+(defun parts (source)
+  "What DEFINITION-PARTS says about the first definition in SOURCE."
+  (uiop:with-temporary-file (:pathname file :stream out :type "lisp")
+    (write-string source out)
+    (finish-output out)
+    (let ((project (load-project (uiop:native-namestring file))))
+      (ast-graph::definition-parts (first (project-definitions project))
+                                   (ast-graph::file-text file)))))
+
+(test parts-of-a-definition
+  (flet ((is-parts (expected source) (is (equal expected (parts source)))))
+    (is-parts '(:arguments "(a &optional (b 1))" :documentation "Doc.")
+              (format nil "(defun f (a ; first~%  &optional (b 1))~%  \"Doc.\" (list a b))"))
+    (is-parts '(:arguments "()") "(defun f () \"only a value\")")
+    (is-parts '(:arguments "((x t) y)" :documentation "D") "(defmethod m :before ((x t) y) \"D\" x)")
+    (is-parts '(:arguments "(x)" :documentation "G") "(defgeneric g (x) (:documentation \"G\"))")
+    (is-parts '(:parents "(a b)" :documentation "C")
+              "(defclass c (a b) ((s :documentation \"slot\")) (:documentation \"C\"))")
+    (is-parts '() "(defclass c () ())")
+    (is-parts '(:documentation "S") "(defstruct (s (:include r)) \"S\" a b)")
+    (is-parts '(:value "(list 1)" :documentation "V") "(defvar *v* (list 1) \"V\")")
+    (is-parts '(:value "nil") "(defvar *v* nil)")))
+
+(test preview
+  (let ((app (app-at (outer))))
+    (press app "v")
+    (is (search "Select a definition" (app-message app)))
+    (ast-graph::select app (node (ast-graph::current-graph app) "helper"))
+    (press app "v")
+    (let ((popup (ast-graph::app-popup app)))
+      (is (equal '("defun in outer, main.lisp:5" "Arguments: (x)") (ast-graph::popup-header popup)))
+      (is (equal '("(defun helper (x)" "  (incf *count* x))") (ast-graph::popup-lines popup))))
+    (press app "C-n")
+    (is (equal "run" (ast-graph::popup-title (ast-graph::app-popup app))))
+    (press app "C-f") ; a cube has no source
+    (is (null (ast-graph::app-popup app)))
+    (press app "C-p" "v" "v")
+    (is (null (ast-graph::app-popup app)))))
+
+(test preview-of-a-changed-file
+  (uiop:with-temporary-file (:pathname file :type "lisp")
+    (flet ((fill-file (text)
+             (with-open-file (out file :direction :output :if-exists :supersede)
+               (write-string text out))))
+      (fill-file "(defun one () 1)")
+      (let* ((app (app-at (load-project (uiop:native-namestring file)))))
+        (fill-file (format nil ";; new~%(defun one () 1)"))
+        (press app "C-n" "v")
+        (is (search "has changed" (second (ast-graph::popup-header (ast-graph::app-popup app)))))
+        (is (null (ast-graph::popup-lines (ast-graph::app-popup app))))))))

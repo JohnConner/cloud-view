@@ -664,13 +664,13 @@ With a PROFILE, see DRAW-TIMINGS."
                     (+ *bar-height* 11) '(0.45 0.85 0.55)))))))
 
 (defun draw-popup (app popup)
-  "The value of a variable, near where it was clicked."
+  "The value of a variable near where it was clicked, or the source of a definition."
   (let* ((font (app-font app)) (lines (popup-lines popup))
-         (rows (max 1 (min (length lines) *popup-rows*
-                           (floor (- (app-height app) 140) *line-height*))))
-         (more (> (length lines) rows))
          (header (popup-header popup))
          (above (1+ (length header)))      ; lines above the value
+         (rows (max 1 (min (length lines) *popup-rows*
+                           (- (floor (- (app-height app) 120) *line-height*) above))))
+         (more (> (length lines) rows))
          (width (min (- (app-width app) 8)
                      (+ 24 (reduce #'max (list* (popup-title popup) (append header lines))
                                    :key (lambda (line) (text-width font line))))))
@@ -680,10 +680,10 @@ With a PROFILE, see DRAW-TIMINGS."
     (setf (popup-box popup) (list x y width height)
           (popup-shown popup) rows)
     (scroll-popup popup 0)
-    (draw-box (1- x) (1- y) (+ width 2) (+ height 2) (kind-color :variable) 0.8)
+    (draw-box (1- x) (1- y) (+ width 2) (+ height 2) (popup-color popup) 0.8)
     (draw-box x y width height '(0.09 0.10 0.16) 1.0)
     (add-region app x y width height #'identity)
-    (draw-text font (popup-title popup) (+ x 10) (+ y 6) (kind-color :variable))
+    (draw-text font (popup-title popup) (+ x 10) (+ y 6) (popup-color popup))
     (loop for line in header
           for top from (+ y 6 *line-height*) by *line-height*
           do (draw-text font line (+ x 10) top *dim-text*))
@@ -693,7 +693,7 @@ With a PROFILE, see DRAW-TIMINGS."
             do (draw-text font line (+ x 10) top *text*)
                (incf top *line-height*))
       (when more
-        (draw-text font (format nil "lines ~D to ~D of ~D, turn the wheel for more"
+        (draw-text font (format nil "lines ~D to ~D of ~D, the wheel or C-v shows more"
                                 (1+ first) (+ first rows) (length lines))
                    (+ x 10) top *dim-text*)))))
 

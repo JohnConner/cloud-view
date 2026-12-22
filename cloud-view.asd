@@ -23,6 +23,7 @@
                (:file "check")
                (:static-file "value-printer.lisp")
                (:file "variable")
+               (:file "preview")
                (:file "help")
                (:file "render")
                (:file "viewer"))
