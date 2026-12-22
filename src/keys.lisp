@@ -209,7 +209,7 @@
      (let* ((keys (cons key (app-prefix app)))
             (sequence (format nil "~{~A~^ ~}" (reverse keys)))
             (command (gethash sequence *keymap*)))
-       (setf (app-prefix app) '())
+       (setf (app-prefix app) (if (string= key "C-g") (app-prefix app) '()))
        (cond ((string= key "C-g") (keyboard-quit app))
              (command (setf (app-message app) "")
                       (run-command app command))
@@ -412,7 +412,7 @@
   (let* ((name (project-name (visit-project visit)))
          (before (or (cdr (assoc name (app-profile-work app) :test #'string=)) "")))
     (read-from-minibuffer
-     app (format nil "Run in ~(~A~) (empty: test suite~:[~;, number: watch for seconds~]): "
+     app (format nil "Run in ~(~A~) (empty: test suite~:[~;, 20: watch 20 s, watch: until C-g~]): "
                  (main-package-name (visit-project visit)) (not (eq place :new)))
      (lambda (text)
        (push (cons name text) (app-profile-work app))
@@ -420,9 +420,10 @@
      :text before :point (length before))))
 
 (defcommand quit-profile ("q") (app)
-  "Hide the timings"
+  "Stop profiling, or hide the timings"
   (let ((visit (current-visit app)))
-    (when visit (remove-profile visit))))
+    (cond ((app-job app) (stop-job app))
+          (visit (remove-profile visit)))))
 
 ;;; Commands: the view
 
@@ -464,14 +465,18 @@
                                                     #'string<))))
 
 (defcommand keyboard-quit ("C-g" "ESC ESC ESC") (app)
-  "Cancel a chord, a prompt, a load or the selection"
-  (setf (app-prefix app) '()
-        (app-minibuffer app) nil
-        (app-help-p app) nil
-        (app-focus app) nil)
-  (when (app-loading app) (cancel-loading app))
-  (select app nil)
-  (say app "Quit"))
+  "Cancel a chord, a prompt, a load or the selection, or else stop profiling"
+  (let ((busy (or (app-prefix app) (app-minibuffer app) (app-help-p app) (app-loading app)
+                  (selected app))))
+    (setf (app-prefix app) '()
+          (app-minibuffer app) nil
+          (app-help-p app) nil
+          (app-focus app) nil)
+    (when (app-loading app) (cancel-loading app))
+    (select app nil)
+    (cond ((null (app-job app)) (say app "Quit"))
+          (busy (say app "Quit. C-g again stops profiling"))
+          (t (stop-job app)))))
 
 (defcommand quit-viewer ("C-x C-c") (app)
   "Leave the viewer"

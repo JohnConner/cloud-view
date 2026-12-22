@@ -150,7 +150,7 @@ and fit the cloud unless zoomed by hand."
     (gl:begin :lines)
     (loop for edge across edges
           unless (or (eq :trail (edge-kind edge))
-                     (and profile (plusp (edge-heat profile edge))))
+                     (and profile (gethash edge (profile-shown profile))))
             do (let ((bright (and lit (or (eq (edge-from edge) lit) (eq (edge-to edge) lit)))))
                  (ecase (edge-kind edge)
                    (:syntax (gl:color 0.35 0.55 0.85 (if bright 0.9 (* 0.40 (max 0.4 fade)))))
@@ -174,8 +174,9 @@ and fit the cloud unless zoomed by hand."
 
 (defun draw-timings (profile)
   "Lines are brighter, more opaque and thicker the more CPU time was spent in the call."
-  (let ((edges (sort (loop for edge being the hash-keys of (profile-edges profile)
-                           collect (cons (edge-heat profile edge) edge))
+  (let ((edges (sort (loop for edge being the hash-keys of (profile-shown profile)
+                             using (hash-value heat)
+                           collect (cons heat edge))
                      #'< :key #'car)))
     (loop for (heat . edge) in edges
           do (multiple-value-bind (r g b alpha width) (heat-style heat)
@@ -426,8 +427,13 @@ and fit the cloud unless zoomed by hand."
             (gl:vertex (+ x (* radius (cos angle))) (+ y (* radius (sin angle))))))
         (gl:end)))))
 
-(defun describe-node (node share)
-  "Lines for the box beside the mouse. SHARE is its part of the profiled time."
+(defun describe-share (share profile)
+  (and (plusp share)
+       (format nil "~,1F% of the CPU time~@[ in ~A~]" (* 100 share)
+               (and (profile-scope profile) (node-label (profile-scope profile))))))
+
+(defun describe-node (node share profile selected)
+  "Lines for the box beside the mouse. SHARE is its part of the time in PROFILE."
   (let ((dependency (node-dependency node)) (definition (node-definition node)))
     (remove
      nil
@@ -437,7 +443,7 @@ and fit the cloud unless zoomed by hand."
        (dependency
         (list (dependency-name dependency)
               (format nil "used by ~D definition~:P" (length (dependency-users dependency)))
-              (and (plusp share) (format nil "~,1F% of the CPU time" (* 100 share)))
+              (describe-share share profile)
               (ecase (dependency-status dependency)
                 (:openable "click: open it here")
                 (:builtin "part of the Lisp system")
@@ -448,12 +454,16 @@ and fit the cloud unless zoomed by hand."
                       (or (head-name (definition-cst definition)) "form")
                       (definition-package definition))
               (node-place node)
-              (and (plusp share) (format nil "~,1F% of the CPU time" (* 100 share)))
-              "click: edit in Emacs"))
+              (describe-share share profile)
+              (if (or (null profile) (eq node selected))
+                  "click: edit in Emacs"
+                  "click: time beneath it, twice: edit in Emacs")))
        (t (list (node-label node) (string-downcase (node-kind node))))))))
 
 (defun draw-node-box (app node)
-  (let* ((font (app-font app)) (lines (describe-node node (node-share app node)))
+  (let* ((font (app-font app)) (lines (describe-node node (node-share app node)
+                                                          (visit-profile (current-visit app))
+                                                          (selected app)))
          (width (+ 16 (reduce #'max lines :key (lambda (line) (text-width font line)))))
          (height (+ 12 (* *line-height* (length lines))))
          (x (min (+ (app-mouse-x app) 16) (- (app-width app) width 4)))
@@ -478,14 +488,19 @@ and fit the cloud unless zoomed by hand."
                        (kind-color kind))
              (draw-text font label 28 top *dim-text*))
     (let ((profile (visit-profile (current-visit app))))
-      (when profile (draw-timing-legend app profile (- y 78))))))
+      (when profile (draw-timing-legend app profile (- y 58))))))
 
 (defun draw-timing-legend (app profile y)
   "What the lines stand for, from no time to the busiest one."
   (let ((font (app-font app)))
-    (draw-text font "CPU time in each call" 11 y *text*)
+    (draw-text font (format nil "~:[~;Running, ~]~,1F s, ~D samples" (profile-live profile)
+                            (profile-seconds profile) (profile-samples profile))
+               11 (- y 40) (if (profile-live profile) '(1.0 0.80 0.60) *dim-text*))
+    (draw-text font (format nil "CPU time in each call~@[ beneath ~A~]"
+                            (and (profile-scope profile) (node-label (profile-scope profile))))
+               11 (- y 20) *text*)
     (loop for part in '(1.0 0.25 0.05)
-          for top from (+ y 20) by 18
+          for top from y by 18
           do (multiple-value-bind (r g b alpha width) (heat-style (sqrt part))
                (draw-box 11 (+ top 8 (/ width -2)) 40 width (list r g b) alpha)
                (draw-text font (format nil "~,1F%" (* 100 part (profile-highest profile)))
@@ -536,6 +551,7 @@ and fit the cloud unless zoomed by hand."
                                *commands*)
                        '(("" "")
                          ("click" "Open a definition in Emacs, or a cube here")
+                         ("" "With timings on screen, first show the time beneath it")
                          ("right click" "Select without opening")
                          ("drag, wheel" "Rotate, zoom to the mouse. Drag with the right button to pan"))))
          (row-height (min *line-height* (floor (- (app-height app) 120) (length rows))))

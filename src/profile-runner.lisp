@@ -1,7 +1,7 @@
 ;;; The part of the profiler that runs in the Lisp being profiled. profile.lisp
 ;;; loads it into a new Lisp, or into one that is already running. It compiles
 ;;; a project with debug information, samples it while it works, and writes the
-;;; stacks it saw to a file. The job is a property list, read from another file.
+;;; stacks it saw to a file, also from time to time while the work goes on. The job is a property list, read from another file.
 ;;;
 ;;; This may be loaded into a Lisp that someone is working in, so everything it
 ;;; changes there apart from the project itself is put back.
@@ -72,13 +72,41 @@ Local functions and lambdas count as the definition they are in."
      sb-sprof::*samples*)
     (sb-sprof:reset)))
 
+(defun start-sampling ()
+  (sb-sprof:start-profiling :mode :cpu :sample-interval 0.002 :max-samples 100000))
+
+(defun report-while-running (finished note-time)
+  "Until the semaphore FINISHED is signaled, write the samples so far twice a second,
+or less often if there are so many that it takes long. Sampling pauses meanwhile."
+  (loop with pause = 0.5
+        until (sb-thread:wait-on-semaphore finished :timeout pause)
+        do (let ((start (get-internal-real-time)))
+             (sb-sprof:stop-profiling)
+             (unwind-protect
+                  (ignore-errors
+                   (note-samples)
+                   (funcall note-time)
+                   (write-result (result) (job :live)))
+               (start-sampling))
+             (setf pause (max 0.5 (* 5.0 (/ (- (get-internal-real-time) start)
+                                            internal-time-units-per-second)))))))
+
 (defun call-sampled (function)
-  (let ((start (get-internal-real-time)))
-    (sb-sprof:start-profiling :mode :cpu :sample-interval 0.002 :max-samples 100000)
-    (unwind-protect (funcall function)
-      (sb-sprof:stop-profiling)
-      (incf *seconds* (/ (- (get-internal-real-time) start) internal-time-units-per-second))
-      (note-samples))))
+  (let ((start (get-internal-real-time)) (before *seconds*)
+        (finished (sb-thread:make-semaphore)))
+    (flet ((note-time ()
+             (setf *seconds* (+ before (/ (- (get-internal-real-time) start)
+                                          internal-time-units-per-second)))))
+      (start-sampling)
+      (let ((reporter (sb-thread:make-thread #'report-while-running
+                                             :arguments (list finished #'note-time)
+                                             :name "cloud-view reporter")))
+        (unwind-protect (funcall function)
+          (sb-thread:signal-semaphore finished)
+          (sb-thread:join-thread reporter :default nil)
+          (sb-sprof:stop-profiling)
+          (note-time)
+          (note-samples))))))
 
 ;;; Compiling with debug information
 
@@ -164,20 +192,28 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
     runs))
 
 (defun run-work ()
-  (cond ((job :watch) (call-sampled (lambda () (sleep (job :watch)))) 1)
+  (cond ((job :watch)
+         (call-sampled (lambda ()
+                         (if (eq t (job :watch)) (loop (sleep 60)) (sleep (job :watch)))))
+         1)
         ((job :expression) (run-expression))
         (t (run-tests))))
 
 ;;; Entry points
 
-(defun write-result (result)
+(defun result (&key failure (runs 0))
+  (list :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
+        :traces (loop for frames being the hash-keys of *traces* using (hash-value count)
+                      collect (cons count frames))))
+
+(defun write-result (result file)
   "Write to another file first, so that the viewer never sees half a result."
-  (let ((partial (concatenate 'string (job :output) ".partial")))
+  (let ((partial (concatenate 'string file ".partial")))
     (with-open-file (out partial :direction :output :if-exists :supersede
                                  :external-format :utf-8)
       (with-standard-io-syntax
         (let ((*print-readably* nil)) (prin1 result out))))
-    (rename-file partial (job :output))))
+    (rename-file partial file)))
 
 (defun run (job-file)
   "Do the job and write its result."
@@ -194,11 +230,7 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
                         nil)
                     (error (condition)
                       (substitute #\Space #\Newline (princ-to-string condition))))))
-    (write-result (list :failure failure :runs runs :seconds (float *seconds* 1.0)
-                        :samples *samples*
-                        :traces (loop for frames being the hash-keys of *traces*
-                                        using (hash-value count)
-                                      collect (cons count frames))))))
+    (write-result (result :failure failure :runs runs) (job :output))))
 
 (defun start (job-file)
   "Do the job in a thread of its own. For a Lisp that has other things to do."

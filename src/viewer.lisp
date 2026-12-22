@@ -125,7 +125,9 @@ things pass under the mouse as the view drifts, and following those would run aw
   (let ((graph (current-graph app)))
     (when graph
       (unless (app-paused app) (step-physics graph))
-      (follow-camera app)))
+      (follow-camera app)
+      (let ((profile (visit-profile (current-visit app))))
+        (when profile (ease-heat profile)))))
   (setf (app-hover app)
         (and (not (app-drag app)) (not (app-minibuffer app)) (not (app-help-p app))
              (node-under-mouse app))))
@@ -163,7 +165,10 @@ things pass under the mouse as the view drifts, and following those would run aw
                  (draw-frame app)
                  (sdl2:gl-swap-window win)
                  (sdl2:delay 10))
-          (:quit () t))))))
+          (:quit ()
+                 (let ((job (app-job app)))
+                   (when (and job (job-stop job)) (ignore-errors (funcall (job-stop job)))))
+                 t))))))
 
 (defun view (&optional designator)
   "Open the viewer on DESIGNATOR: a system name, a package name, or the path of

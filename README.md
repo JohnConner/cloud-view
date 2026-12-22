@@ -58,7 +58,7 @@ the speed, set `ast-graph::*aim-speed*`.
 | `C-s`, `C-r` | search by name |
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
-| `C-c p`, `q` | profile, hide the timings |
+| `C-c p`, `q` | profile, stop or hide the timings |
 | `C-g` | cancel |
 | `C-x C-c` | quit |
 
@@ -71,17 +71,28 @@ shows where the CPU time went on the lines. A line gets brighter, more opaque
 and thicker the more time was spent in that call, including everything called
 from there. The percentages are shares of the time spent in this project and
 what it calls. When something outside the project calls into it, the time is on
-the line between that definition and its file. `q` hides the timings, and `C-g`
-stops a run.
+the line between that definition and its file.
 
-It asks two questions, and `RET` twice takes the defaults:
+The lines follow the code while it runs, updated about twice a second with the
+totals so far. `C-g` or `q` stops a run and leaves its timings on screen, and `q`
+then hides them. While timings are shown:
+
+- Clicking a definition, or moving to it with the keys, scales the lines to the
+  time spent beneath it. Clicking it again, or `RET`, opens it in Emacs. Click an
+  empty spot or press `C-g` for the whole project.
+- Opening a dependency shows the time that the project you came from spent in it,
+  with lines from the gold cube to what it called. This works during a run too.
+  `C-c p` there profiles the dependency by itself instead.
+
+`C-c p` asks two questions, and `RET` twice takes the defaults:
 
 1. Where to run. The default is a new Lisp, started for the purpose. The others
    are a Lisp that is running already: the one Emacs is connected to with SLIME
    or Sly, or any with a Swank server, by its port.
 2. What to run. The default is the project's test suite. Otherwise type an
    expression, which is repeated for three seconds. In a running Lisp you can
-   also type a number, to watch for that many seconds while you use the program.
+   also type a number, to watch for that many seconds while you use the program,
+   or `watch`, to do so until you stop it.
 
 A running Lisp must be SBCL and on this machine. For Emacs, `emacsclient` must
 reach your Emacs (`M-x server-start`). For any other, evaluate this in it first:
@@ -93,9 +104,9 @@ Profiling there loads the project again, compiled with debug information, so
 `defparameter`s go back to their initial values. Its test suite runs there too.
 Compiled files go to `~/.cache/cloud-view`, apart from the usual ones.
 
-Times come from sampling every 2 ms, so quick runs show little. Functions that
-the compiler inlined count as part of their caller. Macros take no time when the
-program runs.
+Times come from sampling every 2 ms, so quick runs show little. Sampling pauses
+for a moment at each update. Functions that the compiler inlined count as part of
+their caller. Macros take no time when the program runs.
 
 ## Emacs
 

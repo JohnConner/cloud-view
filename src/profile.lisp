@@ -7,12 +7,21 @@
 ;;; sides talk through files, so the other Lisp must be on this machine.
 
 (defstruct profile
-  "Shares are of the CPU time spent in the project and what it calls, from 0 to 1."
+  "Shares are of the CPU time spent in the project and what it calls, from 0 to 1.
+With a SCOPE they are of the time spent beneath that definition."
+  (traces '())                         ; what the profiler saw: (COUNT . FRAMES)
+  (paths '())                          ; the same as nodes: (COUNT . NODES), outermost first
+  (scope nil)                          ; a definition's NODE, or NIL for the whole project
+  (entry nil)                          ; the cube the time comes from, in a dependency
   (edges (make-hash-table :test 'eq))  ; EDGE -> share of the time inside that call
   (nodes (make-hash-table :test 'eq))  ; NODE -> share of the time inside that node
+  (shown (make-hash-table :test 'eq))  ; EDGE -> heat on screen, which eases to EDGE-HEAT
   (added '())                          ; edges for calls that reading the source didn't show
+  (index nil)                          ; for FIND-EDGE
   (highest 0.0)                        ; the largest share of an edge
-  (samples 0))
+  (samples 0)                          ; in the project, whatever the scope
+  (seconds 0.0)
+  (live nil))                          ; true while the code is still running
 
 (defparameter *profile-seconds* 3 "How long to repeat an expression.")
 
@@ -73,71 +82,164 @@ An EQL specializer is written \"=...\" and matches any other."
                          (char= #\= (char a 0) (char b 0)))))
               written running)))
 
-(defun call-edge (graph profile edges caller callee)
+;;; Finding the edge for a call. An EQUAL table with pairs of nodes as keys would
+;;; be slow, because SBCL gives all nodes the same hash.
+
+(defun index-edges (graph)
+  "NODE -> list of (NODE . EDGE) for the edges that start there."
+  (let ((index (make-hash-table :test 'eq)))
+    (loop for edge across (graph-edges graph)
+          do (push (cons (edge-to edge) edge) (gethash (edge-from edge) index)))
+    index))
+
+(defun find-edge (profile from to)
+  (cdr (assoc to (gethash from (profile-index profile)))))
+
+(defun call-edge (graph profile caller callee)
   "The edge that stands for CALLER calling CALLEE, added if there is none."
-  (or (gethash (cons caller callee) edges)
+  (or (find-edge profile caller callee)
       ;; A dependency calling back shares the line of the call into it.
-      (and (cube-p caller) (gethash (cons callee caller) edges))
+      (and (cube-p caller) (find-edge profile callee caller))
       (let ((edge (add-edge graph caller callee
                             (if (or (cube-p caller) (cube-p callee)) :boundary :semantic))))
         (push edge (profile-added profile))
-        (setf (gethash (cons caller callee) edges) edge))))
+        (push (cons callee edge) (gethash caller (profile-index profile)))
+        edge)))
 
-(defun index-edges (graph)
-  (let ((table (make-hash-table :test 'equal)))
-    (loop for edge across (graph-edges graph)
-          do (setf (gethash (cons (edge-from edge) (edge-to edge)) table) edge))
-    table))
+(defun entry-edge (graph profile node)
+  "The line that shows time entering at NODE from outside: from the cube of the
+project that called it, or else from its file."
+  (if (profile-entry profile)
+      (call-edge graph profile (profile-entry profile) node)
+      (loop for edge across (graph-edges graph)
+              thereis (and (eq node (edge-to edge)) (eq :syntax (edge-kind edge)) edge))))
 
-(defun apply-samples (graph project traces)
-  "Turn TRACES, a list of (COUNT . FRAMES) with the innermost frame first, into a
-PROFILE of GRAPH. Returns NIL if none of them ran code of PROJECT."
+(defun trace-paths (graph project traces)
+  "TRACES, a list of (COUNT . FRAMES) with the innermost frame first, as a list of
+(COUNT . NODES) with the outermost node first. Traces without code of PROJECT are left out."
   (let ((find-node (project-node-finder graph project))
-        (profile (make-profile))
-        (edges (index-edges graph))
+        (root (list nil 0)))  ; a tree of (NODE COUNT . BRANCHES), to merge equal paths
+    (loop for (count . frames) in traces
+          do (let ((path '()))
+               (dolist (frame frames)
+                 (let ((node (funcall find-node frame)))
+                   (when (and node (not (eq node (first path))))
+                     (push node path))))
+               ;; Time in a dependency counts only when the project called it.
+               (let ((branch root))
+                 (dolist (node (member-if-not #'cube-p path))
+                   (setf branch (or (assoc node (cddr branch))
+                                    (first (push (list node 0) (cddr branch))))))
+                 (incf (second branch) count))))
+    (let ((paths '()))
+      (labels ((walk (branch above)
+                 (let ((above (cons (first branch) above)))
+                   (when (plusp (second branch))
+                     (push (cons (second branch) (reverse above)) paths))
+                   (dolist (next (cddr branch)) (walk next above)))))
+        (dolist (branch (cddr root)) (walk branch '())))
+      paths)))
+
+(defun measure (graph profile)
+  "Work out the shares of PROFILE from its paths, for its scope."
+  (let ((edges (profile-edges profile)) (nodes (profile-nodes profile))
+        (scope (profile-scope profile))
+        (entries (make-hash-table :test 'eq))
         (total 0))
-    (dolist (trace traces)
-      (destructuring-bind (count . frames) trace
-        (let ((path '()) (seen-nodes '()) (seen-edges '()))
-          (dolist (frame frames)
-            (let ((node (funcall find-node frame)))
-              (when (and node (not (eq node (first path))))
-                (push node path))))
-          ;; PATH now starts at the outermost node. Time in a dependency counts
-          ;; only when the project called it.
-          (setf path (member-if-not #'cube-p path))
-          (when path
-            (incf total count)
-            (dolist (node path) (pushnew node seen-nodes))
-            ;; What the outside world calls is shown on the line from its file.
-            (let ((entry (find-if (lambda (edge) (and (eq :syntax (edge-kind edge))
-                                                      (eq (first path) (edge-to edge))))
-                                  (graph-edges graph))))
-              (when entry (push entry seen-edges)))
-            ;; In a recursive function a call is on the stack many times, but
-            ;; the time is spent only once.
-            (loop for (caller callee) on path
-                  while callee
-                  do (pushnew (call-edge graph profile edges caller callee) seen-edges))
-            (dolist (node seen-nodes)
-              (incf (gethash node (profile-nodes profile) 0) count))
-            (dolist (edge seen-edges)
-              (incf (gethash edge (profile-edges profile) 0) count))))))
-    (when (plusp total)
-      (flet ((shares (table)
-               (loop for key being the hash-keys of table using (hash-value count)
-                     do (setf (gethash key table) (/ (float count 1.0) total)))))
-        (shares (profile-nodes profile))
-        (shares (profile-edges profile)))
-      (setf (profile-samples profile) total
-            (profile-highest profile)
-            (loop for share being the hash-values of (profile-edges profile) maximize share))
-      profile)))
+    (unless (profile-index profile)
+      (setf (profile-index profile) (index-edges graph)))
+    (clrhash edges)
+    (clrhash nodes)
+    (loop for (count . whole) in (profile-paths profile)
+          for path = (if scope (member scope whole) whole)
+          when path
+            do (let ((seen-edges '()))
+                 (incf total count)
+                 (unless scope
+                   (let ((first (first path)))
+                     (multiple-value-bind (entry known) (gethash first entries)
+                       (unless known
+                         (setf entry (entry-edge graph profile first)
+                               (gethash first entries) entry))
+                       (when entry (push entry seen-edges)))))
+                 ;; In a recursive function a call is on the stack many times, but
+                 ;; the time is spent only once.
+                 (loop for (caller callee) on path
+                       while callee
+                       do (pushnew (call-edge graph profile caller callee) seen-edges))
+                 (dolist (node (remove-duplicates path))
+                   (incf (gethash node nodes 0) count))
+                 (dolist (edge seen-edges)
+                   (incf (gethash edge edges 0) count))))
+    (flet ((shares (table)
+             (loop for key being the hash-keys of table using (hash-value count)
+                   do (setf (gethash key table) (/ (float count 1.0) total)))))
+      (shares nodes)
+      (shares edges))
+    (setf (profile-samples profile) (reduce #'+ (profile-paths profile) :key #'car)
+          (profile-highest profile) (loop for share being the hash-values of edges
+                                          maximize share into highest
+                                          finally (return (or highest 0.0))))
+    profile))
+
+(defun apply-samples (graph project traces &optional entry)
+  "A PROFILE of GRAPH from TRACES, or NIL if none of them ran code of PROJECT."
+  (let ((paths (trace-paths graph project traces)))
+    (when paths
+      (measure graph (make-profile :traces traces :paths paths :entry entry)))))
+
+(defun update-profile (graph profile traces paths)
+  "Show newer samples of the same run."
+  (setf (profile-traces profile) traces (profile-paths profile) paths)
+  (measure graph profile))
+
+(defun time-at (profile node)
+  "How much of the project's time was spent in NODE with all it called, and in its
+own code, as shares."
+  (let ((all 0) (own 0) (total (max 1 (profile-samples profile))))
+    (loop for (count . path) in (profile-paths profile)
+          do (when (member node path)
+               (incf all count)
+               (when (eq node (first (last path))) (incf own count))))
+    (values (/ (float all 1.0) total) (/ (float own 1.0) total))))
+
+(defun set-scope (graph profile node)
+  "Scale the lines to the time spent beneath the definition NODE. When there was
+none, or NODE is not a definition, show the whole project."
+  (let ((scope (and node (node-definition node) (or (node-owner node) node))))
+    (when (and scope (zerop (time-at profile scope)))
+      (setf scope nil))
+    (unless (eq scope (profile-scope profile))
+      (setf (profile-scope profile) scope)
+      (measure graph profile))))
+
+(defun traces-beneath (graph project traces)
+  "TRACES without the frames outside the outermost one in PROJECT, for looking at
+the time that PROJECT spent in a dependency."
+  (let ((find-node (project-node-finder graph project)))
+    (loop for (count . frames) in traces
+          for place = (position-if (lambda (frame)
+                                     (let ((node (funcall find-node frame)))
+                                       (and node (not (cube-p node)))))
+                                   frames :from-end t)
+          when place
+            collect (cons count (subseq frames 0 (1+ place))))))
 
 (defun edge-heat (profile edge)
   "How strongly to draw EDGE, from 0 for no time to 1 for the busiest line."
   (let ((share (gethash edge (profile-edges profile) 0.0)))
     (if (plusp share) (sqrt (/ share (profile-highest profile))) 0.0)))
+
+(defun ease-heat (profile)
+  "Move the heat on screen some of the way to what was measured. Call once a frame."
+  (let ((shown (profile-shown profile)))
+    (loop for edge being the hash-keys of (profile-edges profile)
+          unless (gethash edge shown) do (setf (gethash edge shown) 0.0))
+    (loop for edge being the hash-keys of shown using (hash-value heat)
+          for goal = (edge-heat profile edge)
+          do (if (and (zerop goal) (< heat 0.02))
+                 (remhash edge shown)
+                 (setf (gethash edge shown) (+ heat (* 0.15 (- goal heat))))))))
 
 (defun remove-profile (visit)
   "Show the plain cloud again."
@@ -254,18 +356,20 @@ PROFILE of GRAPH. Returns NIL if none of them ran code of PROJECT."
                      #'> :key (lambda (name) (gethash name counts))))
         "COMMON-LISP-USER")))
 
-(defun profile-job (project work place output)
+(defun profile-job (project work place output live)
   "The property list that tells the runner what to do."
   (let ((system (and (not (path-designator-p (project-designator project)))
                      (find-system-quietly (project-designator project)))))
     (append
      (list :output (uiop:native-namestring output)
+           :live (uiop:native-namestring live)
            :package (main-package-name project)
            :seconds *profile-seconds*
            :attached (and (not (eq place :new)) t))
      (etypecase work
        (null '())
        (integer (list :watch work))
+       ((eql :watch) (list :watch t))
        (string (list :expression work)))
      (if system
          (let ((asd (asdf:system-source-file system))
@@ -287,22 +391,29 @@ PROFILE of GRAPH. Returns NIL if none of them ran code of PROJECT."
   (let ((lines (remove "" (ignore-errors (uiop:read-file-lines file)) :test #'string=)))
     (format nil "~{~A~^ ~}" (last lines 2))))
 
-(defun run-job (project work place on-start)
+(defun read-result (file)
+  (with-open-file (in file :external-format :utf-8)
+    (with-standard-io-syntax
+      (let ((*read-eval* nil)) (read in)))))
+
+(defun run-job (project work place on-start &optional (on-progress #'identity))
   "Profile PROJECT and return the runner's result. WORK is NIL for the test suite,
-a string to evaluate, or a number of seconds to watch what the Lisp does by itself.
-PLACE is :NEW, :EMACS or a port. Calls ON-START with a function that stops the job."
+a string to evaluate, a number of seconds to watch what the Lisp does by itself, or
+:WATCH to do that until stopped. PLACE is :NEW, :EMACS or a port. Calls ON-START with
+a function that stops the job, and ON-PROGRESS with each result so far."
   (let* ((directory (merge-pathnames (format nil "job-~36R/" (random (expt 36 8)
                                                                      (make-random-state t)))
                                      (profile-directory)))
          (job (merge-pathnames "job.lisp" directory))
          (output (merge-pathnames "result.lisp" directory))
+         (live (merge-pathnames "live.lisp" directory))
          (log (merge-pathnames "log.txt" directory))
          (process nil))
     (ensure-directories-exist job)
     (unwind-protect
          (progn
            (with-open-file (out job :direction :output :external-format :utf-8)
-             (write-string (print-form (profile-job project work place output)) out))
+             (write-string (print-form (profile-job project work place output live)) out))
            (cond
              ((eq place :new)
               (setf process
@@ -326,12 +437,14 @@ PLACE is :NEW, :EMACS or a port. Calls ON-START with a function that stops the j
                           (with-open-file (out output :direction :output)
                             (print '(:failure "Stopped") out)))))))
            (loop until (probe-file output)
-                 do (when (and process (not (uiop:process-alive-p process))
+                 do (when (probe-file live)
+                      (let ((result (read-result live)))
+                        (delete-file live)
+                        (funcall on-progress result)))
+                    (when (and process (not (uiop:process-alive-p process))
                                (not (probe-file output)))
                       (error "The Lisp being profiled stopped: ~A" (last-lines log)))
                     (sleep 0.2))
-           (with-open-file (in output :external-format :utf-8)
-             (with-standard-io-syntax
-               (let ((*read-eval* nil)) (read in)))))
+           (read-result output))
       (when process (uiop:wait-process process))
       (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))

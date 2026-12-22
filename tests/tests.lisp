@@ -249,3 +249,92 @@
            (profile (ast-graph::apply-samples graph project (getf result :traces))))
       (is-true profile)
       (is (< 0.1 (gethash (node graph "median") (ast-graph::profile-nodes profile)))))))
+
+(defparameter *traces*
+  ;; Innermost frame first
+  '((3 ("OUTER" "HELPER") ("OUTER" "RUN") ("SB-IMPL" "EVAL"))
+    (4 ("COMMON-LISP" "+") ("INNER" "MEASURE") ("OUTER" "RUN") ("ELSEWHERE" "F"))
+    (1 ("OUTER" "RUN"))
+    (2 ("OUTER" "HELPER"))
+    (50 ("INNER" "MEASURE") ("ELSEWHERE" "F"))))
+
+(defun profiled-app (job)
+  "An app showing the outer project, with JOB's samples arriving."
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))))
+    (setf (ast-graph::job-visit job) visit (ast-graph::app-job app) job)
+    (receive app job *traces* #'ast-graph::show-progress)
+    (values app visit)))
+
+(defun receive (app job traces show)
+  (let ((visit (ast-graph::job-visit job)))
+    (funcall show app job (list :seconds 1.0 :traces traces)
+             (ast-graph::trace-paths (ast-graph::visit-graph visit) (visit-project visit)
+                                     traces))))
+
+(defun near (expected actual) (< (abs (- expected (or actual 0))) 0.001))
+
+(test selecting-a-definition-shows-the-time-beneath-it
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let* ((graph (ast-graph::visit-graph visit)) (profile (ast-graph::visit-profile visit))
+           (run (node graph "run")) (opened '()))
+      (flet ((share (from to) (edge-share graph profile from to)))
+        (is (near 0.3 (share "run" "helper")) "Of the whole project")
+        (ast-graph::activate app run)
+        (is (eq run (selected app)))
+        (is (near 0.375 (share "run" "helper")) "Of the time beneath RUN")
+        (is (near 0.5 (share "run" "inner")))
+        (is (null (share "main.lisp" "run")))
+        (is (search "80.0% of the CPU time, 10.0% in its own code" (app-message app)))
+        (let ((original #'ast-graph::edit-node))
+          (unwind-protect
+               (progn (setf (fdefinition 'ast-graph::edit-node)
+                            (lambda (app node) (declare (ignore app)) (push node opened)))
+                      (ast-graph::activate app run))
+            (setf (fdefinition 'ast-graph::edit-node) original)))
+        (is (equal (list run) opened) "The second click opens Emacs")
+        (ast-graph::activate app nil)
+        (is (near 0.3 (share "run" "helper")))))))
+
+(test timings-carry-over-into-a-dependency
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let* ((project (load-project "inner"))
+           (inner (make-visit :project project :graph (build-graph project (list visit)))))
+      (push inner (app-visits app))
+      (ast-graph::arrive app)
+      (let ((profile (ast-graph::visit-profile inner)))
+        (is (= 4 (ast-graph::profile-samples profile)) "Not what others spent there")
+        (is (near 1.0 (edge-share (ast-graph::visit-graph inner) profile
+                                  (project-name (visit-project visit)) "measure")))
+        (is (search "40.0%" (app-message app)))
+        ;; More samples arrive while the user is looking at the dependency.
+        (receive app (ast-graph::app-job app)
+                 (cons '(6 ("INNER" "MEASURE") ("OUTER" "HELPER")) *traces*)
+                 #'ast-graph::show-progress)
+        (is (= 10 (ast-graph::profile-samples (ast-graph::visit-profile inner))))
+        (is-true (ast-graph::profile-live (ast-graph::visit-profile inner)))
+        (press app "q")
+        (is (null (ast-graph::profile-live (ast-graph::visit-profile inner))))))))
+
+(test stopping-keeps-the-timings
+  (let ((stopped nil) (job (ast-graph::make-job)))
+    (setf (ast-graph::job-stop job) (lambda () (setf stopped t)))
+    (multiple-value-bind (app visit) (profiled-app job)
+      (is-true (ast-graph::profile-live (ast-graph::visit-profile visit)))
+      (ast-graph::activate app (node (ast-graph::visit-graph visit) "run"))
+      (press app "C-g")
+      (is (eq job (ast-graph::app-job app)) "The first C-g only drops the selection")
+      (press app "C-g")
+      (is (null (ast-graph::app-job app)))
+      (loop repeat 100 until stopped do (sleep 0.02))
+      (is-true stopped)
+      (is (= 10 (ast-graph::profile-samples (ast-graph::visit-profile visit))))
+      (press app "q")
+      (is (null (ast-graph::visit-profile visit))))))
+
+(test samples-arrive-while-the-code-runs
+  (let* ((counts '())
+         (result (ast-graph::run-job (load-project "alexandria") "(median (iota 100))" :new
+                                     #'identity
+                                     (lambda (result) (push (getf result :samples) counts)))))
+    (is (< 1 (length counts)))
+    (is (apply #'>= (getf result :samples) counts) "Totals only grow")))
