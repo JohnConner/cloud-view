@@ -435,6 +435,7 @@ what is not marked, when something is."
         ((and (visit-profile (current-visit app)) (node-definition node)
               (> (abs (node-share app node)) 0.03))
          1.5)
+        ((and (null (node-owner node)) (bookmark-of app node)) 1.7)
         (t (case (node-kind node)
              (:trail 1) (:project 2) (:dependency 3) (:package 4) (:file 5)
              ((:atom :list) (and (selected app)
@@ -471,7 +472,9 @@ changed."
     (loop for (rank depth node x y) in wanted
           while (< drawn 90)
           do (let* ((number (rest (marked-p (current-visit app) node)))
-                    (label (format nil "~@[~D. ~]~A~@[ ~A%~]" number (node-label node)
+                    (label (format nil "~@[~D. ~]~:[~;* ~]~A~@[ ~A%~]" number
+                                   (and (null (node-owner node)) (bookmark-of app node))
+                                   (node-label node)
                                    (let ((share (round (* 100 (node-share app node)))))
                                      (cond ((zerop (node-share app node)) nil)
                                            ((profile-comparison
@@ -499,6 +502,7 @@ changed."
                               (0 '(1.0 1.0 1.0))
                               (1 (kind-color :trail))
                               (1.5 '(1.0 0.80 0.60))
+                              (1.7 '(1.0 0.92 0.55))
                               (3 '(0.66 0.74 0.95))
                               ((2 4) '(0.92 0.93 1.0))
                               (t *dim-text*))
@@ -563,9 +567,12 @@ changed."
        (t (list (node-label node) (string-downcase (node-kind node))))))))
 
 (defun draw-node-box (app node)
-  (let* ((font (app-font app)) (lines (describe-node node (node-share app node)
-                                                          (visit-profile (current-visit app))
-                                                          (selected app)))
+  (let* ((font (app-font app)) (bookmark (bookmark-of app node))
+         (lines (append (describe-node node (node-share app node)
+                                       (visit-profile (current-visit app)) (selected app))
+                        (and bookmark (null (note-text bookmark)) (list "* bookmark"))
+                        (and bookmark (note-text bookmark)
+                             (wrap-words (format nil "* ~A" (note-text bookmark)) 60))))
          (width (+ 16 (reduce #'max lines :key (lambda (line) (text-width font line)))))
          (height (+ 12 (* *line-height* (length lines))))
          (x (min (+ (app-mouse-x app) 16) (- (app-width app) width 4)))

@@ -33,6 +33,7 @@
   (circle nil) ; the CIRCLE that is shown instead of all of GRAPH, or NIL
   (marks nil)  ; MARKS on some of its nodes, or NIL
   selected   ; a NODE or NIL
+  bookmarks  ; what BOOKMARKED-NODES found last
   profile)   ; a PROFILE while its timings are shown
 
 (defun cube-p (node)

@@ -553,10 +553,9 @@ While some definitions are marked, that is the next one of those."
 
 (defcommand compare-counters ("C-c c") (app)
   "Compare with earlier timings: what got faster or slower"
-  (let* ((visit (ignore-errors (measured-visit app)))
-         (names (or (saved-profile-names)
-                    (error "There are no saved timings yet. C-x C-s saves them"))))
+  (let ((visit (ignore-errors (measured-visit app))) (names (saved-profile-names)))
     (flet ((ask (prompt function)
+             (unless names (error "There are no saved timings yet. C-x C-s saves them"))
              (read-from-minibuffer app prompt
                                    (lambda (text)
                                      (when (string= text "") (error "No timings given"))

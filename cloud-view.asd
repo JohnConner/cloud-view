@@ -27,6 +27,7 @@
                (:static-file "value-printer.lisp")
                (:file "variable")
                (:file "preview")
+               (:file "bookmarks")
                (:file "path")
                (:file "classes")
                (:file "unused")
@@ -42,5 +43,5 @@
   :pathname "tests/"
   :components ((:file "tests"))
   :perform (test-op (o c)
-             (unless (symbol-call :fiveam :run! :cloud-view)
+             (unless (symbol-call :ast-graph/tests :run-suite)
                (error "cloud-view tests failed"))))

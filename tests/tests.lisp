@@ -1263,8 +1263,11 @@
             (is (equal ast-graph::*faster-color* (ast-graph::change-color helper)))
             (is (near 0.25 (ast-graph::change-now inner))))
           (is (search "A whole run is 2.7x faster" (app-message app)))
+          (is (null (ast-graph::saved-profile-names)))
           (press app "C-c" "c")
-          (is (null (ast-graph::profile-comparison (ast-graph::visit-profile visit)))))
+          (is (null (ast-graph::profile-comparison (ast-graph::visit-profile visit))))
+          (press app "C-c" "c")
+          (is (search "no saved timings yet" (app-message app))))
         ;; Without knowing how much work it was, only shares can be compared.
         (save later 200 nil)
         (multiple-value-bind (app visit) (compare)
@@ -1284,3 +1287,65 @@
           (is (zerop (ast-graph::change-now (change visit "run" "helper"))))
           (ast-graph::select app (node (ast-graph::visit-graph visit) "helper"))
           (is (search "no time any more" (app-message app))))))))
+
+(defun call-with-empty-data (function)
+  "Call FUNCTION with a new directory for what is saved, away from the user's own."
+  (uiop:with-temporary-file (:pathname temporary)
+    (let ((directory (uiop:ensure-directory-pathname
+                      (format nil "~A-data" (uiop:native-namestring temporary)))))
+      (ensure-directories-exist directory)
+      (unwind-protect (let ((ast-graph::*data-directory* directory)) (funcall function))
+        (uiop:delete-directory-tree directory :validate t)))))
+
+(defun run-suite ()
+  "Run all tests. What the user has saved makes no difference to them."
+  (call-with-empty-data (lambda () (run! :cloud-view))))
+
+(test bookmarks
+  (call-with-empty-data
+   (lambda ()
+     (let* ((file (ast-graph::bookmarks-file)) (app (app-at (outer))) (graph (ast-graph::current-graph app)))
+       (flet ((note-on (app label)
+                (let ((bookmark (ast-graph::bookmark-of
+                                 app (node (ast-graph::current-graph app) label))))
+                  (and bookmark (ast-graph::bookmark-note bookmark)))))
+         (press app "j")
+         (is (search "no bookmarks yet" (app-message app)))
+         (press app "b")
+         (is (search "Select a definition" (app-message app)))
+         (ast-graph::select app (node graph "helper"))
+         (press app "b" "#" "." "(" "\"" "\\" "RET")
+         (ast-graph::select app (node graph "run"))
+         (press app "b" "RET")
+         (is (string= "#.(\"\\" (note-on app "helper")))
+         (is (string= "" (note-on app "run")))
+         (ast-graph::select app (node graph "helper"))
+         (press app "b" "!" "RET")
+         (is (= 2 (length (ast-graph::read-bookmarks))) "Changing a note adds no other one")
+         ;; Another viewer, started later, in another project
+         (let ((other (app-at (load-project "inner"))))
+           (press other "j")
+           (is (= 2 (length (ast-graph::minibuffer-matches (app-minibuffer other)))))
+           (press other "h" "e" "l" "p" "RET")
+           (is-true (wait-until other (lambda () (equal "outer" (current-name other)))))
+           (is (string= "helper" (node-label (selected other))))
+           (is (search "#.(\"\\!" (app-message other)))
+           (press other "x")
+           (is (null (note-on other "helper")))
+           (is (string= "" (note-on other "run")))))
+       ;; It stays with a definition that moves, and one that is gone can be removed.
+       (let ((bookmark (first (ast-graph::read-bookmarks))))
+         (setf (ast-graph::bookmark-line bookmark) 900)
+         (is (eq (node graph "run") (ast-graph::find-bookmarked graph bookmark)))
+         (setf (ast-graph::bookmark-label bookmark) "gone")
+         (ast-graph::write-bookmarks (list bookmark))
+         (press app "j" "RET")
+         (is (search "Remove its bookmark" (ast-graph::minibuffer-prompt (app-minibuffer app))))
+         (press app "y" "e" "s" "RET")
+         (is (null (ast-graph::read-bookmarks))))
+       ;; A file that isn't understood is neither run nor written over.
+       (with-open-file (out file :direction :output :if-exists :supersede)
+         (write-string "(:cloud-view-bookmarks 1 :bookmarks #.(error \"evaluated\"))" out))
+       (press app "b" "RET")
+       (is (search "this version can read" (app-message app)))
+       (is (search "evaluated" (uiop:read-file-string file)))))))

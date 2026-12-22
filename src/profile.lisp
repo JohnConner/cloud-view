@@ -721,8 +721,10 @@ a function that stops the job, and ON-PROGRESS with each result so far."
 
 (defparameter *saved-profile-type* "timings")
 
+(defvar *data-directory* nil "Another place for what is saved, or NIL for the usual one.")
+
 (defun saved-profile-directory ()
-  (uiop:ensure-directory-pathname (uiop:xdg-data-home "cloud-view")))
+  (or *data-directory* (uiop:ensure-directory-pathname (uiop:xdg-data-home "cloud-view"))))
 
 (defun saved-profile-file (name)
   "The file for NAME, which the user typed: a path, or a name in the usual directory."

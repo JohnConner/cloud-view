@@ -129,6 +129,13 @@ area names what was removed.
 While something is marked, `C-n` and `C-p` go through the marked definitions, and the
 same key hides the marks again.
 
+`b` puts a bookmark on the selection, with a note if you like. Pressed again it
+changes the note, and `x` removes the bookmark. Bookmarked definitions have a `*` before
+their name, and the note is in the box beside the mouse and in the popup of `v`. `j`
+lists the bookmarks of all projects, those of this one first. Type a part of a name or
+a note, and it opens the project there. A bookmark stays with its definition when that
+moves. Bookmarks are in `~/.local/share/cloud-view/bookmarks.sexp`, not in the project.
+
 ## Mouse
 
 Drag to rotate, and drag with the right button to pan. Zooming in with the wheel
@@ -153,6 +160,7 @@ page with all of them, in your web browser.
 | `C-s`, `C-r` | search by name |
 | `v` | show the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | show only what is around the selection, or all; widen, narrow |
+| `b`, `x`, `j` | bookmark the selection with a note, remove that, go to a bookmark |
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `c` | show which class inherits from which, or everything |
 | `p` | show how the selection reaches another definition, or hide that |
@@ -298,12 +306,12 @@ The page is made from the commands themselves. After changing one, run
 
 Projects are read as text and not loaded, so a project that doesn't compile can
 still be viewed. What a name refers
-to is worked out from the package definitions, which has limits: a local
-variable named like a function counts as a use of it, and packages created by
+to is worked out from the package definitions, which has limits: local
+variables that macros of the project bind may count as uses, and packages created by
 macros are not seen.
 
 The viewer never evaluates anything it reads. That includes `#.`, `.asd` files,
-`CAST.sexp`, saved timings, and what comes back from another Lisp. It reads
+`CAST.sexp`, saved timings, bookmarks, and what comes back from another Lisp. It reads
 `defsystem` forms as data, so it can't know what an `.asd` file computes: where a
 file name is computed it shows all the files it could be, and features that the
 `.asd` file adds under some condition are left out. That is what the notice and
@@ -339,6 +347,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
   ASDF in the other Lisp
 - `src/unused.lisp` marks what nothing refers to, and `src/changes.lisp` what git says is
   new
+- `src/bookmarks.lisp` keeps bookmarks and notes
 - `src/classes.lisp` shows the inheritance of classes
 - `src/preview.lisp` shows source
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that

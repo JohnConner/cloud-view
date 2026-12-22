@@ -129,13 +129,17 @@ The second value is the CST of the docstring."
 
 (defun show-source (app node)
   "Show the source of NODE beside it, or where the source of another one is."
-  (let ((old (app-popup app)))
+  (let ((old (app-popup app)) (bookmark (bookmark-of app node)))
     (multiple-value-bind (x y)
         (if old
             (values (- (popup-x old) 24) (- (popup-y old) 16))
             (funcall (make-projector app) (node-x node) (node-y node) (node-z node)))
       (setf (app-popup app)
-            (source-popup node (+ 24 (round (or x 0))) (+ 16 (round (or y 0))))))))
+            (source-popup node (+ 24 (round (or x 0))) (+ 16 (round (or y 0)))))
+      (when (and bookmark (note-text bookmark))
+        (setf (popup-header (app-popup app))
+              (append (popup-header (app-popup app)) (list "")
+                      (wrap-words (format nil "* ~A" (note-text bookmark)) *popup-columns*)))))))
 
 (defun follow-selection (app)
   "Keep a popup with source at the selection."

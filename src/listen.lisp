@@ -102,11 +102,7 @@ message for the user once it is known how that went."
   (labels ((show (visit)
              (let ((node (node-at (visit-graph visit) file line name)))
                (cond (node
-                      (let ((circle (visit-circle visit)))
-                        (when (and circle (not (gethash node (circle-places circle))))
-                          (leave-circle visit)
-                          (reset-camera app)))
-                      (select app node :focus t)
+                      (go-to-node app visit node)
                       (funcall answer (format nil "Cloud View shows ~A" (node-label node))))
                      (t (say app "There is no definition at line ~D of ~A" line
                              (file-namestring file))

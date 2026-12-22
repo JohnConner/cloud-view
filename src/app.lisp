@@ -38,6 +38,7 @@
   (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
   (checking nil)         ; function that stops the check of an .asd file that is going on
   (attached nil)         ; running Lisp to read variables in: :EMACS or a port
+  (bookmarks :unknown)   ; list of BOOKMARKs once the file has been read
   (results '())          ; functions from other threads, run by the event loop
   (lock (bt:make-lock "cloud-view"))
   (system-names :unknown))
