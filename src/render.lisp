@@ -1,0 +1,479 @@
+(in-package :ast-graph)
+
+;;; 3. RENDER: OpenGL points, blended lines and cubes, with an overlay for text
+
+(defparameter *slope* 0.577 "Tangent of half the vertical field of view.")
+(defparameter *bar-height* 34)
+(defparameter *line-height* 20)
+(defparameter *rows* 12 "Most matches listed above the minibuffer.")
+
+(defparameter *text* '(0.88 0.90 0.95))
+(defparameter *dim-text* '(0.60 0.63 0.72))
+
+;;; Camera
+
+(defun cloud-bounds (graph)
+  "The middle of GRAPH as a list, and the distance from there to its farthest node."
+  (let* ((nodes (graph-nodes graph)) (count (length nodes))
+         (x 0.0) (y 0.0) (z 0.0) (farthest 0.0))
+    (declare (type single-float x y z farthest))
+    (loop for node across nodes
+          do (incf x (node-x node)) (incf y (node-y node)) (incf z (node-z node)))
+    (setf x (/ x count) y (/ y count) z (/ z count))
+    (loop for node across nodes
+          do (setf farthest (max farthest (+ (expt (- (node-x node) x) 2)
+                                             (expt (- (node-y node) y) 2)
+                                             (expt (- (node-z node) z) 2)))))
+    (values (list x y z) (sqrt farthest))))
+
+(defun follow-camera (app)
+  "Ease the camera towards the focused node, and fit the cloud unless zoomed by hand."
+  (let ((graph (current-graph app)) (focus (app-focus app)))
+    (when graph
+      (multiple-value-bind (middle radius) (cloud-bounds graph)
+        (setf (app-radius app) (max 3.0 radius))
+        (when (app-auto-fit app)
+          (let ((fit (* (if focus 0.75 1.9) (app-radius app))))
+            (incf (app-distance app) (* 0.08 (- fit (app-distance app))))))
+        (setf (app-center app)
+              (mapcar (lambda (now goal) (+ now (* 0.12 (- goal now))))
+                      (app-center app)
+                      (if focus
+                          (list (node-x focus) (node-y focus) (node-z focus))
+                          middle)))))))
+
+(defun make-projector (app)
+  "A function from a point to window X and Y and its depth, or NIL if it is behind us."
+  (destructuring-bind (tx ty tz) (app-center app)
+    (let* ((a (* (app-rot-x app) (/ pi 180.0))) (b (* (app-rot-y app) (/ pi 180.0)))
+           (ca (coerce (cos a) 'single-float)) (sa (coerce (sin a) 'single-float))
+           (cb (coerce (cos b) 'single-float)) (sb (coerce (sin b) 'single-float))
+           (w (/ (app-width app) 2.0)) (h (/ (app-height app) 2.0))
+           (distance (app-distance app))
+           (scale (/ h *slope*)))
+      (destructuring-bind (pan-x pan-y) (app-pan app)
+        (lambda (x y z)
+          (let* ((x (- x tx)) (y (- y ty)) (z (- z tz))
+                 (x1 (+ (* cb x) (* sb z)))
+                 (z1 (- (* cb z) (* sb x)))
+                 (y1 (- (* ca y) (* sa z1)))
+                 (depth (- distance (+ (* sa y) (* ca z1)))))
+            (when (> depth 0.1)
+              (values (+ w pan-x (/ (* scale x1) depth))
+                      (- (+ h pan-y) (/ (* scale y1) depth))
+                      depth))))))))
+
+(defun set-camera (app)
+  (let* ((near 0.1)
+         (top (* near *slope*))
+         (right (* top (/ (float (app-width app)) (app-height app)))))
+    (destructuring-bind (pan-x pan-y) (app-pan app)
+      ;; Panning shifts the frustum, so it moves everything by whole pixels.
+      (let ((dx (* right 2.0 (/ pan-x (app-width app))))
+            (dy (* top 2.0 (/ pan-y (app-height app)))))
+        (gl:matrix-mode :projection)
+        (gl:load-identity)
+        (gl:frustum (- (- right) dx) (- right dx) (+ (- top) dy) (+ top dy) near 2000.0)))
+    (gl:matrix-mode :modelview)
+    (gl:load-identity)
+    (gl:translate 0.0 0.0 (- (app-distance app)))
+    (gl:rotate (app-rot-x app) 1.0 0.0 0.0)
+    (gl:rotate (app-rot-y app) 0.0 1.0 0.0)
+    (destructuring-bind (x y z) (app-center app)
+      (gl:translate (- x) (- y) (- z)))))
+
+(defun cube-half (app node)
+  "Half the side of a cube. It grows with the cloud, to stay easy to click."
+  (* (if (eq :trail (node-kind node)) 1.5 1.0)
+     (max 0.45 (* 0.032 (app-radius app)))))
+
+;;; The cloud
+
+(defun draw-edges (graph lit)
+  "Edges of the node LIT are drawn brighter."
+  (let* ((edges (graph-edges graph))
+         (fade (min 1.0 (sqrt (/ 500.0 (max 1 (length edges)))))))
+    (gl:line-width 1.2)
+    (gl:begin :lines)
+    (loop for edge across edges
+          for a = (edge-from edge)
+          for b = (edge-to edge)
+          unless (eq :trail (edge-kind edge))
+            do (let ((bright (and lit (or (eq a lit) (eq b lit)))))
+                 (ecase (edge-kind edge)
+                   (:syntax (gl:color 0.35 0.55 0.85 (if bright 0.9 (* 0.40 (max 0.4 fade)))))
+                   (:semantic (gl:color 0.25 0.90 0.55 (if bright 0.8 (* 0.18 fade))))
+                   (:boundary (gl:color 0.45 0.55 0.85 (if bright 0.8 (* 0.30 fade)))))
+                 (gl:vertex (node-x a) (node-y a) (node-z a))
+                 (gl:vertex (node-x b) (node-y b) (node-z b))))
+    (gl:end)
+    (gl:line-width 2.5)
+    (gl:begin :lines)
+    (loop for edge across edges
+          for a = (edge-from edge)
+          for b = (edge-to edge)
+          when (eq :trail (edge-kind edge))
+            do (gl:color 1.0 0.84 0.20 0.85)
+               (gl:vertex (node-x a) (node-y a) (node-z a))
+               (gl:vertex (node-x b) (node-y b) (node-z b)))
+    (gl:end)))
+
+(defun point-size (app node)
+  (* (max 0.8 (min 1.6 (/ (app-height app) 800.0)))
+     (case (node-kind node)
+       (:project 18.0) (:package 13.0) (:file 9.0)
+       ((:list :atom) 5.5)
+       (:form 5.0)
+       (t 7.5))))
+
+(defun draw-points (app graph)
+  (let ((by-size (make-hash-table)))
+    (loop for node across (graph-nodes graph)
+          unless (cube-p node)
+            do (push node (gethash (point-size app node) by-size)))
+    (loop for size being the hash-keys of by-size using (hash-value nodes)
+          do (gl:point-size size)
+             (gl:begin :points)
+             (dolist (node nodes)
+               (destructuring-bind (r g b) (node-color node)
+                 (gl:color r g b 1.0))
+               (gl:vertex (node-x node) (node-y node) (node-z node)))
+             (gl:end))))
+
+(defparameter *cube-faces*
+  ;; shade, then corners
+  '((1.00 (-1 1 -1) (-1 1 1) (1 1 1) (1 1 -1))
+    (0.45 (-1 -1 -1) (1 -1 -1) (1 -1 1) (-1 -1 1))
+    (0.85 (-1 -1 1) (1 -1 1) (1 1 1) (-1 1 1))
+    (0.60 (-1 -1 -1) (-1 1 -1) (1 1 -1) (1 -1 -1))
+    (0.72 (1 -1 -1) (1 1 -1) (1 1 1) (1 -1 1))
+    (0.55 (-1 -1 -1) (-1 -1 1) (-1 1 1) (-1 1 -1))))
+
+(defun draw-cube (app node lit)
+  "Openable cubes are solid. A cube that can't be opened is an outline."
+  (let ((half (cube-half app node))
+        (dependency (node-dependency node)))
+    (destructuring-bind (r g b) (node-color node)
+      (flet ((corners (face)
+               (loop for (x y z) in (rest face)
+                     do (gl:vertex (+ (node-x node) (* half x))
+                                   (+ (node-y node) (* half y))
+                                   (+ (node-z node) (* half z))))))
+        (when (or (eq :trail (node-kind node)) (eq :openable (dependency-status dependency)))
+          (gl:begin :quads)
+          (dolist (face *cube-faces*)
+            (let ((shade (* (first face) (if (eq node lit) 1.35 1.0))))
+              (gl:color (* r shade) (* g shade) (* b shade) 1.0))
+            (corners face))
+          (gl:end))
+        (gl:line-width 1.5)
+        (let ((edge (if (eq node lit) 2.2 1.5)))
+          (gl:color (min 1.0 (* r edge)) (min 1.0 (* g edge)) (min 1.0 (* b edge)) 1.0))
+        (dolist (face *cube-faces*)
+          (gl:begin :line-loop)
+          (corners face)
+          (gl:end))))))
+
+(defun draw-cloud (app)
+  (let ((graph (current-graph app))
+        (lit (or (app-hover app) (selected app))))
+    (set-camera app)
+    (gl:enable :depth-test)
+    (loop for node across (graph-nodes graph)
+          when (cube-p node) do (draw-cube app node lit))
+    ;; Lines are translucent, so they must not hide the points behind them.
+    (gl:depth-mask nil)
+    (draw-edges graph lit)
+    (gl:depth-mask t)
+    (draw-points app graph)
+    (gl:disable :depth-test)))
+
+(defun node-under-mouse (app)
+  "The node to act on if the user clicks now."
+  (let ((graph (current-graph app)) (project (make-projector app))
+        (mx (app-mouse-x app)) (my (app-mouse-y app))
+        (best nil) (best-score 1.0))
+    (when (and graph (not (region-at app mx my)))
+      (loop for node across (graph-nodes graph)
+            do (multiple-value-bind (x y depth)
+                   (funcall project (node-x node) (node-y node) (node-z node))
+                 (when x
+                   (let* ((reach (if (cube-p node)
+                                     (max 9.0 (/ (* 1.3 (cube-half app node) (app-height app) 0.5)
+                                                 (* *slope* depth)))
+                                     (+ 4.0 (* 0.5 (point-size app node)))))
+                          (score (/ (sqrt (+ (expt (- x mx) 2) (expt (- y my) 2))) reach)))
+                     (when (< score best-score)
+                       (setf best node best-score score)))))))
+    best))
+
+;;; The overlay
+
+(defun draw-box (x y width height color &optional (alpha 1.0))
+  (destructuring-bind (r g b) color
+    (gl:color r g b alpha))
+  (gl:begin :quads)
+  (gl:vertex x y) (gl:vertex (+ x width) y)
+  (gl:vertex (+ x width) (+ y height)) (gl:vertex x (+ y height))
+  (gl:end))
+
+(defun add-region (app x y width height function)
+  (push (list x y width height function) (app-regions app)))
+
+(defun region-at (app x y)
+  "The function to call for a click at X, Y on the overlay, or NIL."
+  (loop for (left top width height function) in (app-regions app)
+        when (and (<= left x (+ left width)) (<= top y (+ top height)))
+          return function))
+
+(defun mouse-in-p (app x y width height)
+  (and (<= x (app-mouse-x app) (+ x width)) (<= y (app-mouse-y app) (+ y height))))
+
+(defun draw-button (app label x y height function &key (color *text*) (fill '(0.16 0.18 0.26)))
+  "Returns the X after the button."
+  (let* ((font (app-font app)) (width (+ 18 (text-width font label))))
+    (draw-box x y width height
+              (if (mouse-in-p app x y width height) '(0.28 0.32 0.46) fill) 0.95)
+    (draw-text font label (+ x 9) (+ y (floor (- height (font-cell-height font)) 2)) color)
+    (add-region app x y width height function)
+    (+ x width 6)))
+
+(defun draw-toolbar (app)
+  (draw-box 0 0 (app-width app) *bar-height* '(0.08 0.09 0.13) 0.95)
+  (add-region app 0 0 (app-width app) *bar-height* #'identity)
+  (loop with x = 6
+        for (label command) in '(("Open project  C-x C-f" find-project)
+                                 ("Back  M-," previous-package)
+                                 ("Forward  C-x right" next-package)
+                                 ("Find  C-s" isearch-forward)
+                                 ("Fit  C-l" recenter)
+                                 ("Refresh  g" refresh-package)
+                                 ("Keys  C-h b" describe-bindings))
+        do (let ((command command))
+             (setf x (draw-button app label x 5 (- *bar-height* 10)
+                                  (lambda (app)
+                                    (unless (app-minibuffer app)
+                                      (setf (app-message app) "")
+                                      (funcall command app))))))))
+
+(defun draw-trail (app)
+  "The way back as a row of names, oldest first."
+  (let ((x 8) (y (+ *bar-height* 8)) (font (app-font app)))
+    (dolist (visit (reverse (app-visits app)))
+      (let ((name (project-name (visit-project visit))) (visit visit))
+        (cond ((eq visit (current-visit app))
+               (draw-text font name (+ x 4) (+ y 3) *text*))
+              (t
+               (setf x (draw-button app name x y 24
+                                    (lambda (app) (return-to app visit))
+                                    :color (kind-color :trail) :fill '(0.18 0.16 0.08)))
+               (draw-text font ">" x (+ y 3) *dim-text*)
+               (incf x 16)))))))
+
+(defun label-rank (app node)
+  "Lower ranks get their label first. NIL means no label."
+  (cond ((eq node (selected app)) 0)
+        ((eq node (app-hover app)) 0)
+        (t (case (node-kind node)
+             (:trail 1) (:project 2) (:dependency 3) (:package 4) (:file 5)
+             ((:atom :list) (and (selected app)
+                                 (eq (node-owner node)
+                                     (or (node-owner (selected app)) (selected app)))
+                                 7))
+             (t 6)))))
+
+(defun draw-labels (app)
+  "Name as many nodes as fit without names covering each other."
+  (let ((project (make-projector app)) (font (app-font app))
+        (wanted '()) (used '()) (drawn 0))
+    (loop for node across (graph-nodes (current-graph app))
+          for rank = (label-rank app node)
+          when rank
+            do (multiple-value-bind (x y depth)
+                   (funcall project (node-x node) (node-y node) (node-z node))
+                 (when (and x (< -50 x (app-width app)) (< *bar-height* y (app-height app)))
+                   (push (list rank depth node x y) wanted))))
+    (setf wanted (sort wanted (lambda (a b)
+                                (or (< (first a) (first b))
+                                    (and (= (first a) (first b)) (< (second a) (second b)))))))
+    (loop for (rank depth node x y) in wanted
+          while (< drawn 90)
+          do (let* ((label (node-label node))
+                    (width (text-width font label))
+                    (height (font-cell-height font))
+                    (offset (if (cube-p node)
+                                (/ (* 1.1 (cube-half app node) (app-height app) 0.5)
+                                   (* *slope* depth))
+                                4))
+                    (left (if (cube-p node) (- x (/ width 2)) (+ x 9)))
+                    (top (if (cube-p node) (+ y offset 4) (- y (/ height 2)))))
+               (unless (and (plusp rank)
+                            (loop for (l tp w) in used
+                                    thereis (and (< l (+ left width 6)) (< left (+ l w 6))
+                                                 (< (abs (- tp top)) (- height 1)))))
+                 (push (list left top width) used)
+                 (incf drawn)
+                 (when (< rank 5)
+                   (draw-box (- left 3) top (+ width 6) height '(0.04 0.04 0.07) 0.65))
+                 (draw-text font label left top
+                            (case rank
+                              (0 '(1.0 1.0 1.0))
+                              (1 (kind-color :trail))
+                              (3 '(0.66 0.74 0.95))
+                              ((2 4) '(0.92 0.93 1.0))
+                              (t *dim-text*))
+                            (if (< rank 5) 1.0 0.85)))))))
+
+(defun draw-ring (app node)
+  (multiple-value-bind (x y depth)
+      (funcall (make-projector app) (node-x node) (node-y node) (node-z node))
+    (when x
+      (let ((radius (if (cube-p node)
+                        (/ (* 1.9 (cube-half app node) (app-height app) 0.5) (* *slope* depth))
+                        (+ 5 (* 0.5 (point-size app node))))))
+        (gl:line-width 2.0)
+        (gl:color 1.0 1.0 1.0 0.9)
+        (gl:begin :line-loop)
+        (dotimes (i 32)
+          (let ((angle (* i 2.0 (/ (coerce pi 'single-float) 32.0))))
+            (gl:vertex (+ x (* radius (cos angle))) (+ y (* radius (sin angle))))))
+        (gl:end)))))
+
+(defun describe-node (node)
+  "Lines for the box beside the mouse."
+  (let ((dependency (node-dependency node)) (definition (node-definition node)))
+    (remove
+     nil
+     (cond
+       ((eq :trail (node-kind node))
+        (list (node-label node) "viewed before this project" "click: go back to it"))
+       (dependency
+        (list (dependency-name dependency)
+              (format nil "used by ~D definition~:P" (length (dependency-users dependency)))
+              (ecase (dependency-status dependency)
+                (:openable "click: open it here")
+                (:builtin "part of the Lisp system")
+                (:missing "not installed"))))
+       (definition
+        (list (node-label node)
+              (format nil "~(~A~) in ~(~A~)"
+                      (or (head-name (definition-cst definition)) "form")
+                      (definition-package definition))
+              (node-place node)
+              "click: edit in Emacs"))
+       (t (list (node-label node) (string-downcase (node-kind node))))))))
+
+(defun draw-node-box (app node)
+  (let* ((font (app-font app)) (lines (describe-node node))
+         (width (+ 16 (reduce #'max lines :key (lambda (line) (text-width font line)))))
+         (height (+ 12 (* *line-height* (length lines))))
+         (x (min (+ (app-mouse-x app) 16) (- (app-width app) width 4)))
+         (y (min (+ (app-mouse-y app) 16) (- (app-height app) height 30))))
+    (draw-box x y width height '(0.12 0.13 0.20) 0.95)
+    (loop for line in lines
+          for top from (+ y 6) by *line-height*
+          for color = *text* then *dim-text*
+          do (draw-text font line (+ x 8) top color))))
+
+(defun draw-legend (app)
+  (let* ((font (app-font app))
+         (entries '((:function "function") (:macro "macro") (:generic "generic")
+                    (:method "method") (:class "class, struct, type") (:variable "variable")
+                    (:other "other definition") (:form "toplevel form")
+                    (:dependency "dependency") (:trail "where you came from")))
+         (y (- (app-height app) 34 (* 18 (length entries)))))
+    (loop for (kind label) in entries
+          for top from y by 18
+          for cube = (member kind '(:dependency :trail))
+          do (draw-box (if cube 9 11) (+ top (if cube 4 6)) (if cube 11 7) (if cube 11 7)
+                       (kind-color kind))
+             (draw-text font label 28 top *dim-text*))))
+
+(defun draw-matches (app mini)
+  "The candidates, above the minibuffer."
+  (let* ((font (app-font app))
+         (matches (minibuffer-matches mini))
+         (index (minibuffer-index mini))
+         (first (max 0 (min (- (or index 0) (floor *rows* 2)) (- (length matches) *rows*))))
+         (shown (subseq matches first (min (length matches) (+ first *rows*))))
+         (height (* *line-height* (length shown)))
+         (top (- (app-height app) 26 height)))
+    (draw-box 0 (- top 4) (app-width app) (+ height 4) '(0.09 0.10 0.15) 0.97)
+    (loop for match in shown
+          for number from first
+          for y from top by *line-height*
+          do (let ((number number))
+               (when (or (eql number index)
+                         (mouse-in-p app 0 y (app-width app) (1- *line-height*)))
+                 (draw-box 0 y (app-width app) *line-height* '(0.20 0.26 0.42)))
+               (draw-text font match 12 (+ y 1) *text*)
+               (add-region app 0 y (app-width app) (1- *line-height*)
+                           (lambda (app) (accept-match app number)))))))
+
+(defun draw-echo-area (app)
+  (let* ((font (app-font app)) (mini (app-minibuffer app))
+         (top (- (app-height app) 26)))
+    (when (and mini (minibuffer-matches mini)) (draw-matches app mini))
+    (draw-box 0 top (app-width app) 26 '(0.08 0.09 0.13) 0.97)
+    (add-region app 0 top (app-width app) 26 #'identity)
+    (cond (mini
+           (let ((x (+ 8 (text-width font (minibuffer-prompt mini)))))
+             (draw-text font (minibuffer-prompt mini) 8 (+ top 4) '(0.45 0.75 1.0))
+             (draw-box (+ x 1 (text-width font (subseq (minibuffer-text mini) 0
+                                                       (minibuffer-point mini))))
+                       (+ top 4) 2 17 *text*)
+             (draw-text font (minibuffer-text mini) x (+ top 4) *text*)))
+          (t (draw-text font (app-message app) 8 (+ top 4) *text*)))))
+
+(defun draw-help (app)
+  (let* ((font (app-font app))
+         (width (min (- (app-width app) 40) 860))
+         (rows (append (mapcar (lambda (command)
+                                 (list (format nil "~{~A~^, ~}" (command-keys command))
+                                       (command-documentation command)))
+                               *commands*)
+                       '(("" "")
+                         ("click" "Open a definition in Emacs, or a cube here")
+                         ("right click" "Select without opening")
+                         ("drag, wheel" "Rotate, zoom. Drag with the right button to pan"))))
+         (row-height (min *line-height* (floor (- (app-height app) 120) (length rows))))
+         (height (+ 16 (* row-height (length rows))))
+         (x (floor (- (app-width app) width) 2))
+         (y (max 40 (floor (- (app-height app) height) 2))))
+    (draw-box x y width height '(0.09 0.10 0.16) 0.97)
+    (add-region app x y width height (lambda (app) (setf (app-help-p app) nil)))
+    (loop for (keys documentation) in rows
+          for top from (+ y 8) by row-height
+          do (draw-text font keys (+ x 14) top (kind-color :trail))
+             (draw-text font documentation (+ x 330) top *text*))))
+
+(defun draw-overlay (app)
+  (gl:matrix-mode :projection)
+  (gl:load-identity)
+  (gl:ortho 0 (app-width app) (app-height app) 0 -1 1)
+  (gl:matrix-mode :modelview)
+  (gl:load-identity)
+  (setf (app-regions app) '())
+  (when (current-graph app)
+    (draw-labels app)
+    (when (selected app) (draw-ring app (selected app)))
+    (draw-legend app))
+  (draw-toolbar app)
+  (draw-trail app)
+  (unless (or (current-graph app) (app-loading app) (app-minibuffer app))
+    (let ((text "Press C-x C-f or click Open project to choose what to view"))
+      (draw-text (app-font app) text
+                 (floor (- (app-width app) (text-width (app-font app) text)) 2)
+                 (floor (app-height app) 2) *dim-text*)))
+  (when (and (app-hover app) (not (app-help-p app)) (not (app-drag app)))
+    (draw-node-box app (app-hover app)))
+  (when (app-help-p app) (draw-help app))
+  (draw-echo-area app))
+
+(defun draw-frame (app)
+  (gl:viewport 0 0 (app-width app) (app-height app))
+  (gl:clear-color 0.04 0.04 0.07 1.0)
+  (gl:clear :color-buffer :depth-buffer)
+  (when (current-graph app)
+    (draw-cloud app))
+  (draw-overlay app))

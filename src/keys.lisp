@@ -1,0 +1,441 @@
+(in-package :ast-graph)
+
+;;; Emacs-style keys: commands, chords, and the minibuffer.
+
+(defstruct command name keys documentation function)
+
+(defvar *commands* '() "Every COMMAND, in the order they are defined.")
+(defvar *keymap* (make-hash-table :test 'equal)
+  "Key sequences such as \"C-x C-f\" -> COMMAND.")
+
+(defmacro defcommand (name keys (app) documentation &body body)
+  "Define a command that takes the APP, run by any of KEYS or by M-x."
+  `(progn
+     (defun ,name (,app) ,documentation (declare (ignorable ,app)) ,@body)
+     (register-command ',name ',keys ,documentation)))
+
+(defun register-command (name keys documentation)
+  (let ((command (make-command :name (string-downcase name) :keys keys
+                               :documentation documentation :function name)))
+    (setf *commands* (append (remove (command-name command) *commands*
+                                     :key #'command-name :test #'string=)
+                             (list command)))
+    (dolist (key keys)
+      (setf (gethash key *keymap*) command))))
+
+(defun prefix-key-p (sequence)
+  (let ((prefix (concatenate 'string sequence " ")))
+    (loop for key being the hash-keys of *keymap*
+            thereis (uiop:string-prefix-p prefix key))))
+
+(defun run-command (app command)
+  (handler-case (funcall (command-function command) app)
+    (error (condition)
+      (say app "~A" (clip (substitute #\Space #\Newline (princ-to-string condition)) 140)))))
+
+;;; The minibuffer
+
+(defstruct minibuffer
+  prompt
+  (text "") (point 0)
+  candidates        ; function from the text to a list of strings, or NIL
+  (matches '())
+  (index nil)       ; the highlighted match
+  (preselect t)     ; whether RET takes the first match when none was chosen
+  accept            ; called with the final text
+  change            ; called with the text after every edit, or NIL
+  cancel            ; called on C-g, or NIL
+  keys)             ; extra keys: alist of key -> function
+
+(defun update-matches (app)
+  (let ((mini (app-minibuffer app)))
+    (when (minibuffer-candidates mini)
+      (setf (minibuffer-matches mini)
+            (funcall (minibuffer-candidates mini) (minibuffer-text mini))
+            (minibuffer-index mini)
+            (and (minibuffer-matches mini)
+                 (minibuffer-preselect mini)
+                 (not (path-designator-p (minibuffer-text mini)))
+                 0)))
+    (when (minibuffer-change mini)
+      (funcall (minibuffer-change mini) (minibuffer-text mini)))))
+
+(defun read-from-minibuffer (app prompt accept &rest options)
+  (setf (app-minibuffer app) (apply #'make-minibuffer :prompt prompt :accept accept options)
+        (app-help-p app) nil
+        (app-message app) "")
+  (update-matches app))
+
+(defun matching (names)
+  "A candidate function: exact match first, then prefixes, then substrings."
+  (lambda (text)
+    (let ((text (string-downcase (string-trim " " text))))
+      (flet ((rank (name)
+               (let ((place (search text name)))
+                 (cond ((string= text name) 0)
+                       ((eql place 0) 1)
+                       (place 2)))))
+        (stable-sort (remove-if-not #'rank names) #'< :key #'rank)))))
+
+(defun path-candidates (text)
+  "Directories, .asd files and .lisp files that complete the path TEXT."
+  (ignore-errors
+   (let* ((slash (position #\/ text :from-end t))
+          (typed (if slash (subseq text 0 (1+ slash)) ""))
+          (partial (if slash (subseq text (1+ slash)) text))
+          (directory (uiop:parse-native-namestring
+                      (expand-path (if slash typed "./")) :ensure-directory t))
+          (names
+            (append (mapcar (lambda (path)
+                              (concatenate 'string (car (last (pathname-directory path))) "/"))
+                            (uiop:subdirectories directory))
+                    (mapcar #'file-namestring
+                            (remove-if-not (lambda (path)
+                                             (member (pathname-type path) '("asd" "lisp")
+                                                     :test #'equal))
+                                           (uiop:directory-files directory))))))
+     (loop for name in names
+           when (and (uiop:string-prefix-p partial name)
+                     (or (plusp (length partial)) (char/= #\. (char name 0))))
+             collect (concatenate 'string typed name)))))
+
+(defun replace-text (app text)
+  (let ((mini (app-minibuffer app)))
+    (setf (minibuffer-text mini) text (minibuffer-point mini) (length text))
+    (update-matches app)))
+
+(defun complete-text (app)
+  "TAB: extend the text as far as all matches agree, or take the highlighted one."
+  (let* ((mini (app-minibuffer app))
+         (text (minibuffer-text mini))
+         (matches (remove-if-not (lambda (match) (uiop:string-prefix-p text match))
+                                 (minibuffer-matches mini)))
+         (common (and matches
+                      (reduce (lambda (a b) (subseq a 0 (or (mismatch a b) (length a))))
+                              matches))))
+    (cond ((and common (> (length common) (length text))) (replace-text app common))
+          ((minibuffer-matches mini)
+           (replace-text app (nth (or (minibuffer-index mini) 0) (minibuffer-matches mini)))))))
+
+(defun accept-minibuffer (app)
+  (let* ((mini (app-minibuffer app))
+         (text (string-trim " " (minibuffer-text mini)))
+         (index (minibuffer-index mini)))
+    (setf (app-minibuffer app) nil)
+    (funcall (minibuffer-accept mini)
+             (or (and index (nth index (minibuffer-matches mini))) text))))
+
+(defun accept-match (app index)
+  "The user clicked a match."
+  (setf (minibuffer-index (app-minibuffer app)) index)
+  (accept-minibuffer app))
+
+(defun move-match (app step)
+  (let* ((mini (app-minibuffer app)) (count (length (minibuffer-matches mini))))
+    (when (plusp count)
+      (setf (minibuffer-index mini)
+            (cond ((minibuffer-index mini)
+                   (max 0 (min (1- count) (+ step (minibuffer-index mini)))))
+                  ((plusp step) 0)
+                  (t (1- count)))))))
+
+(defun edit-minibuffer (app start end replacement)
+  "Replace the text from START to END and leave point after REPLACEMENT."
+  (let* ((mini (app-minibuffer app)) (text (minibuffer-text mini)))
+    (setf (minibuffer-text mini)
+          (concatenate 'string (subseq text 0 start) replacement (subseq text end))
+          (minibuffer-point mini) (+ start (length replacement)))
+    (update-matches app)))
+
+(defun minibuffer-insert (app string)
+  (let ((point (minibuffer-point (app-minibuffer app))))
+    (edit-minibuffer app point point string)))
+
+(defun word-start (text point)
+  (let ((end (position-if #'alphanumericp text :end point :from-end t)))
+    (if end
+        (1+ (or (position-if-not #'alphanumericp text :end end :from-end t) -1))
+        0)))
+
+(defun minibuffer-key (app key)
+  (let* ((mini (app-minibuffer app))
+         (text (minibuffer-text mini))
+         (point (minibuffer-point mini))
+         (extra (cdr (assoc key (minibuffer-keys mini) :test #'string=))))
+    (flet ((key-p (&rest keys) (member key keys :test #'string=)))
+      (cond
+        (extra (funcall extra))
+        ((key-p "C-g" "ESC")
+         (setf (app-minibuffer app) nil)
+         (when (minibuffer-cancel mini) (funcall (minibuffer-cancel mini)))
+         (say app "Quit"))
+        ((key-p "RET" "C-j" "C-m") (accept-minibuffer app))
+        ((key-p "TAB" "C-i") (complete-text app))
+        ((key-p "C-n" "<down>") (move-match app 1))
+        ((key-p "C-p" "<up>") (move-match app -1))
+        ((key-p "C-v" "<next>") (move-match app 10))
+        ((key-p "M-v" "<prior>") (move-match app -10))
+        ((key-p "DEL" "C-h") (when (plusp point) (edit-minibuffer app (1- point) point "")))
+        ((key-p "C-d" "<delete>")
+         (when (< point (length text))
+           (edit-minibuffer app point (1+ point) "")))
+        ((key-p "C-k") (edit-minibuffer app point (length text) ""))
+        ((key-p "C-u") (edit-minibuffer app 0 point ""))
+        ((key-p "M-DEL" "C-w") (edit-minibuffer app (word-start text point) point ""))
+        ((key-p "C-y")
+         (minibuffer-insert app (string-trim '(#\Newline #\Space #\Return)
+                                             (or (ignore-errors (sdl2-ffi.functions:sdl-get-clipboard-text))
+                                                 ""))))
+        ((key-p "C-a" "<home>") (setf (minibuffer-point mini) 0))
+        ((key-p "C-e" "<end>") (setf (minibuffer-point mini) (length text)))
+        ((key-p "C-f" "<right>") (setf (minibuffer-point mini) (min (length text) (1+ point))))
+        ((key-p "C-b" "<left>") (setf (minibuffer-point mini) (max 0 (1- point))))
+        ((key-p "SPC") (minibuffer-insert app " "))
+        ((= 1 (length key)) (minibuffer-insert app key))))))
+
+;;; Dispatch
+
+(defun handle-key (app key)
+  "KEY is one key in Emacs notation: \"C-x\", \"RET\", \"b\"."
+  (cond
+    ((app-minibuffer app) (minibuffer-key app key))
+    ;; ESC followed by a key is Meta.
+    ((and (equal "ESC" (first (app-prefix app))) (string/= key "ESC") (string/= key "C-g")
+          (not (uiop:string-prefix-p "M-" key)))
+     (pop (app-prefix app))
+     (handle-key app (concatenate 'string "M-" key)))
+    (t
+     (let* ((keys (cons key (app-prefix app)))
+            (sequence (format nil "~{~A~^ ~}" (reverse keys)))
+            (command (gethash sequence *keymap*)))
+       (setf (app-prefix app) '())
+       (cond ((string= key "C-g") (keyboard-quit app))
+             (command (setf (app-message app) "")
+                      (run-command app command))
+             ((or (prefix-key-p sequence) (string= key "ESC"))
+              (setf (app-prefix app) keys)
+              (say app "~A-" sequence))
+             (t (say app "~A is undefined" sequence)))))))
+
+;;; Commands: moving between packages
+
+(defun system-names (app)
+  (when (eq :unknown (app-system-names app))
+    (setf (app-system-names app) (installed-system-names)))
+  (app-system-names app))
+
+(defcommand find-project ("C-x C-f") (app)
+  "Open a project by system name, package name or path"
+  (let ((systems (matching (system-names app))))
+    (read-from-minibuffer app "Open project: "
+                          (lambda (text)
+                            (unless (string= text "") (visit-designator app text)))
+                          :candidates (lambda (text)
+                                        (if (path-designator-p text)
+                                            (path-candidates text)
+                                            (funcall systems text))))))
+
+(defcommand switch-to-package ("C-x b" "C-x C-b") (app)
+  "Switch to a project already on the trail"
+  (let* ((visits (append (rest (app-visits app)) (app-forward app)
+                         (and (app-visits app) (list (current-visit app)))))
+         (names (mapcar (lambda (visit) (project-name (visit-project visit))) visits)))
+    (if (rest names)
+        (read-from-minibuffer app (format nil "Switch to project (default ~A): " (first names))
+                              (lambda (name)
+                                (let ((ahead (find name (app-forward app) :test #'string=
+                                                   :key (lambda (visit)
+                                                          (project-name (visit-project visit))))))
+                                  (if ahead
+                                      (loop do (next-package app)
+                                            until (eq ahead (current-visit app)))
+                                      (visit-designator app name))))
+                              :candidates (matching names))
+        (say app "No other project has been visited"))))
+
+(defcommand previous-package ("C-x <left>" "C-x C-<left>" "M-,") (app)
+  "Go back to the previously viewed project"
+  (if (rest (app-visits app))
+      (return-to app (second (app-visits app)))
+      (say app "Nothing further back")))
+
+(defcommand next-package ("C-x <right>" "C-x C-<right>") (app)
+  "Go forward again after going back"
+  (cond ((app-forward app)
+         (push (pop (app-forward app)) (app-visits app))
+         (arrive app))
+        (t (say app "Nothing further forward"))))
+
+(defcommand kill-package ("C-x k") (app)
+  "Close this project and return to the previous one"
+  (cond ((rest (app-visits app))
+         (pop (app-visits app))
+         (arrive app))
+        (t (say app "This is the only project open"))))
+
+(defcommand refresh-package ("g") (app)
+  "Read the source again, for example after editing it"
+  (refresh app))
+
+;;; Commands: moving within a package
+
+(defun step-selection (app step test)
+  "Select the next node after the current one that passes TEST, going around."
+  (let ((graph (current-graph app)))
+    (when graph
+      (let* ((nodes (remove-if-not test (graph-nodes graph)))
+             (count (length nodes))
+             (place (position (selected app) nodes)))
+        (if (zerop count)
+            (say app "There are none here")
+            (select app
+                    (aref nodes (cond (place (mod (+ place step) count))
+                                      ((plusp step) 0)
+                                      (t (1- count))))
+                    :focus t))))))
+
+(defun definition-node-p (node)
+  (and (node-definition node) (null (node-owner node))))
+
+(defcommand next-definition ("C-n" "<down>") (app)
+  "Select the next definition"
+  (step-selection app 1 #'definition-node-p))
+
+(defcommand previous-definition ("C-p" "<up>") (app)
+  "Select the previous definition"
+  (step-selection app -1 #'definition-node-p))
+
+(defcommand next-dependency ("TAB" "C-f" "<right>") (app)
+  "Select the next cube"
+  (step-selection app 1 #'cube-p))
+
+(defcommand previous-dependency ("S-TAB" "C-b" "<left>") (app)
+  "Select the previous cube"
+  (step-selection app -1 #'cube-p))
+
+(defcommand first-definition ("M-<") (app)
+  "Select the first definition"
+  (select app nil)
+  (step-selection app 1 #'definition-node-p))
+
+(defcommand last-definition ("M->") (app)
+  "Select the last definition"
+  (select app nil)
+  (step-selection app -1 #'definition-node-p))
+
+(defcommand find-definition ("RET" "M-.") (app)
+  "Open the selection: a cube here, a definition in Emacs"
+  (let ((node (selected app)))
+    (cond ((null node) (say app "Nothing is selected"))
+          ((or (cube-p node) (end-node-p node)) (activate app node))
+          ((node-file node) (edit-node app node))
+          (t (say app "~A has no source of its own" (node-label node))))))
+
+(defun search-forward (app text start step)
+  "Select the first node from START whose label contains TEXT."
+  (let* ((nodes (graph-nodes (current-graph app)))
+         (count (length nodes)))
+    (loop repeat count
+          for index = (mod start count) then (mod (+ index step) count)
+          when (search text (node-label (aref nodes index)) :test #'char-equal)
+            do (select app (aref nodes index) :focus t)
+               (return index))))
+
+(defun start-search (app direction)
+  (let ((graph (current-graph app)))
+    (if (null graph)
+        (say app "Open a project first")
+        (let ((before (selected app))
+              (place (or (position (selected app) (graph-nodes graph)) 0)))
+          (labels ((mini-text () (minibuffer-text (app-minibuffer app)))
+                   (look (start step)
+                     (unless (string= "" (mini-text))
+                       (let ((found (search-forward app (mini-text) start step)))
+                         (setf (minibuffer-prompt (app-minibuffer app))
+                               (if found "I-search: " "Failing I-search: "))
+                         (when found (setf place found))))))
+            (read-from-minibuffer
+             app "I-search: " (constantly nil)
+             :change (lambda (text) (declare (ignore text)) (look place direction))
+             :cancel (lambda () (select app before) (setf (app-focus app) nil))
+             :keys (list (cons "C-s" (lambda () (look (1+ place) 1)))
+                         (cons "C-r" (lambda () (look (1- place) -1))))))))))
+
+(defcommand isearch-forward ("C-s") (app)
+  "Search for a name in this project"
+  (start-search app 1))
+
+(defcommand isearch-backward ("C-r") (app)
+  "Search backward for a name in this project"
+  (start-search app -1))
+
+(defcommand expand-definition ("+" "=") (app)
+  "Show the syntax tree of the selected definition"
+  (let* ((selected (selected app))
+         (node (and selected (or (node-owner selected) selected))))
+    (cond ((not (and node (node-definition node))) (say app "Select a definition first"))
+          ((expanded-p (current-graph app) node) (say app "Already expanded"))
+          (t (expand-node (current-graph app) node)
+             (setf (app-focus app) node)))))
+
+(defcommand contract-definition ("-") (app)
+  "Hide the syntax tree of the selected definition"
+  (let* ((selected (selected app))
+         (node (and selected (or (node-owner selected) selected))))
+    (when (and node (node-definition node))
+      (contract-node (current-graph app) node)
+      (setf (app-hover app) nil)
+      (select app node))))
+
+;;; Commands: the view
+
+(defun zoom (app factor)
+  (setf (app-auto-fit app) nil
+        (app-distance app) (max 0.5 (min 900.0 (* factor (app-distance app))))))
+
+(defcommand zoom-in ("C-v" "C-x C-+" "C-x C-=" "<next>") (app)
+  "Move closer"
+  (zoom app 0.8))
+
+(defcommand zoom-out ("M-v" "C-x C--" "<prior>") (app)
+  "Move away"
+  (zoom app 1.25))
+
+(defcommand recenter ("C-l" "C-x C-0") (app)
+  "Fit the whole project in the window"
+  (reset-camera app))
+
+(defcommand toggle-pause ("SPC") (app)
+  "Freeze or resume the layout"
+  (setf (app-paused app) (not (app-paused app)))
+  (say app (if (app-paused app) "Layout paused" "Layout running")))
+
+(defcommand describe-bindings ("C-h b" "C-h ?" "C-h m" "?" "<f1>") (app)
+  "Show or hide this list of keys"
+  (setf (app-help-p app) (not (app-help-p app))))
+
+(defcommand execute-command ("M-x") (app)
+  "Run a command by name"
+  (read-from-minibuffer app "M-x "
+                        (lambda (name)
+                          (let ((command (find name *commands* :key #'command-name
+                                                               :test #'string=)))
+                            (if command
+                                (run-command app command)
+                                (say app "No command called ~A" name))))
+                        :candidates (matching (sort (mapcar #'command-name *commands*)
+                                                    #'string<))))
+
+(defcommand keyboard-quit ("C-g" "ESC ESC ESC") (app)
+  "Cancel a chord, a prompt, a load or the selection"
+  (setf (app-prefix app) '()
+        (app-minibuffer app) nil
+        (app-help-p app) nil
+        (app-focus app) nil)
+  (when (app-loading app) (cancel-loading app))
+  (select app nil)
+  (say app "Quit"))
+
+(defcommand quit-viewer ("C-x C-c") (app)
+  "Leave the viewer"
+  (setf (app-quit app) t))

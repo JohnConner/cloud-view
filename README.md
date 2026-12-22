@@ -1,0 +1,83 @@
+# Cloud View
+
+A 3D view of Common Lisp code. Point it at a project and it shows that
+project's packages, files and definitions as a cloud, with a cube wherever the
+code crosses into a dependency.
+
+## Running it
+
+    ./cloud-view                     # choose a project in the window
+    ./cloud-view hunchentoot         # an ASDF system
+    ./cloud-view ~/lisp/torta        # a directory, .asd file or .lisp file
+
+or from Lisp:
+
+    (asdf:load-asd "/path/to/cloud-view/cloud-view.asd")
+    (ql:quickload :cloud-view)
+    (ast-graph:view "hunchentoot")
+
+It needs SBCL, Quicklisp and the SDL2 library (`libsdl2-2.0-0` on Debian and
+Ubuntu). The first run downloads the Lisp libraries.
+
+`(ast-graph:visualize-file "file.lisp")` still shows the whole syntax tree of
+one file.
+
+## What you see
+
+- Dots are definitions, colored by kind. Blue lines tie them to their file and
+  package. Green lines mean one uses the other.
+- Dim blue cubes are dependencies, tied to the definitions that use them.
+  Clicking one opens it in place of the current project. Cubes drawn as
+  outlines have no source to open: they are part of the Lisp system, or not
+  installed.
+- Bright gold cubes are the trail: the project you just came from, then the one
+  before it. Click one to go back. The trail is also at the top of the window.
+- Clicking a definition opens it in a new Emacs frame. Press `g` in the viewer
+  after editing to read the source again.
+
+## Keys
+
+`C-h b` lists them all in the window.
+
+| Keys | |
+|---|---|
+| `C-x C-f` | open a project |
+| `C-x b` | switch to a project on the trail |
+| `M-,` or `C-x <left>`, `C-x <right>` | back, forward |
+| `C-x k` | close this project and go back |
+| `C-n`, `C-p` | next, previous definition |
+| `TAB`, `S-TAB` (or `C-f`, `C-b`) | next, previous cube |
+| `RET` or `M-.` | open the selection |
+| `C-s`, `C-r` | search by name |
+| `+`, `-` | show, hide the syntax tree of a definition |
+| `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
+| `C-g` | cancel |
+| `C-x C-c` | quit |
+
+`ESC` works as Meta, as in Emacs, so it does not close the window.
+
+## Emacs
+
+Frames open with `emacsclient -c -n -a ""`. That uses your running Emacs if it
+has a server (`M-x server-start`), and starts an Emacs daemon if not. To use
+another command, set `ast-graph:*emacs-command*` or the environment variable
+`CLOUD_VIEW_EMACS`, for example `CLOUD_VIEW_EMACS="emacs"`.
+
+## How it works
+
+Projects are read as text and never loaded, so a project that doesn't compile
+can still be viewed. (ASDF does evaluate the `.asd` files.) What a name refers
+to is worked out from the package definitions, which has limits: a local
+variable named like a function counts as a use of it, and packages created by
+macros are not seen.
+
+- `src/reader.lisp` reads source, keeping positions
+- `src/project.lisp` finds definitions, dependencies, and what uses what
+- `src/graph.lisp` builds the cloud and lays it out
+- `src/app.lisp` holds the state and moves between projects
+- `src/keys.lisp` has the commands, chords and minibuffer
+- `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
+- `src/emacs.lisp` opens frames
+
+Run the tests with `(ql:quickload :cloud-view/tests)` and then
+`(asdf:test-system :cloud-view)`.

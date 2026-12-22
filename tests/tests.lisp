@@ -1,0 +1,146 @@
+(defpackage :ast-graph/tests
+  (:use :cl :ast-graph :fiveam)
+  (:import-from :ast-graph
+                #:load-project #:build-graph #:make-visit #:graph-nodes #:graph-edges
+                #:node-label #:node-kind #:node-x #:project-definitions #:project-dependencies
+                #:definition-label #:definition-line #:definition-local-uses
+                #:definition-dependency-uses #:dependency-name #:dependency-status
+                #:step-physics #:expand-node #:contract-node #:make-app #:handle-key
+                #:app-message #:app-visits #:app-forward #:app-minibuffer #:minibuffer-text
+                #:selected #:key-name #:edge-from #:edge-to #:edge-kind #:read-forms
+                #:emacs-command #:app-quit #:project-name #:visit-project))
+(in-package :ast-graph/tests)
+
+(def-suite :cloud-view)
+(in-suite :cloud-view)
+
+(defun fixture (path)
+  (asdf:system-relative-pathname "cloud-view" (concatenate 'string "tests/fixtures/" path)))
+
+(defun outer ()
+  (asdf:load-asd (fixture "inner/inner.asd"))
+  (load-project (uiop:native-namestring (fixture "outer/"))))
+
+(defun definition (project label)
+  (find label (project-definitions project) :key #'definition-label :test #'string=))
+
+(defun node (graph label)
+  (find label (graph-nodes graph) :key #'node-label :test #'string=))
+
+(defun app-at (&rest projects)
+  "An app that went through PROJECTS, the last one being on screen."
+  (let ((app (make-app)))
+    (dolist (project projects app)
+      (push (make-visit :project project :graph (build-graph project (app-visits app)))
+            (app-visits app)))))
+
+(defun current-name (app)
+  (project-name (visit-project (first (app-visits app)))))
+
+(defun press (app &rest keys)
+  (dolist (key keys) (handle-key app key)))
+
+(test only-own-definitions
+  (let ((labels (mapcar #'definition-label (project-definitions (outer)))))
+    (is (equal '("*count*" "helper" "run" "broken-syntax" "draw circle =?") labels))
+    (is (not (member "measure" labels :test #'string=)))))
+
+(test uses-stop-at-the-boundary
+  (let* ((project (outer)) (run (definition project "run")))
+    (is (equal (list (definition project "helper")) (definition-local-uses run)))
+    (is (equal '("inner") (definition-dependency-uses run)))
+    (is (equal '(("inner" . :openable) ("not-installed-anywhere" . :missing))
+               (mapcar (lambda (d) (cons (dependency-name d) (dependency-status d)))
+                       (project-dependencies project))))))
+
+(test source-positions
+  (is (= 8 (definition-line (definition (outer) "run")))))
+
+(test unreadable-forms-do-not-hide-the-rest
+  (multiple-value-bind (forms skipped)
+      (read-forms (format nil "(defun a ())~%(defun b (~%(defun c ())~%"))
+    (is (= 2 (length forms)))
+    (is (= 1 skipped))))
+
+(test reading-runs-nothing
+  (is (= 1 (length (read-forms "#.(error \"evaluated\")")))))
+
+(test cubes
+  (let* ((outer (outer)) (inner (load-project "inner"))
+         (graph (build-graph outer '())) (cube (node graph "inner")))
+    (is (eq :dependency (node-kind cube)))
+    (is (find-if (lambda (edge) (and (eq cube (edge-to edge))
+                                     (eq :boundary (edge-kind edge))
+                                     (string= "run" (node-label (edge-from edge)))))
+                 (graph-edges graph)))
+    (let* ((next (build-graph inner (list (make-visit :project outer :graph graph))))
+           (back (node next "outer")))
+      (is (eq :trail (node-kind back)))
+      (is (> (reduce #'+ (ast-graph::node-color back))
+             (reduce #'+ (ast-graph::node-color cube)))))))
+
+(test layout-stays-finite
+  (let ((graph (build-graph (load-project "alexandria") '())))
+    (dotimes (i 200) (step-physics graph))
+    (is (every (lambda (node) (< (abs (node-x node)) 1e4)) (graph-nodes graph)))))
+
+(test expand-and-contract
+  (let* ((graph (build-graph (outer) '())) (count (length (graph-nodes graph)))
+         (edges (length (graph-edges graph))))
+    (expand-node graph (node graph "run"))
+    (is (> (length (graph-nodes graph)) count))
+    (contract-node graph (node graph "run"))
+    (is (= count (length (graph-nodes graph))))
+    (is (= edges (length (graph-edges graph))))))
+
+(test key-names
+  (is (string= "C-x" (key-name 120 #x40)))
+  (is (string= "M-." (key-name 46 #x100)))
+  (is (string= "M-<" (key-name 44 #x101)))
+  (is (string= "S-TAB" (key-name 9 1)))
+  (is (null (key-name 98 0))))
+
+(test trail-chords
+  (let ((app (app-at (outer) (load-project "inner"))))
+    (press app "M-,")
+    (is (string= "outer" (current-name app)))
+    (press app "C-x" "<right>")
+    (is (string= "inner" (current-name app)))
+    (press app "C-x" "b")
+    (is-true (app-minibuffer app))
+    (press app "RET")
+    (is (string= "outer" (current-name app)))
+    (press app "C-x" "b" "RET")
+    (is (string= "inner" (current-name app)))
+    (press app "ESC" ",")
+    (is (string= "outer" (current-name app)))))
+
+(test chords
+  (let ((app (app-at (outer))))
+    (press app "C-x")
+    (is (string= "C-x-" (app-message app)))
+    (press app "C-g")
+    (is (string= "Quit" (app-message app)))
+    (press app "C-x" "C-z")
+    (is (string= "C-x C-z is undefined" (app-message app)))
+    (press app "C-n" "C-n")
+    (is (string= "helper" (node-label (selected app))))
+    (press app "TAB")
+    (is (string= "inner" (node-label (selected app))))
+    (press app "C-s" "r" "u" "n" "RET")
+    (is (string= "run" (node-label (selected app))))
+    (press app "C-x" "C-c")
+    (is-true (app-quit app))))
+
+(test minibuffer-editing
+  (let ((app (make-app)))
+    (press app "C-x" "C-f" "a" "b" "/" "c" "d" "C-b" "DEL")
+    (is (string= "ab/d" (minibuffer-text (app-minibuffer app))))
+    (press app "C-e" "M-DEL")
+    (is (string= "ab/" (minibuffer-text (app-minibuffer app))))
+    (press app "C-g")
+    (is (null (app-minibuffer app)))))
+
+(test emacs-arguments
+  (is (equal '("+12:3" "/tmp/a b.lisp")
+             (last (emacs-command #p"/tmp/a b.lisp" 12 3) 2))))

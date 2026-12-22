@@ -1,0 +1,159 @@
+(in-package :ast-graph)
+
+;;; The window and its events
+
+;;; Keys from SDL
+
+(defparameter *special-keys*
+  '((13 . "RET") (#x40000058 . "RET") (9 . "TAB") (27 . "ESC") (8 . "DEL") (32 . "SPC")
+    (127 . "<delete>") (#x4000003A . "<f1>")
+    (#x4000004F . "<right>") (#x40000050 . "<left>") (#x40000051 . "<down>")
+    (#x40000052 . "<up>") (#x4000004A . "<home>") (#x4000004D . "<end>")
+    (#x4000004B . "<prior>") (#x4000004E . "<next>")))
+
+(defparameter *shifted* '((#\, . #\<) (#\. . #\>) (#\= . #\+) (#\- . #\_) (#\/ . #\?)
+                          (#\2 . #\@) (#\1 . #\!)))
+
+(defun shift-p (modifiers) (logtest modifiers #x3))
+(defun control-p (modifiers) (logtest modifiers #xC0))
+(defun meta-p (modifiers) (logtest modifiers #x300))
+
+(defun key-name (code modifiers)
+  "Emacs notation for a pressed key, or NIL if it will arrive as text instead."
+  (let ((special (cdr (assoc code *special-keys*)))
+        (modified (or (control-p modifiers) (meta-p modifiers))))
+    (flet ((name (base)
+             (format nil "~:[~;C-~]~:[~;M-~]~A" (control-p modifiers) (meta-p modifiers) base)))
+      (cond ((and (eql code 32) (not modified)) nil)
+            (special (if (and (shift-p modifiers) (string= special "TAB"))
+                         (concatenate 'string "S-" (name special))
+                         (name special)))
+            ((and modified (< 32 code 127))
+             (let ((char (code-char code)))
+               (name (string (if (shift-p modifiers)
+                                 (or (cdr (assoc char *shifted*)) char)
+                                 char)))))))))
+
+(defun handle-key-down (app code modifiers)
+  (setf (app-modifiers app) modifiers)
+  (let ((key (key-name code modifiers)))
+    (when key (handle-key app key))))
+
+(defun handle-text (app text)
+  ;; Some systems also send text for keys pressed with Control or Meta.
+  (unless (or (control-p (app-modifiers app)) (meta-p (app-modifiers app)))
+    (loop for char across text
+          do (handle-key app (if (char= char #\Space) "SPC" (string char))))))
+
+;;; Mouse
+
+(defparameter *click-slack* 4 "Pixels the mouse may move during a click.")
+
+(defun handle-button-down (app button x y)
+  (setf (app-mouse-x app) x (app-mouse-y app) y
+        (app-drag app) (list button x y nil)))
+
+(defun handle-motion (app x y dx dy)
+  (setf (app-mouse-x app) x (app-mouse-y app) y)
+  (let ((drag (app-drag app)))
+    (when drag
+      (destructuring-bind (button start-x start-y moved) drag
+        (when (or moved (> (+ (abs (- x start-x)) (abs (- y start-y))) *click-slack*))
+          (setf (fourth drag) t)
+          (unless (region-at app start-x start-y)
+            (case button
+              (1 (incf (app-rot-y app) (* dx 0.5))
+               (incf (app-rot-x app) (* dy 0.5)))
+              (t (incf (first (app-pan app)) dx)
+               (incf (second (app-pan app)) dy)))))))))
+
+(defun handle-button-up (app button x y)
+  (let ((drag (shiftf (app-drag app) nil)))
+    (setf (app-mouse-x app) x (app-mouse-y app) y)
+    (when (and drag (eql button (first drag)) (not (fourth drag)))
+      (let ((region (region-at app x y)))
+        (cond (region (when (eql button 1) (funcall region app)))
+              ((app-minibuffer app))
+              (t (let ((node (node-under-mouse app)))
+                   (setf (app-prefix app) '())
+                   (if (eql button 1)
+                       (activate app node)
+                       (select app node)))))))))
+
+(defun handle-wheel (app amount)
+  (if (and (app-minibuffer app) (minibuffer-matches (app-minibuffer app)))
+      (move-match app (- amount))
+      (zoom app (expt 0.9 amount))))
+
+;;; Main loop
+
+(defun update (app)
+  "Everything that happens between two frames."
+  (run-results app)
+  (let ((graph (current-graph app)))
+    (when graph
+      (unless (app-paused app) (step-physics graph))
+      (follow-camera app)))
+  (setf (app-hover app)
+        (and (not (app-drag app)) (not (app-minibuffer app)) (not (app-help-p app))
+             (node-under-mouse app))))
+
+(defun run-viewer (app)
+  (sdl2:with-init (:video)
+    (sdl2:with-window (win :title "Cloud View" :w (app-width app) :h (app-height app)
+                           :flags '(:opengl :shown :resizable))
+      (sdl2:with-gl-context (gl-context win)
+        (gl:enable :point-smooth :blend)
+        (gl:blend-func :src-alpha :one-minus-src-alpha)
+        (setf (app-font app) (make-gl-font *font-size*))
+        (sdl2-ffi.functions:sdl-start-text-input)
+        (sdl2:with-event-loop (:method :poll)
+          (:windowevent (:event event :data1 width :data2 height)
+                        (when (= event sdl2-ffi:+sdl-windowevent-size-changed+)
+                          (setf (app-width app) (max 1 width) (app-height app) (max 1 height)))
+                        (when (= event sdl2-ffi:+sdl-windowevent-leave+)
+                          (setf (app-mouse-x app) -1000)))
+          (:mousewheel (:y y) (handle-wheel app y))
+          (:mousemotion (:x x :y y :xrel dx :yrel dy) (handle-motion app x y dx dy))
+          (:mousebuttondown (:button button :x x :y y) (handle-button-down app button x y))
+          (:mousebuttonup (:button button :x x :y y) (handle-button-up app button x y))
+          (:keydown (:keysym keysym)
+                    (handle-key-down app (sdl2:sym-value keysym) (sdl2:mod-value keysym)))
+          (:keyup (:keysym keysym)
+                  (setf (app-modifiers app) (sdl2:mod-value keysym)))
+          (:textinput (:text text) (handle-text app text))
+          (:idle ()
+                 (when (app-quit app) (sdl2:push-event :quit))
+                 (update app)
+                 (draw-frame app)
+                 (sdl2:gl-swap-window win)
+                 (sdl2:delay 10))
+          (:quit () t))))))
+
+(defun view (&optional designator)
+  "Open the viewer on DESIGNATOR: a system name, a package name, or the path of
+a directory, .asd file or .lisp file. Without one, ask in the window."
+  (let ((app (make-app)))
+    (if designator
+        (visit-designator app (if (pathnamep designator)
+                                  (uiop:native-namestring designator)
+                                  (string-downcase-name designator)))
+        (find-project app))
+    (run-viewer app)))
+
+(defun string-downcase-name (designator)
+  (if (symbolp designator) (string-downcase designator) designator))
+
+(defun visualize-file (filepath)
+  "Show one file with the syntax tree of every definition in it."
+  (let ((app (make-app)))
+    (visit-designator app (uiop:native-namestring (truename filepath))
+                      :after (lambda (graph)
+                               (loop for node across (copy-seq (graph-nodes graph))
+                                     when (definition-node-p node)
+                                       do (expand-node graph node))))
+    (run-viewer app)))
+
+(defun main ()
+  "Entry point of the cloud-view script, which passes its argument in the environment."
+  (view (uiop:getenvp "CLOUD_VIEW_PROJECT")))

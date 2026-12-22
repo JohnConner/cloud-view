@@ -1,0 +1,642 @@
+(in-package :ast-graph)
+
+;;; What a project contains and where its code reaches into other projects.
+;;;
+;;; A project is an ASDF system, a directory of Lisp files, or a single file.
+;;; A dependency is another ASDF system. Working out which system a symbol
+;;; belongs to only needs the package definitions of the dependencies, so only
+;;; those are read until a dependency is opened.
+
+(defstruct (package-info (:conc-name pkg-))
+  name system file (start 0)
+  (nicknames '()) (local-nicknames '())
+  (uses '()) (reexports '()) (shadows '())
+  (imports (make-hash-table :test 'equal))   ; symbol name -> package name
+  (exports (make-hash-table :test 'equal)))
+
+(defstruct definition
+  name        ; upcased symbol name, or NIL for a toplevel form without one
+  label       ; what the viewer shows
+  kind        ; :function :macro :generic :method :class :variable :other :form
+  package     ; name of the package it is in
+  file start line column
+  cst
+  (local-uses '())       ; definitions in this project
+  (dependency-uses '())) ; names of other systems
+
+(defstruct dependency
+  name
+  status  ; :openable, :missing (not installed) or :builtin (no source to show)
+  (users '()))
+
+(defstruct project
+  name
+  designator  ; pass this to LOAD-PROJECT to read it again
+  files
+  packages    ; PACKAGE-INFOs with at least one definition or a package form
+  definitions
+  dependencies
+  (skipped 0)); toplevel forms the reader could not make sense of
+
+(define-condition project-not-found (error)
+  ((designator :initarg :designator :reader project-not-found-designator))
+  (:report (lambda (condition stream)
+             (format stream "No project, package or file called ~A."
+                     (project-not-found-designator condition)))))
+
+;; These structures are deep and circular; keep them readable in the REPL.
+(defmethod print-object ((definition definition) stream)
+  (print-unreadable-object (definition stream :type t)
+    (princ (definition-label definition) stream)))
+(defmethod print-object ((project project) stream)
+  (print-unreadable-object (project stream :type t)
+    (princ (project-name project) stream)))
+
+;;; Finding systems
+
+(defun find-system-quietly (name)
+  "The ASDF system called NAME, or NIL if it is missing or its .asd is broken."
+  (let ((*standard-output* (make-broadcast-stream))
+        (*error-output* (make-broadcast-stream)))
+    (handler-case (handler-bind ((warning #'muffle-warning))
+                    (asdf:find-system name nil))
+      (error () nil))))
+
+(defun system-files (system)
+  (let ((files '()))
+    (labels ((walk (component)
+               (when (applies-p component)
+                 (typecase component
+                   (asdf:cl-source-file
+                    (let ((path (asdf:component-pathname component)))
+                      (when (and path (probe-file path))
+                        (push path files))))
+                   (asdf:parent-component
+                    (mapc #'walk (asdf:component-children component))))))
+             (applies-p (component)
+               (let ((feature (asdf::component-if-feature component)))
+                 (or (null feature) (uiop:featurep feature)))))
+      (walk system))
+    (nreverse files)))
+
+(defun needed-system (specification)
+  "The system name in a :DEPENDS-ON entry, or NIL if it doesn't apply here."
+  (cond ((null specification) nil)
+        ((atom specification) (string-downcase specification))
+        ((eq (first specification) :feature)
+         (and (uiop:featurep (second specification))
+              (needed-system (third specification))))
+        ((member (first specification) '(:version :require))
+         (needed-system (second specification)))))
+
+(defun system-dependencies (system)
+  (remove-duplicates
+   (remove nil (mapcar #'needed-system
+                       (append (asdf:system-defsystem-depends-on system)
+                               (asdf:system-depends-on system))))
+   :test #'string= :from-end t))
+
+(defun split-dependencies (system)
+  "The files of SYSTEM and the other systems it needs.
+Systems that share its primary name, as in package-inferred projects, are part
+of the project and not dependencies."
+  (let ((primary (asdf:primary-system-name system))
+        (seen (list (asdf:component-name system)))
+        (files (system-files system))
+        (outside '()))
+    (labels ((visit (names)
+               (dolist (name names)
+                 (unless (member name seen :test #'string=)
+                   (push name seen)
+                   (let ((inside (and (string= primary (asdf:primary-system-name name))
+                                      (find-system-quietly name))))
+                     (cond (inside
+                            (visit (system-dependencies inside))
+                            (setf files (append files (system-files inside))))
+                           (t (push name outside))))))))
+      (visit (system-dependencies system)))
+    (values (remove-duplicates files :test #'equal :from-end t)
+            (nreverse outside))))
+
+(defun installed-system-names ()
+  "Every system name we can find on this machine, for completion."
+  (let ((names '()))
+    (flet ((add (name) (push (string-downcase name) names))
+           (ql (package symbol)
+             (and (find-package package) (uiop:find-symbol* symbol package nil))))
+      (ignore-errors
+       (asdf:ensure-source-registry)
+       (maphash (lambda (name path) (declare (ignore path)) (add name))
+                (symbol-value (uiop:find-symbol* :*source-registry* :asdf/source-registry))))
+      (ignore-errors
+       (when (ql :ql :list-local-systems)
+         (mapc #'add (funcall (ql :ql :list-local-systems)))))
+      (ignore-errors
+       (when (ql :ql-dist :all-dists)
+         (dolist (dist (funcall (ql :ql-dist :all-dists)))
+           (dolist (system (funcall (ql :ql-dist :installed-systems) dist))
+             (add (funcall (ql :ql-dist :name) system)))))))
+    (sort (remove-duplicates names :test #'string=) #'string<)))
+
+;;; Reading definitions
+
+(defun designator-name (form)
+  "The name in a string designator as written in source, or NIL."
+  (typecase form
+    (ref (ref-name form))
+    (string form)
+    ((and symbol (not null)) (symbol-name form))
+    (character (string form))))
+
+(defun head-name (cst)
+  "The name of the operator of CST, if it is a list form that has one."
+  (let ((first (first (cst-children cst))))
+    (and (consp (cst-form cst))
+         first
+         (eq (car (cst-form cst)) (cst-form first))
+         (ref-p (cst-form first))
+         (ref-name (cst-form first)))))
+
+(defun parse-package-form (form system file start)
+  "A PACKAGE-INFO for a DEFPACKAGE or UIOP:DEFINE-PACKAGE form."
+  (let ((pkg (make-package-info :name (designator-name (second form))
+                                :system system :file file :start start)))
+    (dolist (option (cddr form) (and (pkg-name pkg) pkg))
+      (when (and (consp option) (keywordp (first option)) (listp (cdr option)))
+        (let ((names (remove nil (mapcar #'designator-name (rest option)))))
+          (case (first option)
+            (:nicknames (setf (pkg-nicknames pkg) (append names (pkg-nicknames pkg))))
+            ((:use :mix) (setf (pkg-uses pkg) (append (pkg-uses pkg) names)))
+            ((:use-reexport :mix-reexport)
+             (setf (pkg-uses pkg) (append (pkg-uses pkg) names)
+                   (pkg-reexports pkg) (append (pkg-reexports pkg) names)))
+            (:reexport (setf (pkg-reexports pkg) (append (pkg-reexports pkg) names)))
+            (:shadow (setf (pkg-shadows pkg) (append names (pkg-shadows pkg))))
+            (:export (dolist (name names) (setf (gethash name (pkg-exports pkg)) t)))
+            ((:import-from :shadowing-import-from)
+             (dolist (name (rest names))
+               (setf (gethash name (pkg-imports pkg)) (first names))))
+            (:local-nicknames
+             (dolist (pair (rest option))
+               (when (and (consp pair) (consp (cdr pair)))
+                 (push (cons (designator-name (first pair)) (designator-name (second pair)))
+                       (pkg-local-nicknames pkg)))))))))))
+
+(defparameter *kinds*
+  '((:function "DEFUN" "DEFINE-COMPILER-MACRO" "DEFSUBST" "DEFCFUN")
+    (:macro "DEFMACRO" "DEFINE-MODIFY-MACRO" "DEFINE-SETF-EXPANDER" "DEFSETF"
+     "DEFINE-SYMBOL-MACRO" "DEFMACRO*")
+    (:generic "DEFGENERIC" "DEFINE-METHOD-COMBINATION")
+    (:method "DEFMETHOD")
+    (:class "DEFCLASS" "DEFSTRUCT" "DEFTYPE" "DEFINE-CONDITION")
+    (:variable "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFINE-CONSTANT" "DEFGLOBAL")))
+
+(defun kind-of-form (head)
+  (or (car (find-if (lambda (entry) (member head (rest entry) :test #'string=)) *kinds*))
+      :other))
+
+(defun defined-name (form)
+  "The symbol name being defined, and how to show it."
+  (cond ((designator-name form)
+         (let ((name (designator-name form)))
+           (values name (if (stringp form) name (string-downcase name)))))
+        ((and (consp form) (ref-p (first form)) (string= (ref-name (first form)) "SETF")
+              (consp (cdr form)) (designator-name (second form)))
+         (let ((name (designator-name (second form))))
+           (values name (format nil "(setf ~(~A~))" name))))
+        ((consp form) (defined-name (first form)))))
+
+(defun method-signature (form)
+  "The specializers of a DEFMETHOD form, as a string to tell methods apart."
+  (let ((lambda-list (find-if #'listp (cddr form))))
+    (format nil "~{ ~(~A~)~}"
+            (loop for parameter in (and (consp lambda-list) lambda-list)
+                  until (and (ref-p parameter)
+                             (plusp (length (ref-name parameter)))
+                             (char= #\& (char (ref-name parameter) 0)))
+                  collect (let ((class (and (consp parameter) (consp (cdr parameter))
+                                            (second parameter))))
+                            (cond ((designator-name class))
+                                  ((consp class) ; (eql x)
+                                   (format nil "=~A" (or (and (consp (cdr class))
+                                                              (designator-name (second class)))
+                                                         "?")))
+                                  (t "t")))))))
+
+(defun accessor-names (head form)
+  "Other function names that a DEFSTRUCT or DEFCLASS form defines."
+  (let ((name (defined-name (second form))))
+    (cond ((null name) '())
+          ((string= head "DEFSTRUCT")
+           (let* ((options (and (consp (second form)) (rest (second form))))
+                  (conc (find-if (lambda (option)
+                                   (and (consp option) (eq (first option) :conc-name)))
+                                 options))
+                  (prefix (cond ((null conc) (format nil "~A-" name))
+                                ((and (consp (cdr conc)) (designator-name (second conc))))
+                                (t ""))))
+             (append
+              (list (format nil "MAKE-~A" name) (format nil "~A-P" name)
+                    (format nil "COPY-~A" name))
+              (loop for option in options
+                    when (and (consp option) (eq (first option) :constructor)
+                              (consp (cdr option)) (designator-name (second option)))
+                      collect (designator-name (second option)))
+              (loop for slot in (cddr form)
+                    for slot-name = (designator-name (if (consp slot) (first slot) slot))
+                    when (and slot-name (not (stringp slot)))
+                      collect (concatenate 'string prefix slot-name)))))
+          ((member head '("DEFCLASS" "DEFINE-CONDITION") :test #'string=)
+           (loop for slot in (and (listp (fourth form)) (fourth form))
+                 when (consp slot)
+                   append (loop for (key value) on (rest slot) by #'cddr
+                                when (member key '(:accessor :reader :writer))
+                                  collect (nth-value 0 (defined-name value))))))))
+
+(defparameter *wrappers*
+  '(("PROGN" . 1) ("EVAL-WHEN" . 2) ("LOCALLY" . 1) ("LET" . 2) ("LET*" . 2)
+    ("FLET" . 2) ("LABELS" . 2) ("MACROLET" . 2) ("SYMBOL-MACROLET" . 2))
+  "Forms whose bodies can hold definitions, and how many subforms come first.")
+
+(defparameter *ignored-forms* '("DECLAIM" "PROCLAIM"))
+
+(defun package-form-p (head)
+  (member head '("DEFPACKAGE" "DEFINE-PACKAGE") :test #'equal))
+
+(defun clip (string length)
+  (if (> (length string) length)
+      (concatenate 'string (subseq string 0 (- length 3)) "...")
+      string))
+
+(defstruct scan
+  "What reading the files of a project produces."
+  (packages '()) (definitions '()) (loads '()) (skipped 0))
+
+(defun scan-file (file system scan)
+  (let* ((text (file-text file))
+         (current "COMMON-LISP-USER"))
+    (labels ((add (cst name label kind)
+               (multiple-value-bind (line column) (line-and-column text (cst-start cst))
+                 (push (make-definition :name name :label (clip label 60) :kind kind
+                                        :package current :file file
+                                        :start (cst-start cst) :line line :column column
+                                        :cst cst)
+                       (scan-definitions scan))))
+             (visit (cst)
+               (let* ((form (cst-form cst))
+                      (head (head-name cst))
+                      (wrapper (assoc head *wrappers* :test #'equal)))
+                 (cond
+                   ((not (consp form)))
+                   ((equal head "IN-PACKAGE")
+                    (let ((name (or (designator-name (second form)) current)))
+                      (setf current (if (string= name "CL-USER") "COMMON-LISP-USER" name))))
+                   ((package-form-p head)
+                    (let ((pkg (parse-package-form form system file (cst-start cst))))
+                      (when pkg (push pkg (scan-packages scan)))))
+                   ((equal head "EXPORT")
+                    (note-exports form))
+                   ((member head *ignored-forms* :test #'equal))
+                   (wrapper
+                    (let ((before (scan-definitions scan)))
+                      (mapc #'visit (nthcdr (cdr wrapper) (cst-children cst)))
+                      ;; Don't lose bindings that reach into a dependency when
+                      ;; there is no definition inside to carry them.
+                      (when (and (eq before (scan-definitions scan))
+                                 (not (member head '("PROGN" "EVAL-WHEN" "LOCALLY")
+                                              :test #'equal)))
+                        (add-toplevel-form cst head))))
+                   ((and head (> (length head) 3) (string= "DEF" head :end2 3)
+                         (consp (cdr form)) (defined-name (second form)))
+                    (multiple-value-bind (name label) (defined-name (second form))
+                      (let ((kind (kind-of-form head)))
+                        (add cst name
+                             (if (eq kind :method)
+                                 (concatenate 'string label (method-signature form))
+                                 label)
+                             kind))))
+                   (t
+                    (note-loads form head)
+                    (add-toplevel-form cst head)))))
+             (add-toplevel-form (cst head)
+               (add cst nil (format nil "(~(~A~) ...)" (or head "")) :form))
+             (note-exports (form)
+               (let ((names (second form)))
+                 (when (and (consp names) (eq (first names) 'quote))
+                   (setf names (second names)))
+                 (let ((pkg (find current (scan-packages scan)
+                                  :key #'pkg-name :test #'equal)))
+                   (when pkg
+                     (dolist (name (if (listp names) names (list names)))
+                       (when (designator-name name)
+                         (setf (gethash (designator-name name) (pkg-exports pkg)) t)))))))
+             (note-loads (form head)
+               ;; A loose file says what it needs with ql:quickload and friends.
+               (when (member head '("QUICKLOAD" "LOAD-SYSTEM" "LOAD-SYSTEMS" "REQUIRE")
+                             :test #'equal)
+                 (labels ((collect (argument)
+                            (cond ((and (consp argument) (eq (first argument) 'quote))
+                                   (collect (second argument)))
+                                  ((and (consp argument) (ref-p (first argument))
+                                        (string= "LIST" (ref-name (first argument))))
+                                   (mapc #'collect (rest argument)))
+                                  ((consp argument) (mapc #'collect argument))
+                                  ((designator-name argument)
+                                   (pushnew (string-downcase (designator-name argument))
+                                            (scan-loads scan) :test #'string=)))))
+                   (collect (second form))))))
+      (multiple-value-bind (forms skipped) (read-forms text)
+        (incf (scan-skipped scan) skipped)
+        (mapc #'visit forms)))))
+
+;;; Which system defines which package
+
+(defvar *package-index* (make-hash-table :test 'equal)
+  "Package names and nicknames -> PACKAGE-INFO, for every system looked at.")
+(defvar *indexed-systems* (make-hash-table :test 'equal))
+
+(defun index-package (pkg)
+  (dolist (name (cons (pkg-name pkg) (pkg-nicknames pkg)))
+    (setf (gethash name *package-index*) pkg)))
+
+(defparameter *package-form-scanner*
+  (ppcre:create-scanner "^[ \\t]*\\((?:[\\w./+-]+::?)?(?:defpackage|define-package)\\s"
+                        :multi-line-mode t :case-insensitive-mode t))
+
+(defun index-system (name)
+  "Note the packages defined by the system NAME and by everything it depends on."
+  (unless (gethash name *indexed-systems*)
+    (setf (gethash name *indexed-systems*) t)
+    (let ((system (find-system-quietly name)))
+      (when system
+        (dolist (file (system-files system))
+          (let ((text (ignore-errors (file-text file))))
+            (when text
+              (ppcre:do-matches (start end *package-form-scanner* text)
+                (let* ((cst (ignore-errors
+                             (read-toplevel-form text (position #\( text :start start))))
+                       (pkg (and cst (consp (cst-form cst))
+                                 (parse-package-form (cst-form cst) name file
+                                                     (cst-start cst)))))
+                  (when (and pkg (not (gethash (pkg-name pkg) *package-index*)))
+                    (index-package pkg)))))))
+        (mapc #'index-system (system-dependencies system))))))
+
+(defun live-package-system (name)
+  "The system to blame for a package that only exists in the running Lisp."
+  (cond ((uiop:string-prefix-p "SB-" name) "sbcl")
+        ((uiop:string-prefix-p "UIOP" name) "uiop")
+        ((uiop:string-prefix-p "ASDF" name) "asdf")
+        ((uiop:string-prefix-p "QL" name) "quicklisp")))
+
+;;; Resolving symbols
+
+(defstruct resolver
+  (packages (make-hash-table :test 'equal))    ; this project's packages
+  (definitions (make-hash-table :test 'equal)) ; (package . name) -> definition
+  (cache (make-hash-table :test 'equal)))
+
+(defun find-pkg (resolver name)
+  (or (gethash name (resolver-packages resolver))
+      (gethash name *package-index*)))
+
+(defun standard-symbol-p (name)
+  (eq :external (nth-value 1 (find-symbol name :common-lisp))))
+
+(defun common-lisp-name-p (name)
+  (member name '("COMMON-LISP" "CL") :test #'string=))
+
+(defun exports-p (resolver pkg name &optional seen)
+  (or (gethash name (pkg-exports pkg))
+      (and (not (member pkg seen))
+           (some (lambda (other)
+                   (let ((other (find-pkg resolver other)))
+                     (and other (exports-p resolver other name (cons pkg seen)))))
+                 (pkg-reexports pkg)))))
+
+(defun symbol-home (resolver pkg name &optional seen)
+  "The package NAME comes from when read in PKG: a PACKAGE-INFO, the name of a
+package we have no source for, or NIL for standard Common Lisp symbols."
+  (if (member pkg seen)
+      pkg
+      (let ((seen (cons pkg seen))
+            (import (gethash name (pkg-imports pkg))))
+        (flet ((from (other-name)
+                 (let ((other (find-pkg resolver other-name)))
+                   (cond (other (symbol-home resolver other name seen))
+                         ((common-lisp-name-p other-name) nil)
+                         (t other-name)))))
+          (cond
+            (import (from import))
+            ((or (gethash (cons (pkg-name pkg) name) (resolver-definitions resolver))
+                 (member name (pkg-shadows pkg) :test #'string=))
+             pkg)
+            ((standard-symbol-p name) nil)
+            (t
+             (dolist (used (append (pkg-uses pkg) (pkg-reexports pkg)) pkg)
+               (let ((other (find-pkg resolver used)))
+                 (cond ((and other (exports-p resolver other name))
+                        (return (from used)))
+                       ((and (null other) (not (common-lisp-name-p used))
+                             (live-package-system used) (find-package used)
+                             (eq :external (nth-value 1 (find-symbol name used))))
+                        (return used)))))))))))
+
+(defun resolve (resolver ref package-name)
+  "What REF means in the package PACKAGE-NAME.
+Returns a DEFINITION of this project, the name of another system, or NIL."
+  (let* ((key (list package-name (ref-package ref) (ref-name ref)))
+         (cached (gethash key (resolver-cache resolver) :none)))
+    (if (not (eq cached :none))
+        cached
+        (setf (gethash key (resolver-cache resolver))
+              (let* ((name (ref-name ref))
+                     (here (find-pkg resolver package-name))
+                     (prefix (ref-package ref))
+                     (written (and (stringp prefix)
+                                   (or (and here (cdr (assoc prefix (pkg-local-nicknames here)
+                                                             :test #'string=)))
+                                       prefix)))
+                     (home (cond ((eq prefix :uninterned) nil)
+                                 (written
+                                  (let ((pkg (find-pkg resolver written)))
+                                    (cond (pkg (symbol-home resolver pkg name))
+                                          ((common-lisp-name-p written) nil)
+                                          (t written))))
+                                 (here (symbol-home resolver here name)))))
+                (typecase home
+                  (string (live-package-system home))
+                  (package-info
+                   (if (eq home (gethash (pkg-name home) (resolver-packages resolver)))
+                       (gethash (cons (pkg-name home) name) (resolver-definitions resolver))
+                       (pkg-system home)))))))))
+
+(defun make-project-resolver (packages definitions)
+  (let ((resolver (make-resolver)))
+    (dolist (pkg packages)
+      (dolist (name (cons (pkg-name pkg) (pkg-nicknames pkg)))
+        (setf (gethash name (resolver-packages resolver)) pkg)))
+    (flet ((note (definition name &optional replace)
+             (let* ((pkg (find-pkg resolver (definition-package definition)))
+                    (key (cons (if pkg (pkg-name pkg) (definition-package definition)) name)))
+               (when (or replace (not (gethash key (resolver-definitions resolver))))
+                 (setf (gethash key (resolver-definitions resolver)) definition)))))
+      ;; Names go to real definitions first, so a method never hides its
+      ;; generic function and an accessor never hides a function.
+      (dolist (definition definitions)
+        (when (and (definition-name definition)
+                   (not (member (definition-kind definition) '(:method :other))))
+          (note definition (definition-name definition))))
+      (dolist (definition definitions)
+        (when (definition-name definition)
+          (note definition (definition-name definition))
+          (when (eq :class (definition-kind definition))
+            (dolist (name (accessor-names (head-name (definition-cst definition))
+                                          (cst-form (definition-cst definition))))
+              (when name (note definition name)))))))
+    resolver))
+
+(defun system-status (name)
+  (let ((system (find-system-quietly name)))
+    (cond ((and system (split-dependencies system)) :openable)
+          ;; A system that only pulls in others is still worth opening.
+          ((and system (system-dependencies system)) :openable)
+          ((or system (member name '("sbcl" "quicklisp" "asdf" "uiop") :test #'string=)
+               (uiop:string-prefix-p "sb-" name))
+           :builtin)
+          (t :missing))))
+
+(defun link-project (name packages definitions declared)
+  "Fill in what each definition uses. Returns the project's dependencies."
+  (let ((resolver (make-project-resolver packages definitions))
+        (dependencies (make-hash-table :test 'equal))
+        (order '()))
+    (flet ((dependency (system)
+             (or (gethash system dependencies)
+                 (progn (push system order)
+                        (setf (gethash system dependencies)
+                              (make-dependency :name system
+                                               :status (system-status system)))))))
+      (mapc #'dependency declared)
+      (dolist (definition definitions)
+        (map-refs
+         (lambda (ref)
+           (let ((target (resolve resolver ref (definition-package definition))))
+             (typecase target
+               (definition
+                (unless (eq target definition)
+                  (pushnew target (definition-local-uses definition))))
+               (string
+                (unless (or (string= target name)
+                            (member target (definition-dependency-uses definition)
+                                    :test #'string=))
+                  (push target (definition-dependency-uses definition))
+                  (push definition (dependency-users (dependency target))))))))
+         (definition-cst definition))))
+    (mapcar (lambda (system) (gethash system dependencies)) (nreverse order))))
+
+;;; Loading
+
+(defun build-project (name designator files declared)
+  (let ((scan (make-scan)))
+    (dolist (file files)
+      (handler-case (scan-file file name scan)
+        (file-error () (incf (scan-skipped scan)))))
+    (let* ((definitions (nreverse (scan-definitions scan)))
+           (packages (nreverse (scan-packages scan)))
+           (declared (or declared (remove name (nreverse (scan-loads scan)) :test #'string=))))
+      ;; Definitions in a package that this project doesn't define itself.
+      (dolist (used (remove-duplicates (mapcar #'definition-package definitions)
+                                       :test #'string=))
+        (unless (find-if (lambda (pkg)
+                           (member used (cons (pkg-name pkg) (pkg-nicknames pkg))
+                                   :test #'string=))
+                         packages)
+          (let ((definition (find used definitions :key #'definition-package :test #'string=)))
+            (push (make-package-info :name used :system name
+                                     :file (definition-file definition))
+                  packages))))
+      (mapc #'index-system declared)
+      (mapc #'index-package packages)
+      (make-project :name name :designator designator :files files
+                    :packages packages :definitions definitions
+                    :dependencies (link-project name packages definitions declared)
+                    :skipped (scan-skipped scan)))))
+
+(defun load-system-project (system)
+  (multiple-value-bind (files outside) (split-dependencies system)
+    (let ((name (asdf:component-name system)))
+      (build-project name name files outside))))
+
+(defun asd-in-directory (directory)
+  "The system file that describes DIRECTORY, if there is one."
+  (let ((files (directory (merge-pathnames "*.asd" directory)))
+        (name (car (last (pathname-directory directory)))))
+    (or (find name files :key #'pathname-name :test #'equal)
+        (first (sort files #'< :key (lambda (file) (length (pathname-name file))))))))
+
+(defun lisp-files-below (directory)
+  (let ((files '()))
+    (uiop:collect-sub*directories
+     directory
+     (constantly t)
+     (lambda (path)
+       (not (uiop:string-prefix-p "." (car (last (pathname-directory path))))))
+     (lambda (path)
+       (setf files (append files (directory (merge-pathnames "*.lisp" path))))))
+    files))
+
+(defun load-path-project (path)
+  (let ((path (or (uiop:directory-exists-p path) path)))
+    (cond ((uiop:directory-pathname-p path)
+           (let ((asd (asd-in-directory path)))
+             (if asd
+                 (load-path-project asd)
+                 (let ((files (lisp-files-below path)))
+                   (unless files (error 'project-not-found :designator path))
+                   (build-project (car (last (pathname-directory path)))
+                                  (namestring path) files '())))))
+          ((equal (pathname-type path) "asd")
+           (let ((*standard-output* (make-broadcast-stream))
+                 (*error-output* (make-broadcast-stream)))
+             (asdf:load-asd path))
+           (load-system-project
+            (or (find-system-quietly (pathname-name path))
+                (error 'project-not-found :designator (pathname-name path)))))
+          (t (build-project (file-namestring path) (namestring path) (list path) '())))))
+
+(defun path-designator-p (string)
+  (or (find #\/ string) (uiop:string-prefix-p "~" string)
+      (uiop:string-suffix-p string ".lisp") (uiop:string-suffix-p string ".asd")))
+
+(defun expand-path (string)
+  "STRING as an absolute path, with a leading ~ meaning the home directory."
+  (uiop:native-namestring
+   (uiop:ensure-absolute-pathname
+    (uiop:parse-native-namestring
+     (cond ((string= string "~") (uiop:native-namestring (user-homedir-pathname)))
+           ((uiop:string-prefix-p "~/" string)
+            (concatenate 'string (uiop:native-namestring (user-homedir-pathname))
+                         (subseq string 2)))
+           (t string)))
+    (uiop:getcwd))))
+
+(defun load-project (designator)
+  "Read the project DESIGNATOR names: an ASDF system, a path, or a package."
+  (let ((string (string-trim " " (princ-to-string designator))))
+    (cond ((string= string "") (error 'project-not-found :designator "an empty name"))
+          ((path-designator-p string)
+           (let ((path (uiop:probe-file* (uiop:parse-native-namestring (expand-path string))
+                                         :truename t)))
+             (if path
+                 (load-path-project path)
+                 (error 'project-not-found :designator string))))
+          ((find-system-quietly (string-downcase string))
+           (load-system-project (find-system-quietly (string-downcase string))))
+          (t
+           (let ((pkg (gethash (string-upcase string) *package-index*)))
+             (if (and pkg (pkg-system pkg)
+                      (not (string-equal (pkg-system pkg) string))
+                      (find-system-quietly (pkg-system pkg)))
+                 (load-project (pkg-system pkg))
+                 (error 'project-not-found :designator string)))))))

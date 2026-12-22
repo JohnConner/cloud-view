@@ -1,0 +1,5 @@
+#!/bin/sh
+# Usage: cloud-view [SYSTEM | PACKAGE | DIRECTORY | FILE]
+here=$(dirname "$(readlink -f "$0")")
+CLOUD_VIEW_PROJECT="$1" exec sbcl --noinform --load "$here/ast-cloud.lisp" \
+  --eval '(ast-graph:main)' --quit

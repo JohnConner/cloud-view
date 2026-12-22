@@ -1,0 +1,27 @@
+(defsystem "cloud-view"
+  :description "Navigable 3D view of a Common Lisp project, one package cloud at a time."
+  :author "James Price"
+  :version "0.2.0"
+  :depends-on ("sdl2" "cl-opengl" "eclector" "cl-ppcre" "bordeaux-threads"
+               "zpb-ttf" "cl-vectors" "cl-paths-ttf")
+  :pathname "src/"
+  :serial t
+  :components ((:file "package")
+               (:file "reader")
+               (:file "project")
+               (:file "graph")
+               (:file "emacs")
+               (:file "font")
+               (:file "app")
+               (:file "keys")
+               (:file "render")
+               (:file "viewer"))
+  :in-order-to ((test-op (test-op "cloud-view/tests"))))
+
+(defsystem "cloud-view/tests"
+  :depends-on ("cloud-view" "fiveam")
+  :pathname "tests/"
+  :components ((:file "tests"))
+  :perform (test-op (o c)
+             (unless (symbol-call :fiveam :run! :cloud-view)
+               (error "cloud-view tests failed"))))
