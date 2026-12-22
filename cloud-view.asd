@@ -39,6 +39,7 @@
                (:file "packages")
                (:file "errors")
                (:file "layout")
+               (:file "playback")
                (:file "help")
                (:file "listen")
                (:file "changes")

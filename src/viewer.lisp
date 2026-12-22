@@ -66,6 +66,7 @@
       (destructuring-bind (button start-x start-y moved grip) drag
         (when (or moved (> (+ (abs (- x start-x)) (abs (- y start-y))) *click-slack*))
           (setf (fourth drag) t)
+          (when (and (eql button 1) (on-playback-bar-p app start-x start-y)) (seek app x))
           (unless (region-at app start-x start-y)
             (case button
               (1 (cond (grip (drag-nodes app grip x y))
@@ -145,6 +146,7 @@ things pass under the mouse as the view drifts, and following those would run aw
 (defun update (app)
   "Everything that happens between two frames."
   (run-results app)
+  (advance-playback app)
   (let ((graph (current-graph app)))
     (when graph
       (unless (app-paused app) (step-physics graph))

@@ -20,6 +20,12 @@
 (defvar *traces* (make-hash-table :test 'equal)
   "Stack -> (COUNT . STACK), where COUNT is how often it was seen.")
 (defvar *trace-list* '() "The values of *TRACES*, latest first.")
+(defvar *places* (make-hash-table :test 'eq) "Value of *TRACES* -> its place in the result.")
+(defvar *timeline* (make-hash-table) "Step of 20 ms -> list of (PLACE . COUNT) of the traces in it.")
+(defvar *unsent* '() "Steps that the viewer may not know as they are now.")
+(defvar *resumed* 0 "When sampling was started last, in seconds of the run.")
+(defparameter *step-seconds* 0.02)
+(defparameter *most-steps* 30000 "Ten minutes. Of longer runs, the timeline has the end.")
 (defvar *memory* (make-hash-table :test 'equal)
   "The same for memory, where COUNT is how many bytes were allocated.")
 (defvar *memory-list* '())
@@ -64,29 +70,62 @@ Local functions and lambdas count as the definition they are in."
   "Add what the profiler has recorded since it was last started to *TRACES*."
   (sb-sprof:report :type nil) ; collects the raw data into *SAMPLES*
   (when sb-sprof::*samples*
-    (sb-sprof:map-traces
-     (lambda (thread trace)
-       (declare (ignore thread))
-       (incf *samples*)
-       (let ((frames '()) (noting nil))
-         ;; Outermost first, so FRAMES ends up with the innermost first.
-         (sb-sprof::map-trace-pc-locs
-          (lambda (info pc)
-            (declare (ignore pc))
-            (when (typep info 'sb-di::compiled-debug-fun)
-              (let ((frame (describe-frame (sb-di:debug-fun-name info))))
-                (when (equal frame '("CLOUD-VIEW-RUNNER" "NOTE-ALLOCATION")) (setf noting t))
-                (when (and frame (not (equal frame (first frames))))
-                  (push frame frames)))))
-          trace)
-         ;; The time that watching the memory takes is not the project's.
-         (unless noting
-           (let ((trace (or (gethash frames *traces*)
-                            (first (push (setf (gethash frames *traces*) (cons 0 frames))
-                                         *trace-list*)))))
-             (incf (car trace))))))
-     sb-sprof::*samples*)
+    (let ((by-thread (make-hash-table :test 'eq))) ; thread -> its traces in order
+      (sb-sprof:map-traces
+       (lambda (thread trace)
+         (incf *samples*)
+         (let ((frames '()) (noting nil))
+           ;; Outermost first, so FRAMES ends up with the innermost first.
+           (sb-sprof::map-trace-pc-locs
+            (lambda (info pc)
+              (declare (ignore pc))
+              (when (typep info 'sb-di::compiled-debug-fun)
+                (let ((frame (describe-frame (sb-di:debug-fun-name info))))
+                  (when (equal frame '("CLOUD-VIEW-RUNNER" "NOTE-ALLOCATION")) (setf noting t))
+                  (when (and frame (not (equal frame (first frames))))
+                    (push frame frames)))))
+            trace)
+           ;; The time that watching the memory takes is not the project's.
+           (unless noting
+             (let ((trace (or (gethash frames *traces*)
+                              (let ((new (cons 0 frames)))
+                                (setf (gethash new *places*) (hash-table-count *traces*)
+                                      (gethash frames *traces*) new)
+                                (push new *trace-list*)
+                                new))))
+               ;; SB-SPROF gives the latest sample first.
+               (push trace (gethash thread by-thread))
+               (incf (car trace))))))
+       sb-sprof::*samples*)
+      (note-order by-thread))
     (sb-sprof:reset)))
+
+(defun note-order (by-thread)
+  "Spread the samples of each thread evenly over the time since sampling was resumed.
+They have no times, but they come in order."
+  (let ((passed (max 0 (- *seconds* *resumed*))) (changed '()) (last 0))
+    (loop for traces being the hash-values of by-thread
+          for count = (length traces)
+          do (loop for trace in traces
+                   for index from 0
+                   for step = (floor (+ *resumed* (* passed (/ (+ index 0.5) count)))
+                                     *step-seconds*)
+                   for place = (gethash trace *places*)
+                   for known = (assoc place (gethash step *timeline*))
+                   do (if known
+                          (incf (cdr known))
+                          (push (cons place 1) (gethash step *timeline*)))
+                      (setf last (max last step))
+                      (pushnew step changed)))
+    (setf *unsent* (union changed *unsent*))
+    (when (> (hash-table-count *timeline*) *most-steps*)
+      (loop for step being the hash-keys of *timeline*
+            when (<= step (- last *most-steps*)) do (remhash step *timeline*)))))
+
+(defun timeline (steps)
+  (loop for step in (sort (copy-list steps) #'<)
+        for entries = (gethash step *timeline*)
+        when entries collect (cons step entries)))
 
 ;;; Memory. SBCL's own allocation profiler leaves out the function that allocates and
 ;;; counts large arrays like small ones. But whenever so many bytes have been allocated,
@@ -257,10 +296,14 @@ or less often if there are so many that it takes long. Sampling pauses meanwhile
              (sb-sprof:stop-profiling)
              (unwind-protect
                   (ignore-errors
+                   (funcall note-time)
+                   ;; The viewer deletes what it has read.
+                   (unless (probe-file (job :live)) (setf *unsent* '()))
                    (note-samples)
                    (merge-memory-notes)
-                   (funcall note-time)
                    (write-result (result) (job :live)))
+               (funcall note-time)
+               (setf *resumed* *seconds*)
                (start-sampling))
              (setf pause (max 0.5 (* 5.0 (/ (- (get-internal-real-time) start)
                                             internal-time-units-per-second)))))))
@@ -271,6 +314,7 @@ or less often if there are so many that it takes long. Sampling pauses meanwhile
     (flet ((note-time ()
              (setf *seconds* (+ before (/ (- (get-internal-real-time) start)
                                           internal-time-units-per-second)))))
+      (setf *resumed* before)
       (start-watching-memory)
       (start-sampling)
       (let ((reporter (sb-thread:make-thread #'report-while-running
@@ -476,10 +520,11 @@ the second subform, from 0, of toplevel form 4. ALL and RAN count the expression
 
 ;;; Entry points
 
-(defun result (&key failure (runs 0))
-  "What to write. Later results have the same traces in the same places, and more."
+(defun result (&key failure (runs 0) (steps *unsent*))
+  "What to write. Later results have the same traces in the same places, and more. Only the
+timeline has just the STEPS that are new, because it is long."
   (list :facts *facts* :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
-        :traces (reverse *trace-list*)
+        :traces (reverse *trace-list*) :timeline (timeline steps)
         :memory (reverse *memory-list*) :memory-samples *memory-notes*
         :coverage *coverage*))
 
@@ -507,7 +552,9 @@ it can close this. That also happens when the viewer itself is gone."
   (setf *job* (with-open-file (in job-file :external-format :utf-8)
                 (with-standard-io-syntax (read in)))
         *samples* 0 *seconds* 0 *trace-list* '() *facts* '()
-        *memory-list* '() *memory-notes* 0 *coverage* '())
+        *memory-list* '() *memory-notes* 0 *coverage* '() *unsent* '() *resumed* 0)
+  (clrhash *places*)
+  (clrhash *timeline*)
   (clrhash *traces*)
   (clrhash *memory*)
   (when (job :user) (stop-with-input))
@@ -521,7 +568,9 @@ it can close this. That also happens when the viewer itself is gone."
                         nil)
                     (error (condition)
                       (substitute #\Space #\Newline (princ-to-string condition))))))
-    (write-result (result :failure failure :runs runs) (job :output))))
+    (write-result (result :failure failure :runs runs
+                          :steps (loop for step being the hash-keys of *timeline* collect step))
+                  (job :output))))
 
 (defun start (job-file)
   "Do the job in a thread of its own. For a Lisp that has other things to do."

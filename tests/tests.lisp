@@ -425,7 +425,8 @@
   ;; Opening the selection has both RET and M-. on purpose.
   (dolist (command (remove "find-definition" ast-graph::*commands*
                            :key #'ast-graph::command-name :test #'string=))
-    (is (= 1 (count-if-not (lambda (keys) (uiop:string-prefix-p "<" keys))
+    (is (= 1 (count-if-not (lambda (keys) (and (rest (coerce keys 'list)) ; < is a key, <up> an arrow
+                                                (uiop:string-prefix-p "<" keys)))
                            (ast-graph::command-keys command)))
         "~A has more than one chord besides arrow and page keys"
         (ast-graph::command-name command))))
@@ -1886,6 +1887,131 @@ files are known."
              (drag app "inner" 20 20)
              (is (search "no layout that this version can read" (app-message app)))
              (is (search "evaluated" (uiop:read-file-string file))))))))))
+
+(defun busy (app)
+  "The definitions that take any time now."
+  (let ((profile (ast-graph::visit-profile (first (app-visits app)))))
+    (sort (loop for node being the hash-keys of (ast-graph::profile-nodes profile)
+                when (node-kind node) collect (node-label node))
+          #'string<)))
+
+(test playing-back
+  (call-with-empty-data
+   (lambda ()
+     (let* ((app (app-at (outer))) (visit (first (app-visits app)))
+            (helper '(("OUTER" "HELPER") ("OUTER" "RUN"))) (count '(("OUTER" "BROKEN-SYNTAX")))
+            (profile (ast-graph::make-profile :work "(work)")))
+       (press app "m")
+       (is (search "no timings here" (app-message app)))
+       (press app ">")
+       (is (string/= "" (app-message app)))
+       (setf (ast-graph::visit-profile visit) profile)
+       ;; A second of one, then half a second of nothing, then the other.
+       (ast-graph::add-samples profile 1.0 (list (list* 100 helper)) '() 0
+                               (loop for step below 50 collect (list step '(0 . 2))))
+       (ast-graph::add-samples profile 3.0 (list (list* 100 helper) (list* 150 count)) '() 0
+                               (loop for step from 75 below 150 collect (list step '(1 . 2))))
+       (ast-graph::update-counts app visit)
+       (is (equal '("broken-syntax" "helper" "run") (busy app)))
+       (press app "m")
+       (multiple-value-bind (playback) (ast-graph::current-playback app)
+         (is (= 1/8 (ast-graph::playback-speed playback)) "Not over in a moment")
+         (is (< 0.9 (aref (ast-graph::playback-columns playback) 10)))
+         (is (= 0 (aref (ast-graph::playback-columns playback) 60)))
+         (flet ((at (time) (ast-graph::go-to-time app playback time) (busy app)))
+           (is (equal '("helper" "run") (at 0.5)))
+           (is (string= "helper 100%" (ast-graph::busiest-now app)))
+           (is (equal '() (at 1.4)))
+           (is (string= "Nothing here is running" (ast-graph::busiest-now app)))
+           (is (equal '("broken-syntax") (at 2.0)))
+           ;; It goes on by itself until it is paused, and stops at the end.
+           (at 0.5)
+           (sleep 0.1)
+           (ast-graph::advance-playback app)
+           (is (< 0.51 (ast-graph::playback-at playback) 0.6))
+           (press app "SPC")
+           (let ((time (ast-graph::playback-at playback)))
+             (sleep 0.05)
+             (ast-graph::advance-playback app)
+             (is (= time (ast-graph::playback-at playback)))
+             (is (not (ast-graph::app-paused app))))
+           (press app "SPC")
+           (at 2.999)
+           (sleep 0.05)
+           (ast-graph::advance-playback app)
+           (is (= 3.0 (ast-graph::playback-at playback)))
+           (is (not (ast-graph::playback-running playback)))
+           (press app ">")
+           (is (= 1/4 (ast-graph::playback-speed playback)))
+           (press app "<" "<")
+           (is (= 1/16 (ast-graph::playback-speed playback)))
+           (press app "C-c m")
+           (is (search "Only CPU time" (app-message app)))))
+       (press app "m")
+       (is (equal '("broken-syntax" "helper" "run") (busy app)))
+       ;; It is saved, from the last reset on.
+       (ast-graph::save-timings app visit "whole")
+       (setf (ast-graph::profile-start profile)
+             (ast-graph::make-counts 1.5 (vector 100) (vector)))
+       (ast-graph::save-timings app visit "later")
+       (loop for (name first) in '(("whole" "helper") ("later" "broken-syntax"))
+             do (ast-graph::open-timings app name)
+                (press app "m")
+                (ast-graph::go-to-time app (ast-graph::current-playback app) 0.1)
+                (is (member first (busy app) :test #'string=))
+                (press app "m"))
+       ;; Older files don't have it.
+       (let ((file (ast-graph::saved-profile-file "whole")))
+         (let ((saved (ast-graph::read-result file)))
+           (remf saved :timeline)
+           (ast-graph::write-data-file (ast-graph::saved-profile-file "old") saved)))
+       (ast-graph::open-timings app "old")
+       (is (equal '("broken-syntax" "helper" "run") (busy app)))
+       (press app "m")
+       (is (search "without the order in time" (app-message app)))
+       (is (null (ast-graph::current-playback app)))))))
+
+(test the-order-in-time-of-a-run
+  (call-with-source
+   (lambda (project)
+     (let* ((parts '())
+            (result (ast-graph::run-job project "(phases)" :new #'identity
+                                        (lambda (result) (push (getf result :timeline) parts))))
+            (timeline (getf result :timeline)) (traces (getf result :traces)))
+       (is (null (getf result :failure)))
+       (is-true (ast-graph::valid-timeline-p timeline))
+       (is (= (getf result :samples) (loop for (nil . entries) in timeline
+                                           sum (reduce #'+ entries :key #'cdr))))
+       ;; What was sent while it ran adds up to the same.
+       (let ((profile (ast-graph::make-profile)) (last (ast-graph::make-profile)))
+         (dolist (part (reverse parts)) (ast-graph::add-timeline profile part))
+         (ast-graph::add-timeline last timeline)
+         (is (< 1 (count-if #'identity parts)))
+         (is (every #'identity
+                    (loop for step being the hash-keys of (ast-graph::profile-timeline profile)
+                            using (hash-value entries)
+                          collect (or (equal entries
+                                             (gethash step (ast-graph::profile-timeline last)))
+                                      ;; The next part added to this one.
+                                      (<= (reduce #'+ entries :key #'cdr)
+                                          (reduce #'+ (gethash step (ast-graph::profile-timeline
+                                                                     last))
+                                                  :key #'cdr)))))))
+       ;; Each phase has its own stretch of time.
+       (flet ((steps (name)
+                (loop for (step . entries) in timeline
+                      when (loop for (index) in entries
+                                   thereis (find name (rest (nth index traces))
+                                                 :key #'second :test #'string=))
+                        collect step)))
+         (let ((first (steps "PHASE-ONE")) (second (steps "PHASE-TWO")))
+           (is (< 30 (length first)))
+           (is (< 30 (length second)))
+           (is (<= (reduce #'max first) (+ 4 (reduce #'min second))))))))
+   "(defvar *kept* 0)"
+   "(defun spin (seconds) (loop with end = (+ (get-internal-run-time) (* seconds internal-time-units-per-second)) while (< (get-internal-run-time) end) do (setf *kept* (loop for i below 20000 sum (mod i 7)))))"
+   "(defun phase-one () (spin 3/2) 1)" "(defun phase-two () (spin 8/5) 2)"
+   "(defun phases () (list (phase-one) (phase-two)))"))
 
 (defun run-suite ()
   "Run all tests. What the user has saved makes no difference to them."

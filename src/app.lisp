@@ -377,7 +377,8 @@ before it is laid out, and THEN with the visit when it is on screen."
   (let* ((visit (job-visit job)) (profile (job-profile job)))
     (when (getf result :traces)
       (add-samples profile (getf result :seconds) (getf result :traces)
-                   (getf result :memory) (getf result :memory-samples 0))
+                   (getf result :memory) (getf result :memory-samples 0)
+                   (getf result :timeline))
       (unless (job-shown-p job)
         (when (trace-paths (project-node-finder (visit-graph visit) (visit-project visit))
                            (getf result :traces))
@@ -478,6 +479,7 @@ one that its timings come from. Signals an error when there is none."
 
 (defun toggle-recent (app)
   (let* ((visit (measured-visit app)) (profile (visit-profile visit)))
+    (when (profile-playback profile) (error "This is being played back. m ends that"))
     (when (null (profile-history profile))
       (error "There is only a total of these timings"))
     (setf (profile-recent profile) (not (profile-recent profile)))
@@ -490,6 +492,8 @@ one that its timings come from. Signals an error when there is none."
   (let* ((visit (measured-visit app)) (profile (visit-profile visit))
          (comparison (profile-comparison profile))
          (memory (eq :time (profile-measure profile))))
+    (when (profile-playback profile)
+      (error "Only CPU time can be played back. m ends that"))
     (when (and memory (null (profile-all-memory profile)))
       (error "~:[These timings have CPU time only. Memory is measured in a new Lisp, and ~
               older saved timings lack it~;No memory use yet. It is measured only in a new Lisp~]"
@@ -539,6 +543,7 @@ one that its timings come from. Signals an error when there is none."
                                           :memory-samples (getf saved :memory-samples 0)
                                           :work (getf saved :work)
                                           :runs (getf saved :runs))))
+               (add-timeline profile (getf saved :timeline))
                (setf (visit-profile visit) profile)
                (update-counts app visit)
                (say app "~A, saved ~A (~A): ~,1F s, ~D samples in this code. q hides them"
@@ -553,6 +558,7 @@ one that its timings come from. Signals an error when there is none."
     (unless (equal (getf saved :project) (project-designator project))
       (error "Those timings are of ~A, and these of ~A" (getf saved :project)
              (project-name project)))
+    (setf (profile-playback profile) nil)
     (compare-profile (visit-graph visit) project profile saved)
     (update-counts app visit)
     (say app "~A.~{ ~A~^,~}. C-c c shows the plain timings" (describe-whole-change profile)

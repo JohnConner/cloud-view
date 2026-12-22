@@ -21,6 +21,9 @@ With a SCOPE they are of the time spent beneath that definition."
   (recent nil)                         ; true to show only the last few seconds
   (work "")                            ; what ran, as the user typed it
   (runs nil)                           ; how often it ran, once that is known
+  (timeline (make-hash-table))         ; step of the run -> list of (INDEX . COUNT) of traces
+  (playback nil)                       ; the PLAYBACK that is going on, or NIL
+  (trace-cache nil)                    ; for PROFILE-TRACE-VECTOR
   (comparison nil)                     ; the COMPARISON with an earlier profile
   ;; What is shown
   (traces '())
@@ -256,8 +259,54 @@ many there are, all within the scope of PROFILE."
         for new = (- count (if (< index (length numbers)) (aref numbers index) 0))
         when (plusp new) collect (cons new frames)))
 
-(defun add-samples (profile seconds traces &optional memory (memory-samples 0))
+(defparameter *timeline-step* 0.02 "Seconds in a step of the timeline, as in the runner.")
+(defparameter *timeline-steps* 30000 "How many steps to keep, as in the runner.")
+
+(defun valid-timeline-p (timeline)
+  "Whether TIMELINE is a list like ((STEP (INDEX . COUNT)...)...)."
+  (flet ((count-p (item) (typep item '(integer 0 #.(expt 2 60)))))
+    (ignore-errors
+     (loop for (step . entries) in timeline
+           always (and (count-p step)
+                       (loop for (index . count) in entries
+                             always (and (count-p index) (count-p count))))))))
+
+(defun add-timeline (profile timeline)
+  "Take in TIMELINE. Steps that were there already are replaced."
+  (when (valid-timeline-p timeline)
+    (let ((table (profile-timeline profile)) (last 0))
+      (loop for (step . entries) in timeline
+            do (setf (gethash step table) entries
+                     last (max last step)))
+      (when (> (hash-table-count table) *timeline-steps*)
+        (loop for step being the hash-keys of table
+              when (<= step (- last *timeline-steps*)) do (remhash step table))))))
+
+(defun timeline-to-save (profile)
+  "The timeline since the last reset, for the traces that SAVE-PROFILE writes."
+  (let* ((start (profile-start profile)) (places (make-hash-table)) (next 0)
+         (first (if start (ceiling (counts-seconds start) *timeline-step*) 0)))
+    ;; TRACES-SINCE leaves some out.
+    (loop for (count) in (profile-all-traces profile)
+          for index from 0
+          for before = (if (and start (< index (length (counts-time start))))
+                           (aref (counts-time start) index)
+                           0)
+          when (or (null start) (plusp (- count before)))
+            do (setf (gethash index places) next)
+               (incf next))
+    (sort (loop for step being the hash-keys of (profile-timeline profile)
+                  using (hash-value entries)
+                when (>= step first)
+                  collect (cons (- step first)
+                                (loop for (index . count) in entries
+                                      for place = (gethash index places)
+                                      when place collect (cons place count))))
+          #'< :key #'car)))
+
+(defun add-samples (profile seconds traces &optional memory (memory-samples 0) timeline)
   "Take in a newer result of the same run."
+  (add-timeline profile timeline)
   (setf (profile-all-seconds profile) seconds
         (profile-all-traces profile) traces
         (profile-all-memory profile) memory
@@ -281,13 +330,18 @@ many there are, all within the scope of PROFILE."
                     (profile-all-memory profile)
                     (profile-all-traces profile)))
         (seconds (profile-all-seconds profile)))
+    (when (profile-playback profile)
+      (setf (profile-seconds profile) (playback-window (profile-playback profile)))
+      (return-from show-counts
+        (show-traces graph project profile (playback-traces profile))))
     (setf (profile-seconds profile) (if since (- seconds (counts-seconds since)) seconds))
     (show-traces graph project profile
                  (if since (traces-since since traces (profile-measure profile)) traces))))
 
 (defun reset-counts (graph project profile)
   "Start counting again from here."
-  (setf (profile-start profile) (current-counts profile)
+  (setf (profile-playback profile) nil
+        (profile-start profile) (current-counts profile)
         (profile-history profile) '())
   (show-counts graph project profile))
 
@@ -805,6 +859,7 @@ a function that stops the job, and ON-PROGRESS with each result so far."
                        :runs (and (null start) (profile-runs profile))
                        :seconds (if start (- seconds (counts-seconds start)) seconds)
                        :traces (if start (traces-since start traces :time) traces)
+                       :timeline (timeline-to-save profile)
                        :memory memory
                        :memory-samples (round (* (profile-memory-samples profile)
                                                  (reduce #'+ memory :key #'car))

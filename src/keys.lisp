@@ -601,9 +601,11 @@ While some definitions are marked, that is the next one of those."
   (reset-camera app))
 
 (defcommand toggle-pause ("SPC") (app)
-  "Freeze or resume the layout"
-  (setf (app-paused app) (not (app-paused app)))
-  (say app (if (app-paused app) "Layout paused" "Layout running")))
+  "Freeze or resume the layout, or a playback"
+  (let ((playback (current-playback app)))
+    (cond (playback (pause-playback app playback))
+          (t (setf (app-paused app) (not (app-paused app)))
+             (say app (if (app-paused app) "Layout paused" "Layout running"))))))
 
 (defcommand describe-bindings ("?") (app)
   "Show or hide the list of keys in the window"

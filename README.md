@@ -228,6 +228,8 @@ page with all of them, in your web browser.
 | `k` | show which package uses which, or hide that |
 | `e` | show where errors are signaled and what could catch them, or hide that |
 | `o` | arrange the cloud anew |
+| `m` | play a profile run back, or end that; `SPC` pauses it |
+| `<`, `>` | play back slower, faster |
 | `r` | run the tests and dim what they never reach, or hide that |
 | `t` | show the calls of a function in a running Lisp, or stop that |
 | `i` | save the view as a PNG image |
@@ -338,6 +340,20 @@ Compiled files go to `~/.cache/cloud-view`, apart from the usual ones.
 Times come from sampling every 2 ms, so quick runs show little. Sampling pauses
 for a moment at each update. Functions that the compiler inlined count as part of
 their caller. Macros take no time when the program runs.
+
+### Playing a run back
+
+`m` plays the last run back, or saved timings that you have opened: the lines show only
+the time of a short stretch, which moves along, so you can see which code was busy when.
+A bar at the bottom shows the whole run, with how much of this project was running, and
+names what is busiest at the moment. Click it or drag along it to go to another time.
+`SPC` pauses and goes on, `<` and `>` change the speed, and `m` again shows the total.
+It starts at a speed at which the run takes between a few seconds and half a minute.
+
+Times are exact to about half a second for a program that is idle in between, and better
+for one that keeps busy. Of a run longer than ten minutes only the end can be played.
+Timings saved before this existed don't have the order in time, and the viewer says so.
+Playback shows CPU time only, not memory.
 
 ### What the tests reach
 
@@ -460,6 +476,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/coverage.lisp` marks what the tests reach
 - `src/packages.lisp` shows which package uses which
 - `src/layout.lisp` moves nodes, and keeps where they are
+- `src/playback.lisp` plays a profile run back
 - `src/errors.lisp` shows where conditions go
 - `src/impact.lisp` shows what a change could affect, here and in other projects
 - `src/profile.lisp` runs the profiler and reads its samples, and

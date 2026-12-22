@@ -983,6 +983,7 @@ changed."
                  (floor (app-height app) 2) *dim-text*)))
   (when (and (app-hover app) (not *for-image*) (not (app-help-p app)) (not (app-drag app)))
     (draw-node-box app (app-hover app)))
+  (draw-playback app)
   (when (app-tracing app) (draw-calls app (app-tracing app)))
   (when (app-popup app) (draw-popup app (app-popup app)))
   (unless *for-image*
