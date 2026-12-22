@@ -424,7 +424,23 @@ went wrong. It never enters a debugger."
                      #'> :key (lambda (name) (gethash name counts))))
         "COMMON-LISP-USER")))
 
-(defun profile-job (project work place output live)
+(defun system-directories (system)
+  "The directories of the .asd files of SYSTEM and all it depends on, as far as they
+can be found."
+  (let ((seen (make-hash-table :test 'equal)) (directories '()))
+    (labels ((visit (system)
+               (unless (gethash (system-name system) seen)
+                 (setf (gethash (system-name system) seen) t)
+                 (pushnew (uiop:native-namestring
+                           (uiop:pathname-directory-pathname (system-asd system)))
+                          directories :test #'string=)
+                 (dolist (name (system-dependencies system))
+                   (let ((next (find-system name)))
+                     (when next (visit next)))))))
+      (visit system))
+    (nreverse directories)))
+
+(defun profile-job (project work place output live user)
   "The property list that tells the runner what to do."
   (let ((system (and (not (path-designator-p (project-designator project)))
                      (find-system (project-designator project)))))
@@ -433,7 +449,8 @@ went wrong. It never enters a debugger."
            :live (uiop:native-namestring live)
            :package (main-package-name project)
            :seconds *profile-seconds*
-           :attached (and (not (eq place :new)) t))
+           :attached (and (not (eq place :new)) t)
+           :user user)
      (etypecase work
        (null '())
        (integer (list :watch work))
@@ -449,10 +466,15 @@ went wrong. It never enters a debugger."
                  :asd (and asd (uiop:native-namestring asd))
                  :quicklisp (and setup (uiop:native-namestring setup))
                  :dependencies (nth-value 1 (split-dependencies system))
-                 :cache (uiop:native-namestring
-                         (merge-pathnames
-                          (format nil "~A/" (substitute #\- #\/ (system-name system)))
-                          (profile-directory)))))
+                 ;; Another account has a home of its own for these, and
+                 ;; doesn't know where this one keeps its systems.
+                 :registry (and user (system-directories system))
+                 :cache (if user
+                            (format nil "~A/" (substitute #\- #\/ (system-name system)))
+                            (uiop:native-namestring
+                             (merge-pathnames
+                              (format nil "~A/" (substitute #\- #\/ (system-name system)))
+                              (profile-directory))))))
          (list :files (mapcar #'uiop:native-namestring (project-files project)))))))
 
 (defun last-lines (file)
@@ -473,38 +495,156 @@ went wrong. It never enters a debugger."
     (with-standard-io-syntax
       (let ((*read-eval* nil) (*readtable* *data-readtable*)) (read in)))))
 
+;;; Settings of a project, in CAST.sexp in its directory. The file may have come with
+;;; the project, so what it says is checked like anything else that is read.
+
+(defparameter *settings-name* "CAST.sexp")
+
+(defun project-directory (project)
+  "Where the .asd file of PROJECT is, or else its files."
+  (let* ((designator (project-designator project))
+         (system (and (not (path-designator-p designator)) (find-system designator))))
+    (uiop:pathname-directory-pathname
+     (if system (system-asd system) (uiop:parse-native-namestring designator)))))
+
+(defun settings-file (project)
+  (merge-pathnames *settings-name* (project-directory project)))
+
+(defun read-settings (project)
+  "The property list in CAST.sexp. Signals an error when it can't be read, because it
+may say not to run the project under the user's own account."
+  (let ((file (settings-file project)))
+    (when (probe-file file)
+      (let ((settings (handler-case (read-result file) (error () :unreadable))))
+        (unless (and (listp settings) (ignore-errors (evenp (length settings)))
+                     (loop for key in settings by #'cddr always (keywordp key)))
+          (error "~A is not a list of settings like (:PROFILE-USER \"name\")"
+                 (uiop:native-namestring file)))
+        settings))))
+
+(defun write-settings (project settings)
+  (let ((file (settings-file project)))
+    (with-open-file (out file :direction :output :if-exists :supersede :external-format :utf-8)
+      (format out ";;; Settings of Cloud View for this project. Read as data, never evaluated.~%")
+      (write-string (print-form settings) out)
+      (terpri out))
+    (ignore-in-git file)))
+
+(defun git-root (directory)
+  (loop for place = directory then (uiop:pathname-parent-directory-pathname place)
+        when (or (uiop:directory-exists-p (uiop:subpathname place ".git/"))
+                 (uiop:file-exists-p (uiop:subpathname place ".git"))) ; in a worktree
+          return place
+        until (equal place (uiop:pathname-parent-directory-pathname place))))
+
+(defun ignore-in-git (file)
+  "Have the .gitignore of the repository that FILE is in, if any, list its name."
+  (let* ((root (git-root (uiop:pathname-directory-pathname file)))
+         (list (and root (uiop:subpathname root ".gitignore")))
+         (name (file-namestring file)))
+    (when list
+      (let ((text (if (probe-file list) (file-text list) "")))
+        (unless (member name (uiop:split-string text :separator '(#\Newline #\Return #\/))
+                        :test #'string=)
+          (with-open-file (out list :direction :output :if-exists :append
+                                    :if-does-not-exist :create :external-format :utf-8)
+            (when (and (plusp (length text))
+                       (char/= #\Newline (char text (1- (length text)))))
+              (terpri out))
+            (write-line name out)))))))
+
+;;; The account that a new Lisp runs under
+
+(defun check-user (name)
+  "NAME, if it is an account to run code under. It becomes an argument of sudo."
+  (unless (and (stringp name) (ppcre:scan "\\A[A-Za-z_][A-Za-z0-9_.-]*\\z" name))
+    (error "~S is not the name of a user account" name))
+  (let ((account (ignore-errors (sb-posix:getpwnam name))))
+    (cond ((null account) (error "This computer has no user account called ~A" name))
+          ((zerop (sb-posix:passwd-uid account))
+           (error "~A could do anything here. Choose an account that can do less" name))))
+  name)
+
+(defun profile-user (project)
+  "The account to compile and run PROJECT under, or NIL for the user's own."
+  (let ((user (getf (read-settings project) :profile-user)))
+    (and user (check-user user))))
+
+(defun set-profile-user (project name)
+  "NAME is an account, or NIL for the user's own."
+  (when name (check-user name))
+  (let ((settings (copy-list (read-settings project))))
+    (remf settings :profile-user)
+    (when name (setf settings (list* :profile-user name settings)))
+    (when (or settings (probe-file (settings-file project)))
+      (write-settings project settings))))
+
+(defun shared-directory ()
+  "A new directory where another account can find a file if it knows its name, but not
+see what there is."
+  (let ((path (format nil "/tmp/cloud-view-~36R/" (random (expt 36 20)
+                                                          (make-random-state t)))))
+    (sb-posix:mkdir path #o700) ; signals an error if it exists
+    (sb-posix:chmod path #o711)
+    (uiop:parse-native-namestring path)))
+
+(defun share-files (directory)
+  "Prepare DIRECTORY from SHARED-DIRECTORY. Returns the runner's copy there, because
+the original may be out of reach of the other account."
+  (let ((runner (merge-pathnames "profile-runner.lisp" directory))
+        (results (uiop:native-namestring (merge-pathnames "results/" directory))))
+    (uiop:copy-file *profile-runner* runner)
+    (sb-posix:chmod (uiop:native-namestring runner) #o644)
+    ;; Whoever owns the directory can delete what others put there.
+    (sb-posix:mkdir results #o700)
+    (sb-posix:chmod results #o1733)
+    runner))
+
+(defun new-lisp-command (runner job user)
+  (append (and user (list "sudo" "-n" "-H" "-u" user "--"))
+          (list (uiop:native-namestring (or #+sbcl sb-ext:*runtime-pathname* "sbcl"))
+                "--noinform" "--disable-debugger"
+                "--load" (uiop:native-namestring runner)
+                "--eval" (print-form `(funcall (intern "RUN" "CLOUD-VIEW-RUNNER")
+                                               ,(uiop:native-namestring job)))
+                "--eval" "(sb-ext:exit :code 0 :abort t)")))
+
 (defun run-job (project work place on-start &optional (on-progress #'identity))
   "Profile PROJECT and return the runner's result. WORK is NIL for the test suite,
 a string to evaluate, a number of seconds to watch what the Lisp does by itself, or
 :WATCH to do that until stopped. PLACE is :NEW, :EMACS or a port. Calls ON-START with
 a function that stops the job, and ON-PROGRESS with each result so far."
-  (let* ((directory (merge-pathnames (format nil "job-~36R/" (random (expt 36 8)
-                                                                     (make-random-state t)))
-                                     (profile-directory)))
+  (let* ((user (and (eq place :new) (profile-user project)))
+         (directory (if user
+                        (shared-directory)
+                        (merge-pathnames (format nil "job-~36R/" (random (expt 36 8)
+                                                                         (make-random-state t)))
+                                         (profile-directory))))
+         (runner (if user (share-files directory) *profile-runner*))
+         (results (if user (merge-pathnames "results/" directory) directory))
          (job (merge-pathnames "job.lisp" directory))
-         (output (merge-pathnames "result.lisp" directory))
-         (live (merge-pathnames "live.lisp" directory))
+         (output (merge-pathnames "result.lisp" results))
+         (live (merge-pathnames "live.lisp" results))
          (log (merge-pathnames "log.txt" directory))
          (process nil))
     (ensure-directories-exist job)
     (unwind-protect
          (progn
            (with-open-file (out job :direction :output :external-format :utf-8)
-             (write-string (print-form (profile-job project work place output live)) out))
+             (write-string (print-form (profile-job project work place output live user)) out))
            (cond
              ((eq place :new)
+              (when user (sb-posix:chmod (uiop:native-namestring job) #o644))
               (setf process
-                    (uiop:launch-program
-                     (list (or #+sbcl sb-ext:*runtime-pathname* "sbcl")
-                           "--noinform" "--disable-debugger"
-                           "--load" (uiop:native-namestring *profile-runner*)
-                           "--eval" (print-form
-                                     `(funcall (intern "RUN" "CLOUD-VIEW-RUNNER")
-                                               ,(uiop:native-namestring job)))
-                           "--eval" "(sb-ext:exit :code 0 :abort t)")
-                     :output log :error-output :output))
+                    (uiop:launch-program (new-lisp-command runner job user)
+                                         :input (and user :stream)
+                                         :output log :error-output :output))
               (funcall on-start
-                       (lambda () (uiop:terminate-process process :urgent t))))
+                       (if user
+                           ;; We may not send signals to another account's process,
+                           ;; but it stops when its input ends.
+                           (lambda () (close (uiop:process-info-input process) :abort t))
+                           (lambda () (uiop:terminate-process process :urgent t)))))
              (t
               (evaluate-in place (runner-call "START" (uiop:native-namestring job)))
               (funcall on-start
@@ -520,10 +660,17 @@ a function that stops the job, and ON-PROGRESS with each result so far."
                         (funcall on-progress result)))
                     (when (and process (not (uiop:process-alive-p process))
                                (not (probe-file output)))
-                      (error "The Lisp being profiled stopped: ~A" (last-lines log)))
+                      (let ((lines (last-lines log)))
+                        (when (search "sudo: " lines)
+                          (error "~A was not run: can't switch to ~A. The README says how ~
+                                  to allow it. ~A"
+                                 (project-name project) user lines))
+                        (error "The Lisp being profiled~@[ as ~A~] stopped: ~A" user lines)))
                     (sleep 0.2))
            (read-result output))
-      (when process (uiop:wait-process process))
+      (when process
+        (when user (ignore-errors (close (uiop:process-info-input process) :abort t)))
+        (uiop:wait-process process))
       (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))
 
 ;;; Saved timings

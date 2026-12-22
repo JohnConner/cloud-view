@@ -257,7 +257,8 @@ before it is laid out, and THEN with the visit when it is on screen."
     (setf (app-job app) job
           (profile-work (job-profile job)) (describe-work work)
           (visit-selected visit) nil)  ; or the lines would show only the time beneath it
-    (say app "Compiling ~A to profile it... (C-g stops it)" name)
+    (say app "Compiling ~A to profile it~@[ as ~A~]... (C-g stops it)" name
+         (and (eq place :new) (profile-user project)))
     (flet ((deliver (result show)
              (run-in-viewer app (lambda ()
                                   (cond ((not (eq job (app-job app)))) ; stopped

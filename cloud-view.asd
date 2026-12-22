@@ -4,7 +4,7 @@
   :version "0.2.0"
   :depends-on ("sdl2" "cl-opengl" "eclector" "cl-ppcre" "bordeaux-threads"
                "zpb-ttf" "cl-vectors" "cl-paths-ttf"
-               "usocket" "babel")
+               "usocket" "babel" (:feature :sbcl (:require "sb-posix")))
   :pathname "src/"
   :serial t
   :components ((:file "package")

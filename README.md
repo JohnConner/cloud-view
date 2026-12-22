@@ -29,11 +29,34 @@ one file.
 - Dim blue cubes are dependencies, tied to the definitions that use them.
   Clicking one opens it in place of the current project. Cubes drawn as
   outlines have no source to open: they are part of the Lisp system, or not
-  installed.
+  installed. The `sbcl` cube opens the source of SBCL itself, if you have it.
 - Bright gold cubes are the trail: the project you just came from, then the one
   before it. Click one to go back. The trail is also at the top of the window.
 - Clicking a definition opens it in a new Emacs frame. Press `g` in the viewer
   after editing to read the source again.
+
+### The source of SBCL
+
+The viewer looks where the translations of the logical host `SYS` lead. SBCL
+always has some, but they often name the machine it was built on. Put this in
+`~/.sbclrc`, with the directory of the source for the version you run:
+
+    (sb-ext:set-sbcl-source-location "/path/to/sbcl/")
+
+It shows the files that this kind of machine is built from, about 15,000
+definitions, and takes some seconds to open.
+
+## Values of variables
+
+Control-click a variable (`defparameter`, `defvar`, `defconstant` and the like)
+to see its value in a running Lisp: the one you last chose for `C-c p`, or else
+the viewer asks for one. The popup also has the declared type, if there is one,
+and the type of the value. A click elsewhere or `C-g` closes it, and the wheel
+scrolls it.
+
+It is the global value, not one that a thread has bound for itself. The program
+goes on meanwhile. Only the start of a very large value is shown, and printing
+stops after five seconds. Printing uses the program's own `print-object` methods.
 
 ## Mouse
 
@@ -60,6 +83,7 @@ page with all of them, in your web browser.
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
+| `C-c u` | choose the user account to profile this project under |
 | `C-c r`, `C-c z` | only recent time or all of it, count from zero |
 | `C-x C-s`, `C-c o` | save timings, open saved ones |
 | `C-g` | cancel |
@@ -121,6 +145,38 @@ Times come from sampling every 2 ms, so quick runs show little. Sampling pauses
 for a moment at each update. Functions that the compiler inlined count as part of
 their caller. Macros take no time when the program runs.
 
+### Running a project under another account
+
+`C-c u` sets the user account that a new Lisp compiles and runs this project
+under. It is off to begin with, so a project runs under your own account. The
+setting is in `CAST.sexp` next to the project's `.asd` file:
+
+    (:PROFILE-USER "cloudview")
+
+The viewer adds `CAST.sexp` to the `.gitignore` of the project's repository. If
+the file can't be read, or the switch to the account fails, nothing is run. A Lisp
+that is running already keeps its own account, whatever this says.
+
+The viewer uses `sudo`, which has to allow it. To make an account called
+`cloudview` on Linux, once, with your own name in place of `YOU`:
+
+    sudo useradd --create-home --shell /usr/sbin/nologin cloudview
+    echo 'YOU ALL=(cloudview) NOPASSWD: /usr/local/bin/sbcl' | sudo tee /etc/sudoers.d/cloud-view
+    sudo chmod 440 /etc/sudoers.d/cloud-view
+    sudo visudo -c
+
+The path must be the one of the `sbcl` that runs the viewer. Then let the account
+read, but not change, what it needs. `setfacl` is in the package `acl`:
+
+    setfacl -m u:cloudview:x ~
+    setfacl -R -m u:cloudview:rX ~/quicklisp
+    setfacl -R -m u:cloudview:rX -m d:u:cloudview:rX /path/to/project
+
+The first line lets the account pass through your home directory. It can then read
+any file there that all users may read, if the directories on the way allow it.
+Files that only you may read stay closed. Tests that write files into the project
+fail under this account. It can still use the network.
+
 ## Emacs
 
 Frames open with `emacsclient -c -n -a ""`. That uses your running Emacs if it
@@ -137,14 +193,30 @@ The page is made from the commands themselves. After changing one, run
 
 ## How it works
 
-Projects are read as text and not loaded (except by the profiler, in another
-Lisp), so a project that doesn't compile
-can still be viewed. (ASDF does evaluate the `.asd` files.) What a name refers
+Projects are read as text and not loaded, so a project that doesn't compile can
+still be viewed. What a name refers
 to is worked out from the package definitions, which has limits: a local
 variable named like a function counts as a use of it, and packages created by
 macros are not seen.
 
+The viewer never evaluates anything it reads. That includes `#.`, `.asd` files,
+`CAST.sexp`, saved timings, and what comes back from another Lisp. It reads
+`defsystem` forms as data, so it can't know what an `.asd` file computes: where a
+file name is computed it shows all the files it could be, and features that the
+`.asd` file adds under some condition are left out.
+
+Code runs only when you ask for it, and never in the viewer's own Lisp:
+
+| When | What runs | Where |
+|---|---|---|
+| `C-c p`, new Lisp | the project, its dependencies, their `.asd` files, and the tests or expression | a new process, under your account or the one set with `C-c u` |
+| `C-c p`, running Lisp | the same | that Lisp, under its account |
+| Control-click on a variable | `src/value-printer.lisp`, and the program's `print-object` methods | that Lisp, under its account |
+
+When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc`.
+
 - `src/reader.lisp` reads source, keeping positions
+- `src/system.lisp` finds systems and reads `.asd` files
 - `src/project.lisp` finds definitions, dependencies, and what uses what
 - `src/graph.lisp` builds the cloud and lays it out
 - `src/app.lisp` holds the state and moves between projects
@@ -153,6 +225,8 @@ macros are not seen.
 - `src/emacs.lisp` opens frames, and `src/help.lisp` writes and opens the help page
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
+- `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that
+  runs in the other Lisp
 
 Run the tests with `(ql:quickload :cloud-view/tests)` and then
 `(asdf:test-system :cloud-view)`.

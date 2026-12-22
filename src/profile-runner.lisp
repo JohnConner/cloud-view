@@ -143,7 +143,23 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
     (let ((restart (find-restart 'continue condition)))
       (when restart (invoke-restart restart)))))
 
+(defun check-access ()
+  "Say what is wrong when this account can't get at the project."
+  (dolist (file (append (and (job :asd) (list (job :asd))) (job :files)))
+    (handler-case (with-open-file (in file) (read-char in nil))
+      (error () (error "The account ~A can't read ~A" (job :user) file)))))
+
 (defun load-project ()
+  (when (job :user)
+    (check-access)
+    (setf asdf:*central-registry*
+          (append (mapcar #'uiop:ensure-directory-pathname (job :registry))
+                  asdf:*central-registry*)
+          (getf *job* :quicklisp) (and (job :quicklisp) (ignore-errors (probe-file (job :quicklisp)))))
+    (when (job :cache)
+      (setf (getf *job* :cache)
+            (uiop:native-namestring (uiop:xdg-cache-home "cloud-view" (uiop:implementation-identifier)
+                                                         (job :cache))))))
   (when (and (job :quicklisp) (not (find-package :ql)))
     (load (job :quicklisp)))
   (handler-bind ((error #'continue-if-constant-changed))
@@ -220,12 +236,23 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
         (let ((*print-readably* nil)) (prin1 result out))))
     (rename-file partial file)))
 
+(defun stop-with-input ()
+  "Exit when standard input ends. The viewer can't stop another account's process, but
+it can close this. That also happens when the viewer itself is gone."
+  (let ((input sb-sys:*stdin*))
+    (setf sb-sys:*stdin* (make-concatenated-stream)) ; the project gets none
+    (sb-thread:make-thread (lambda ()
+                             (loop while (ignore-errors (read-char input nil)))
+                             (sb-ext:exit :code 1 :abort t))
+                           :name "cloud-view stop")))
+
 (defun run (job-file)
   "Do the job and write its result."
   (setf *job* (with-open-file (in job-file :external-format :utf-8)
                 (with-standard-io-syntax (read in)))
         *samples* 0 *seconds* 0 *trace-list* '())
   (clrhash *traces*)
+  (when (job :user) (stop-with-input))
   (let* ((runs 0)
          (failure (handler-case
                       (progn

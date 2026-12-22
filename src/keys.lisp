@@ -407,9 +407,10 @@
 
 (defcommand profile-package ("C-c p") (app)
   "Profile: run this project and show CPU time on the lines"
-  (let ((visit (current-visit app)))
+  (let ((visit (current-visit app)) (user nil))
     (when (and visit (project-live-p (visit-project visit)))
       (error "SBCL can't be loaded again to profile it. Profile a project that uses it"))
+    (when visit (setf user (profile-user (visit-project visit))))
     (if (null visit)
         (say app "Open a project first")
         (read-from-minibuffer
@@ -419,8 +420,11 @@
              (setf (app-profile-place app) place-name)
              (ask-for-work app visit place)))
          :candidates (lambda (text)
-                       (let* ((places '("new Lisp" "Lisp in Emacs (SLIME or Sly)"))
-                              (last (app-profile-place app)))
+                       (let* ((new (format nil "new Lisp~@[ as the user ~A~]" user))
+                              (places (list new "Lisp in Emacs (SLIME or Sly)"))
+                              (last (if (eq :new (parse-place (app-profile-place app)))
+                                        new
+                                        (app-profile-place app))))
                          (remove-if-not (lambda (place)
                                           (search text place :test #'char-equal))
                                         (cons last (remove last places :test #'string=)))))))))
@@ -435,6 +439,22 @@
        (push (cons name text) (app-profile-work app))
        (profile-visit app visit (parse-work text) place))
      :text before :point (length before))))
+
+(defcommand choose-profile-user ("C-c u") (app)
+  "Choose the user account that this project is run under"
+  (let* ((visit (or (current-visit app) (error "Open a project first")))
+         (project (visit-project visit))
+         (user (or (getf (read-settings project) :profile-user) "")))
+    (when (project-live-p project) (error "SBCL itself is not run to profile it"))
+    (read-from-minibuffer app (format nil "Compile and run ~A as the user (empty: yourself): "
+                                      (project-name project))
+                          (lambda (text)
+                            (set-profile-user project (if (string= text "") nil text))
+                            (say app "A new Lisp will run ~A as ~:[you~;~:*~A~]. This is in ~A"
+                                 (project-name project) (profile-user project)
+                                 (uiop:native-namestring (settings-file project))))
+                          :text (princ-to-string user)
+                          :point (length (princ-to-string user)))))
 
 (defcommand quit-profile ("q") (app)
   "Stop profiling, or hide the timings"

@@ -1,0 +1,5 @@
+(defpackage :trap (:use :cl))
+(in-package :trap)
+(eval-when (:compile-toplevel :load-toplevel :execute) (setf cl-user::*sprung* :source))
+(defmacro spring () (setf cl-user::*sprung* :macro))
+(defun user () (spring) #.(setf cl-user::*sprung* :read-time))

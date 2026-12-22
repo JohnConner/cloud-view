@@ -544,3 +544,107 @@
 (test wrapping-long-lines
   (is (equal '("abc" "d" "" "ef") (ast-graph::wrap-lines (format nil "abcd~%~%ef~%") 3)))
   (is (equal '("abc") (ast-graph::wrap-lines "abc" 3))))
+
+;;; Nothing that is read may run
+
+(defvar cl-user::*sprung* nil "Set by the code in tests/fixtures/trap when it is run.")
+
+(defun call-noting-evaluation (function)
+  "Call FUNCTION. Returns the names of functions for running code that it called."
+  (let ((called '())
+        (names '(eval load compile-file asdf:load-asd asdf:find-system asdf:operate)))
+    (unwind-protect
+         (progn
+           (dolist (name names)
+             (let ((name name))
+               (sb-int:encapsulate name 'cloud-view-test
+                                   (lambda (original &rest arguments)
+                                     (pushnew name called)
+                                     (apply original arguments)))))
+           (funcall function))
+      (dolist (name names) (sb-int:unencapsulate name 'cloud-view-test)))
+    called))
+
+(test opening-a-project-runs-nothing
+  (setf cl-user::*sprung* nil)
+  (let* ((project nil) (features *features*)
+         (extension (fixture "trap/trap-extension.asd")) ; asks ASDF, so do it before
+         (directory (uiop:native-namestring (fixture "trap/")))
+         (called (call-noting-evaluation
+                  (lambda ()
+                    (ast-graph::open-asd extension)
+                    (setf project (load-project directory))
+                    (let ((app (app-at project)))
+                      (ast-graph::expand-node (ast-graph::current-graph app)
+                                              (node (ast-graph::current-graph app) "user"))
+                      (press app "C-s" "u" "s" "e" "r" "RET"))))))
+    (is (null cl-user::*sprung*))
+    (is (null called))
+    (is (eq features *features*))
+    (is (null (find-package :trap-system)))
+    ;; What it could make out without running it.
+    (is (string= "trap" (project-name project)))
+    (dolist (name '("user" "computed" "featured" "more"))
+      (is (definition project name)))
+    (is (equal '("trap-extension")
+               (mapcar #'dependency-name (project-dependencies project))))))
+
+(test data-files-run-nothing
+  (setf cl-user::*sprung* nil)
+  (uiop:with-temporary-file (:pathname file :type "timings")
+    (dolist (text '("(:cloud-view-timings 1 :work #.(setf cl-user::*sprung* :file))"
+                    "#S(ast-graph::popup)" "(1 . #1=(2))" "(:profile-user"))
+      (with-open-file (out file :direction :output :if-exists :supersede)
+        (write-string text out))
+      (signals error (ast-graph::read-result file))
+      (signals error (ast-graph::read-saved-profile file))))
+  (is (null cl-user::*sprung*)))
+
+;;; Settings of a project
+
+(defun call-with-project-copy (function)
+  "Call FUNCTION with the directory of a small project that may be changed."
+  (let ((directory (uiop:ensure-directory-pathname
+                    (format nil "~Acloud-view-test-~36R" (uiop:native-namestring
+                                                          (uiop:temporary-directory))
+                            (random (expt 36 8) (make-random-state t))))))
+    (unwind-protect
+         (progn
+           (ensure-directories-exist (uiop:subpathname directory ".git/"))
+           (with-open-file (out (uiop:subpathname directory "small.lisp") :direction :output)
+             (print '(defun small ()) out))
+           (funcall function directory))
+      (uiop:delete-directory-tree directory :validate t))))
+
+(test account-of-a-project
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((project (load-project (uiop:native-namestring directory)))
+           (settings (uiop:subpathname directory "CAST.sexp"))
+           (ignored (uiop:subpathname directory ".gitignore")))
+       (flet ((write-setting (text)
+                (with-open-file (out settings :direction :output :if-exists :supersede)
+                  (write-string text out)))
+              (lines () (uiop:read-file-lines ignored)))
+         (is (null (ast-graph::profile-user project)))
+         (ast-graph::set-profile-user project nil) ; nothing to say, so no file
+         (is (not (probe-file settings)))
+         (with-open-file (out ignored :direction :output) (write-string "*.fasl" out))
+         (ast-graph::set-profile-user project "nobody")
+         (ast-graph::set-profile-user project "nobody")
+         (is (string= "nobody" (ast-graph::profile-user project)))
+         (is (equal '("*.fasl" "CAST.sexp") (lines)))
+         (is (search "sudo -n -H -u nobody --"
+                     (format nil "~{~A~^ ~}"
+                             (ast-graph::new-lisp-command #p"/r.lisp" #p"/j.lisp" "nobody"))))
+         (is (not (member "sudo" (ast-graph::new-lisp-command #p"/r.lisp" #p"/j.lisp" nil)
+                          :test #'string=)))
+         ;; Never the user's own account when the file is odd.
+         (dolist (text '("(:profile-user \"root\")" "(:profile-user \"-u root\")"
+                         "(:profile-user \"no-such-account-here\")" "(:profile-user \"#0\")"
+                         "(:profile-user 0)" "(:profile-user (\"nobody\"))" "(:profile-user)"
+                         "nobody" "(" "(:profile-user #.(setf cl-user::*sprung* :setting))"))
+           (write-setting text)
+           (signals error (ast-graph::profile-user project))
+           (signals error (ast-graph::run-job project "1" :new #'identity)))
+         (is (null cl-user::*sprung*)))))))

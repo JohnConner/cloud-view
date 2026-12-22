@@ -1,0 +1,17 @@
+;;; Everything here that is evaluated sets CL-USER::*SPRUNG*. Nothing may be.
+(setf cl-user::*sprung* :form)
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (setf cl-user::*sprung* :eval-when)
+  (pushnew :trap-feature *features*))
+#.(setf cl-user::*sprung* :read-time)
+(defpackage :trap-system (:use :cl :asdf))
+(in-package :trap-system)
+(defclass trap-file (cl-source-file) ())
+(defsystem "trap"
+  :version #.(setf cl-user::*sprung* :version)
+  :defsystem-depends-on ("trap-extension")
+  :depends-on ("trap/part/more" (:feature :trap-feature "trap-extension"))
+  :perform (load-op :after (o c) (setf cl-user::*sprung* :perform))
+  :components ((:trap-file "main")
+               (:file #.(progn (setf cl-user::*sprung* :component) "computed"))
+               (:file "featured" :if-feature :trap-feature)))
