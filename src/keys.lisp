@@ -319,11 +319,11 @@
   "Select the previous definition"
   (step-selection app -1 #'definition-node-p))
 
-(defcommand next-dependency ("TAB" "<right>") (app)
+(defcommand next-dependency ("C-f" "<right>") (app)
   "Select the next cube"
   (step-selection app 1 #'cube-p))
 
-(defcommand previous-dependency ("S-TAB" "<left>") (app)
+(defcommand previous-dependency ("C-b" "<left>") (app)
   "Select the previous cube"
   (step-selection app -1 #'cube-p))
 
@@ -337,7 +337,7 @@
   (select app nil)
   (step-selection app -1 #'definition-node-p))
 
-(defcommand find-definition ("RET") (app)
+(defcommand find-definition ("RET" "M-.") (app)
   "Open the selection: a cube here, a definition in Emacs"
   (let ((node (selected app)))
     (cond ((null node) (say app "Nothing is selected"))

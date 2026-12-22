@@ -125,8 +125,10 @@
     (is (string= "C-x C-z is undefined" (app-message app)))
     (press app "C-n" "C-n")
     (is (string= "helper" (node-label (selected app))))
-    (press app "TAB")
+    (press app "C-f")
     (is (string= "inner" (node-label (selected app))))
+    (press app "TAB")
+    (is (string= "TAB is undefined" (app-message app)))
     (press app "C-s" "r" "u" "n" "RET")
     (is (string= "run" (node-label (selected app))))
     (press app "C-x" "C-c")
@@ -412,7 +414,9 @@
     (is-true (ast-graph::app-help-p app) "The list in the window is still there")))
 
 (test one-chord-for-each-command
-  (dolist (command ast-graph::*commands*)
+  ;; Opening the selection has both RET and M-. on purpose.
+  (dolist (command (remove "find-definition" ast-graph::*commands*
+                           :key #'ast-graph::command-name :test #'string=))
     (is (= 1 (count-if-not (lambda (keys) (uiop:string-prefix-p "<" keys))
                            (ast-graph::command-keys command)))
         "~A has more than one chord besides arrow and page keys"

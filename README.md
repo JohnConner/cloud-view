@@ -54,8 +54,8 @@ page with all of them, in your web browser.
 | `M-,`, `C-x <right>` | back, forward |
 | `C-x k` | close this project and go back |
 | `C-n`, `C-p` | next, previous definition |
-| `TAB`, `S-TAB` | next, previous cube |
-| `RET` | open the selection |
+| `C-f`, `C-b` | next, previous cube |
+| `RET` or `M-.` | open the selection |
 | `C-s`, `C-r` | search by name |
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
