@@ -484,7 +484,7 @@
   "Move away"
   (zoom app 1.25))
 
-(defcommand recenter ("C-l" "C-x C-0") (app)
+(defcommand recenter ("C-l") (app)
   "Fit the whole project in the window"
   (reset-camera app))
 

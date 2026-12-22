@@ -67,7 +67,7 @@ table { border-collapse: collapse; width: 100%; }
 td { border-top: 1px solid var(--line); padding: .45rem 0; vertical-align: top; }
 td:first-child { width: 17rem; padding-right: 1rem; }
 .chord { white-space: nowrap; display: inline-block; margin: 0 .15rem .15rem 0; }
-.or, .note { color: var(--dim); font-size: .85rem; margin-right: .15rem; }
+.or { color: var(--dim); font-size: .85rem; margin-right: .15rem; }
 kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width: 2px;
       border-radius: 4px; padding: .05rem .35rem; font: .85rem ui-monospace, monospace; }
 @media (max-width: 34rem) {
@@ -109,12 +109,11 @@ kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width
 
 (defun chord-html (chord)
   "The mouse has gestures of two words that are not chords."
-  (format nil "<span class=\"chord\">~{<kbd>~A</kbd>~^ ~}~:[~; <span class=\"note\">(zero)</span>~]</span>"
+  (format nil "<span class=\"chord\">~{<kbd>~A</kbd>~^ ~}</span>"
           (mapcar #'escape-html
                   (if (uiop:string-prefix-p "right " chord)
                       (list chord)
-                      (uiop:split-string chord :separator " ")))
-          (find #\0 chord)))
+                      (uiop:split-string chord :separator " ")))))
 
 (defun write-help-file ()
   "Bring help.html up to date with the commands."
