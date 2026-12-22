@@ -179,6 +179,7 @@ page with all of them, in your web browser.
 | `p` | show how the selection reaches another definition, or hide that |
 | `u` | mark what nothing refers to, or hide that |
 | `d` | mark what was added or edited since a commit, or hide that |
+| `t` | show the calls of a function in a running Lisp, or stop that |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
@@ -191,6 +192,25 @@ page with all of them, in your web browser.
 | `C-x C-c` | quit |
 
 `ESC` works as Meta, as in Emacs, so it does not close the window.
+
+## Watching a function in a running Lisp
+
+`t` shows the calls of the selected function as they happen, with their arguments,
+results and time, in the Lisp that the viewer is attached to. If there is none yet,
+it asks for one, as Control-click does. A click on a call shows all of it. Calls that
+ended without returning are red. For a method, the calls of its generic function are
+shown.
+
+This puts a wrapper around the function in your running program. The wrapper is taken
+away when you press `t` again, attach to another Lisp or quit, and also within about
+15 seconds if the viewer is killed. The program itself sees to that. While it is there:
+
+- Up to 100 calls are noted every 0.3 seconds, and the latest 200 are kept. The rest
+  are only counted, so that a busy program is not held up much.
+- Values are shortened, and objects are shown by their slots. Your `print-object`
+  methods are not called.
+- Calls that the compiler has inlined, or that a function makes to itself, may not show.
+- Functions of Lisp itself, like `car`, can't be traced.
 
 ## Profiling
 
@@ -346,6 +366,7 @@ Code runs only when you ask for it, and never in the viewer's own Lisp:
 | `C-c e` | the `.asd` files of the project and its dependencies | the same |
 | `C-c p`, running Lisp | what `C-c p` runs in a new Lisp | that Lisp, under its account |
 | Control-click on a variable | `src/value-printer.lisp`, and the program's `print-object` methods | that Lisp, under its account |
+| `t` on a function | `src/tracer.lisp`, which wraps that function until you stop | that Lisp, under its account |
 | opening a project while attached | `src/asdf-facts.lisp`, which looks at systems that are defined already | that Lisp, under its account |
 
 When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc`.
@@ -372,6 +393,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes
 - `src/preview.lisp` shows source
+- `src/trace.lisp` shows calls, and `src/tracer.lisp` is the part that runs in the other Lisp
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that
   runs in the other Lisp
 

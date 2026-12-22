@@ -125,6 +125,9 @@ things pass under the mouse as the view drifts, and following those would run aw
            (move-match app (- amount)))
           ((and popup (popup-at-p popup (app-mouse-x app) (app-mouse-y app)))
            (scroll-popup popup (* -3 amount)))
+          ((and (app-tracing app)
+                (box-at-p (tracing-box (app-tracing app)) (app-mouse-x app) (app-mouse-y app)))
+           (scroll-calls (app-tracing app) (* -3 amount)))
           (t
            (when (plusp amount) (aim-at-mouse app))
            (zoom app (expt 0.9 amount))))))
@@ -154,6 +157,7 @@ things pass under the mouse as the view drifts, and following those would run aw
                       nil))))
     (unwind-protect (run-window app)
       (setf (app-window app) nil)
+      (end-tracing app)
       (when listener (stop-listener listener)))))
 
 (defun run-window (app)

@@ -26,6 +26,8 @@
                (:file "check")
                (:static-file "value-printer.lisp")
                (:file "variable")
+               (:static-file "tracer.lisp")
+               (:file "trace")
                (:file "preview")
                (:file "bookmarks")
                (:file "search")

@@ -521,6 +521,137 @@
                               "AST-GRAPH/TESTS" "*DECLARED*" (uiop:native-namestring file))))))
     (is (string= "42" (getf (ast-graph::read-result file) :text)))))
 
+(defstruct spot x y)
+(defmethod print-object ((spot spot) stream) (error "The tracer must not call this"))
+(declaim (notinline traced-one traced-two))
+(defun traced-two (list) (map-into list #'1+ list) (values (first list) :second))
+(defun traced-one (spot &optional fail)
+  (when fail (error "On purpose"))
+  (traced-two (list (spot-x spot) (spot-y spot))))
+(defun (setf traced-place) (value) value)
+(defmacro traced-macro () nil)
+
+(defun call-with-trace (function name &optional setf)
+  "Trace the function NAME of this package in this Lisp. FUNCTION gets a function that
+waits for a report that passes a test, and the file whose absence ends the trace."
+  (uiop:with-temporary-file (:pathname report)
+    (uiop:with-temporary-file (:pathname life)
+      (let ((tracing (ast-graph::make-tracing :label "traced" :place 4005 :report report
+                                              :life life)))
+        (delete-file report)
+        (ast-graph::write-life tracing 0)
+        (is (string= "ok" (eval (read-from-string
+                                 (ast-graph::remote-call
+                                  ast-graph::*tracer* "CLOUD-VIEW-TRACER" "START"
+                                  "AST-GRAPH/TESTS" name setf
+                                  (uiop:native-namestring report)
+                                  (uiop:native-namestring life))))))
+        (unwind-protect
+             (funcall function
+                      (lambda (test)
+                        (loop repeat 200
+                              for report = (ast-graph::read-report tracing)
+                              when (and report (funcall test report)) return report
+                              do (sleep 0.05)))
+                      life)
+          (uiop:delete-file-if-exists life)
+          (sleep 0.7)))))) ; the last report is written into the files, too
+
+(test tracing-shows-calls-and-is-undone
+  (let ((plain (sb-kernel:%coerce-name-to-fun 'traced-one)) (spot (make-spot :x 1 :y 2)))
+    (call-with-trace
+     (lambda (wait life)
+       (is (not (eq plain (sb-kernel:%coerce-name-to-fun 'traced-one))))
+       (is (equal '(2 :second) (multiple-value-list (traced-one spot))))
+       (signals error (traced-one spot t))
+       (let ((calls (getf (funcall wait (lambda (report) (= 2 (getf report :count)))) :calls)))
+         (destructuring-bind (failed good) calls
+           (is (equal '("#<spot x 1 y 2>") (ast-graph::traced-call-arguments good)))
+           (is (equal '("2" ":second") (ast-graph::traced-call-results good)))
+           (is (eq :returned (ast-graph::traced-call-state good)))
+           (is (eq :left (ast-graph::traced-call-state failed)))
+           (is (string= "simple-error" (ast-graph::traced-call-error failed)))))
+       ;; Many calls in a short time are counted, but not all are kept.
+       (loop repeat 1000 do (traced-one spot))
+       (is (> 250 (length (getf (funcall wait (lambda (report) (= 1002 (getf report :count))))
+                                :calls))))
+       (delete-file life)
+       (is-true (funcall wait (lambda (report) (eq :stopped (getf report :ended)))))
+       (is (eq plain (sb-kernel:%coerce-name-to-fun 'traced-one))))
+     "TRACED-ONE")))
+
+(test tracing-notes-arguments-before-the-call
+  (call-with-trace
+   (lambda (wait life)
+     (declare (ignore life))
+     (traced-two (list 1 2))
+     (let ((call (first (getf (funcall wait (lambda (report) (getf report :calls))) :calls))))
+       (is (equal '("(1 2)") (ast-graph::traced-call-arguments call)))))
+   "TRACED-TWO")
+  (call-with-trace
+   (lambda (wait life)
+     (declare (ignore life))
+     (funcall #'(setf traced-place) 7)
+     (is-true (funcall wait (lambda (report) (= 1 (getf report :count))))))
+   "TRACED-PLACE" t))
+
+(test tracing-ends-without-the-viewer
+  (let ((plain (sb-kernel:%coerce-name-to-fun 'traced-one)))
+    (call-with-trace
+     (lambda (wait life)
+       (declare (ignore wait))
+       ;; The file stays, but nobody changes it any more.
+       (setf (symbol-value (find-symbol "*PATIENCE*" "CLOUD-VIEW-TRACER")) 1)
+       (loop repeat 100 while (probe-file life) do (sleep 0.05))
+       (is (null (probe-file life)))
+       (is (eq plain (sb-kernel:%coerce-name-to-fun 'traced-one))))
+     "TRACED-ONE")))
+
+(test what-cannot-be-traced
+  (flet ((start (package name)
+           (eval (read-from-string
+                  (ast-graph::remote-call ast-graph::*tracer* "CLOUD-VIEW-TRACER" "START"
+                                          package name nil "/nowhere/a" "/nowhere/b")))))
+    (is (search "not a function" (start "AST-GRAPH/TESTS" "TRACED-MACRO")))
+    (is (search "part of Lisp itself" (start "COMMON-LISP" "CAR")))
+    (is (search "part of Lisp itself" (start "AST-GRAPH/TESTS" "CAR")))
+    (is (search "not loaded" (start "NO-SUCH-PACKAGE" "CAR")))
+    (is (search "not defined" (start "AST-GRAPH/TESTS" "NO-SUCH-NAME")))))
+
+(test tracing-in-the-window
+  (let* ((app (app-at (outer))) (graph (ast-graph::visit-graph (first (app-visits app))))
+         (tracing (ast-graph::make-tracing :label "run" :place 4005
+                                           :report #p"/nowhere/a" :life #p"/nowhere/b"))
+         (calls (loop for number from 40 downto 1
+                      collect (list number 0 "main" :returned '("1" "(a b)") '("2") 0.002 nil))))
+    (press app "t")
+    (is (search "Select a function" (app-message app)))
+    (ast-graph::select app (node graph "*count*"))
+    (press app "t")
+    (is (search "not a function" (app-message app)))
+    (ast-graph::select app (node graph "run"))
+    (press app "t")
+    (is (search "Trace in" (ast-graph::minibuffer-prompt (app-minibuffer app))))
+    (press app "C-g")
+    (setf (ast-graph::app-tracing app) tracing (ast-graph::app-attached app) 4005)
+    (ast-graph::show-calls app tracing (list :count 60 :calls calls))
+    (is (string= "run 1 (a b)  => 2" (ast-graph::call-line tracing (first calls))))
+    ;; New calls push down what someone has scrolled to.
+    (ast-graph::scroll-calls tracing 5)
+    (ast-graph::show-calls app tracing
+                           (list :count 61 :calls (cons (cons 41 (rest (first calls))) calls)))
+    (is (= 6 (ast-graph::tracing-first tracing)))
+    (ast-graph::open-call app tracing (first calls) 10 10)
+    (is (equal '("1: 1" "2: (a b)" "=> 2") (ast-graph::popup-lines (ast-graph::app-popup app))))
+    ;; Another Lisp, or none, ends it.
+    (ast-graph::attach app 4005)
+    (is (eq tracing (ast-graph::app-tracing app)))
+    (ast-graph::attach app :emacs)
+    (is (null (ast-graph::app-tracing app)))
+    (is-true (ast-graph::tracing-stop tracing))
+    (is (not (ast-graph::valid-call-p '(1 0 "main" :returned (1) () 0.1 nil))))
+    (is (not (ast-graph::valid-call-p '(1 0 "main" :returned ("1" . "2") () 0.1 nil))))))
+
 (test popup-of-a-value
   (let* ((app (app-at (outer)))
          (graph (ast-graph::visit-graph (first (app-visits app))))

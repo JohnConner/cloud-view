@@ -38,6 +38,7 @@
   (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
   (checking nil)         ; function that stops the check of an .asd file that is going on
   (attached nil)         ; running Lisp to read variables in: :EMACS or a port
+  (tracing nil)          ; the TRACING whose calls are shown
   (bookmarks :unknown)   ; list of BOOKMARKs once the file has been read
   (search-index (make-hash-table :test 'equal :synchronized t)) ; designator -> SEARCHED
   (results '())          ; functions from other threads, run by the event loop
@@ -342,7 +343,7 @@ before it is laid out, and THEN with the visit when it is on screen."
                                (lambda (stop)
                                  (run-in-viewer app (lambda ()
                                                       (unless (eq place :new)
-                                                        (setf (app-attached app) place))
+                                                        (attach app place))
                                                       (setf (job-stop job) stop)
                                                       (when (job-stopped job) (halt job)))))
                                (lambda (result) (deliver result #'show-progress)))

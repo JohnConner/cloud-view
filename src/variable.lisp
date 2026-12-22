@@ -19,10 +19,12 @@
   x y         ; where the user clicked
   (box nil))  ; (x y width height) once it has been drawn
 
-(defun popup-at-p (popup x y)
-  (when (popup-box popup)
-    (destructuring-bind (left top width height) (popup-box popup)
+(defun box-at-p (box x y)
+  (when box
+    (destructuring-bind (left top width height) box
       (and (<= left x (+ left width)) (<= top y (+ top height))))))
+
+(defun popup-at-p (popup x y) (box-at-p (popup-box popup) x y))
 
 (defun scroll-popup (popup lines)
   (setf (popup-first popup)
@@ -97,14 +99,14 @@ in value-printer.lisp."
         ((app-attached app) (open-popup app node x y))
         (t (ask-where-to-look app (lambda () (open-popup app node x y))))))
 
-(defun ask-where-to-look (app then)
+(defun ask-where-to-look (app then &optional (prompt "Read variables in (or type a Swank port): "))
   (let ((places '("Lisp in Emacs (SLIME or Sly)")))
-    (read-from-minibuffer app "Read variables in (or type a Swank port): "
+    (read-from-minibuffer app prompt
                           (lambda (text)
                             (let ((place (parse-place text)))
                               (when (eq place :new)
-                                (error "Only a Lisp that is running has values to show"))
-                              (setf (app-attached app) place)
+                                (error "This needs a Lisp that is running already"))
+                              (attach app place)
                               (funcall then)))
                           :candidates (lambda (text)
                                         (remove-if-not (lambda (place)
@@ -128,7 +130,7 @@ in value-printer.lisp."
           (lambda ()
             (cond ((stringp answer)
                    ;; Ask again next time, since that Lisp may be gone.
-                   (when (eql place (app-attached app)) (setf (app-attached app) nil))
+                   (when (eql place (app-attached app)) (attach app nil))
                    (when (eq popup (app-popup app)) (setf (app-popup app) nil))
                    (say app "~A" (clip answer 140)))
                   (t
