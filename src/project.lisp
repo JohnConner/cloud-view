@@ -875,7 +875,11 @@ or NIL if nothing is."
           (t (build-project (file-namestring path) (namestring path) (list path) '())))))
 
 (defun path-designator-p (string)
-  (or (find #\/ string) (uiop:string-prefix-p "~" string)
+  (or (find #\~ string :end (min 1 (length string)))
+      (find #\. string :end (min 1 (length string)))
+      (uiop:string-prefix-p "/" string)
+      ;; Systems like cloud-view/tests have a slash, too.
+      (and (find #\/ string) (null (find-system (string-downcase string))))
       (uiop:string-suffix-p string ".lisp") (uiop:string-suffix-p string ".asd")))
 
 (defun expand-path (string)

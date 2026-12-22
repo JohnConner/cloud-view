@@ -19,6 +19,7 @@
   (radius 5.0)
   ;; Window and mouse
   (width 1200) (height 800) font
+  (window nil)           ; the SDL window, once there is one
   (mouse-x -1) (mouse-y -1) hover
   (drag nil)             ; (button x y moved-p) while a button is down
   (regions '())          ; clickable parts of the overlay: (x y w h function)

@@ -240,6 +240,23 @@ has a server (`M-x server-start`), and starts an Emacs daemon if not. To use
 another command, set `ast-graph:*emacs-command*` or the environment variable
 `CLOUD_VIEW_EMACS`, for example `CLOUD_VIEW_EMACS="emacs"`.
 
+### From Emacs to the viewer
+
+`emacs/cloud-view.el` has the other direction: with point in a definition, a key
+shows it in the viewer. Put this in your init file, with the path of this repository
+and a key you like:
+
+    (autoload 'cloud-view-show "/path/to/cloud-view/emacs/cloud-view.el" nil t)
+    (define-key lisp-mode-map (kbd "C-c v") #'cloud-view-show)
+
+The viewer opens the project the file belongs to, from the `.asd` files beside or above
+it, and selects the definition. If no viewer is running, Emacs offers to start one.
+With several, the one that was started last gets the request.
+
+Emacs sends only a line number, a name and a file, which the viewer looks up and never
+evaluates. They go through a Unix socket in `~/.cache/cloud-view/viewer/`, a directory
+that only your own account can open.
+
 ## The help page
 
 `C-h r` opens it with `xdg-open` (`open` on a Mac). To use another browser, set
@@ -284,7 +301,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
   from one to another
 - `src/keys.lisp` has the commands, chords and minibuffer
 - `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
-- `src/emacs.lisp` opens frames, and `src/help.lisp` writes and opens the help page
+- `src/emacs.lisp` opens frames, `src/listen.lisp` shows what Emacs asks for, and `src/help.lisp` writes and opens the help page
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
 - `src/check.lisp` corrects the view, and `src/asdf-facts.lisp` is the part that asks

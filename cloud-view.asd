@@ -4,7 +4,8 @@
   :version "0.2.0"
   :depends-on ("sdl2" "cl-opengl" "eclector" "cl-ppcre" "bordeaux-threads"
                "zpb-ttf" "cl-vectors" "cl-paths-ttf"
-               "usocket" "babel" (:feature :sbcl (:require "sb-posix")))
+               "usocket" "babel" (:feature :sbcl (:require "sb-posix"))
+               (:feature :sbcl (:require "sb-bsd-sockets")))
   :pathname "src/"
   :serial t
   :components ((:file "package")
@@ -27,6 +28,7 @@
                (:file "preview")
                (:file "path")
                (:file "help")
+               (:file "listen")
                (:file "render")
                (:file "viewer"))
   :in-order-to ((test-op (test-op "cloud-view/tests"))))

@@ -53,6 +53,12 @@
                (mapcar (lambda (d) (cons (dependency-name d) (dependency-status d)))
                        (project-dependencies project))))))
 
+(test systems-with-a-slash
+  (ast-graph::open-asd (asdf:system-relative-pathname "cloud-view" "cloud-view.asd"))
+  (is (ast-graph::path-designator-p "tests/fixtures"))
+  (is (ast-graph::path-designator-p "./cloud-view/tests"))
+  (is (string= "cloud-view/tests" (project-name (load-project "cloud-view/tests")))))
+
 (test source-positions
   (is (= 8 (definition-line (definition (outer) "run")))))
 
@@ -1016,3 +1022,64 @@
                        collect (cons (subseq (definition-label definition) 0 1)
                                      (sort (mapcar #'definition-label (definition-local-uses definition))
                                            #'string<)))))))
+
+;;; Requests from Emacs
+
+(test requests-are-data
+  (flet ((request (line) (handler-case (multiple-value-list (ast-graph::parse-request line))
+                           (error () :refused))))
+    (is (equal '(12 "run" "/a b/c.lisp") (request (format nil "12~Arun~A/a b/c.lisp" #\Tab #\Tab))))
+    (is (equal '(1 nil "/c") (request (format nil "1~A~A/c" #\Tab #\Tab))))
+    (dolist (line (list "" "(quit)" (format nil "x~Aa~A/c" #\Tab #\Tab)
+                        (format nil "1~Aa~Ac.lisp" #\Tab #\Tab)
+                        (format nil "1~Aa~A/c~Ad" #\Tab #\Tab #\Tab)
+                        (format nil "1~Aa~A/c~A" #\Tab #\Tab (code-char 0))
+                        (format nil "1234567890~Aa~A/c" #\Tab #\Tab)))
+      (is (eq :refused (request line))))))
+
+(defun ask-viewer (app path text)
+  "Send TEXT to the viewer APP, run its event loop until it answers, and return that."
+  (let* ((socket (make-instance 'sb-bsd-sockets:local-socket :type :stream)) (answer nil))
+    (sb-bsd-sockets:socket-connect socket path)
+    (unwind-protect
+         (let ((stream (sb-bsd-sockets:socket-make-stream socket :input t :output t :timeout 5
+                                                                 :external-format :utf-8)))
+           (write-string text stream)
+           (finish-output stream)
+           (bt:make-thread (lambda () (setf answer (read-line stream nil ""))))
+           (wait-until app (lambda () answer))
+           answer)
+      (sb-bsd-sockets:socket-close socket))))
+
+(test emacs-shows-a-definition
+  (uiop:with-temporary-file (:pathname temporary)
+    (let* ((directory (uiop:ensure-directory-pathname
+                       (format nil "~A-viewer" (uiop:native-namestring temporary))))
+           (app (app-at (load-project "inner")))
+           (listener (ast-graph::start-listener app directory))
+           (path (ast-graph::listener-path listener))
+           (main (uiop:native-namestring (fixture "outer/main.lisp"))))
+      (flet ((ask (line name &optional (file main))
+               (ask-viewer app path (format nil "~A~A~A~A~A~%" line #\Tab name #\Tab file))))
+        (unwind-protect
+             (progn
+               (is (= #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat path)))))
+               (is (= #o700 (logand #o777 (sb-posix:stat-mode (sb-posix:stat directory)))))
+               ;; The project of the file opens, from its .asd file if there is one.
+               (ask 6 "helper")
+               (is (wait-until app (lambda () (selected app))))
+               (is (string= "helper" (node-label (selected app))))
+               (is (= 2 (length (app-visits app))))
+               ;; The name counts more than the line, which edits may have moved.
+               (is (string= "Cloud View shows run" (ask 6 "run")))
+               (is (string= "Cloud View shows run" (ask 10 "")))
+               ;; Back to a project on the trail, and out of a circle.
+               (press app "f")
+               (is (string= "Cloud View shows broken-syntax" (ask 1 "BROKEN-syntax")))
+               (is (null (ast-graph::visit-circle (first (app-visits app)))))
+               (is (search "no file" (ask 1 "x" "/no/such.lisp")))
+               (is (string= "That is not a request" (ask-viewer app path (format nil "(quit)~%"))))
+               (is (search "too long" (ask 1 (make-string 9000 :initial-element #\a)))))
+          (ast-graph::stop-listener listener)
+          (is (null (probe-file path)))
+          (uiop:delete-directory-tree directory :validate t))))))
