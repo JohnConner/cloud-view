@@ -127,7 +127,12 @@ of lists like (NODE X Y). Those from its graph go back to where they were afterw
       (maphash #'move-node (circle-places circle))
       (let ((selected (visit-selected visit)))
         (when (and selected (node-owner selected))
-          (setf (visit-selected visit) (node-owner selected)))))))
+          (setf (visit-selected visit) (node-owner selected))))
+      ;; A flat view can have nodes of its own, some of which stand for others.
+      (when (and (circle-key circle) (visit-selected visit)
+                 (not (find (visit-selected visit) (graph-nodes (visit-graph visit)))))
+        (setf (visit-selected visit)
+              (find-same-node (visit-selected visit) (visit-graph visit)))))))
 
 (defun find-same-node (node graph)
   "The node of GRAPH, another graph of the same project, that stands for the same as NODE."

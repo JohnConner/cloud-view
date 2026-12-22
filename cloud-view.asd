@@ -37,6 +37,7 @@
                (:file "coverage")
                (:file "impact")
                (:file "packages")
+               (:file "errors")
                (:file "help")
                (:file "listen")
                (:file "changes")

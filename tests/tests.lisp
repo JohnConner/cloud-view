@@ -1741,6 +1741,69 @@ files are known."
       (is-true (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
       (is-true (ast-graph::view-shown-p (first (app-visits app)) "k")))))
 
+(test errors-and-handlers
+  (call-with-source
+   (lambda (project)
+     (let* ((errors (ast-graph::find-errors project))
+            (sites (coerce (ast-graph::errors-sites errors) 'list)))
+       (flet ((caught (label)
+                (sort (remove-duplicates
+                       (loop for site in sites
+                             when (string= label (definition-label
+                                                  (ast-graph::site-definition site)))
+                               append (mapcar (lambda (handler)
+                                                (definition-label
+                                                 (ast-graph::handler-definition handler)))
+                                              (ast-graph::site-handlers site)))
+                       :test #'string=)
+                      #'string<)))
+         ;; A handler for a superclass gets it, and one that only looks lets it go on.
+         (is (equal '("catch-all" "looks") (caught "deep")))
+         ;; One for another class, or that it isn't inside of, doesn't.
+         (is (equal '("outer-one") (caught "nobody")))
+         (is (equal '() (caught "alone")))
+         (is (equal '("catch-all" "looks") (caught "text")))
+         (is (equal '("ignores") (caught "checks")))
+         ;; Through a macro, a function that takes the code, and a generic function.
+         (is (equal '("with-care") (caught "in-macro")))
+         (is (equal '("call-safely") (caught "in-lambda")))
+         (is (equal '("uses-generic") (caught "shape-size circle")))
+         (is (equal '() (caught "not-the-standard-one"))))
+       (let* ((app (app-at project)) (visit (first (app-visits app))))
+         (press app "e")
+         (is-true (current-marks app) "~A" (app-message app))
+         (let ((title (ast-graph::marks-title (current-marks app))))
+           (is (search "9 places signal a condition" title) "~A" title))
+         (is (string= "alone" (first (marked app))) "What nothing catches is first")
+         (is (search "nothing here catches odd-trouble"
+                     (ast-graph::describe-mark visit (shown-node app "alone"))))
+         (is (search "could be caught in" (ast-graph::describe-mark visit (shown-node app "deep"))))
+         (flet ((x (label) (node-x (shown-node app label))))
+           (is (< (x "deep") (x "trouble") (x "catch-all"))))
+         (is (search "nothing signaled here gets there"
+                     (ast-graph::describe-mark visit (shown-node app "idle"))))
+         (press app "g")
+         (is-true (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
+         (is (ast-graph::view-shown-p (first (app-visits app)) "e"))
+         (press app "e")
+         (is (null (current-marks app))))))
+   "(define-condition trouble (error) ())" "(define-condition odd-trouble (trouble) ())"
+   "(defun deep () (error 'trouble))" "(defun middle () (deep) (text))"
+   "(defun looks () (handler-bind ((error #'print)) (middle)))"
+   "(defun catch-all () (handler-case (looks) (error (c) (nobody) c)))"
+   "(defun outer-one () (handler-case (catch-all) (trouble () 1)))"
+   "(defun nobody () (handler-case (error 'odd-trouble) (type-error () 1)))"
+   "(defun alone () (error 'odd-trouble))" "(defun text () (error \"some text\"))"
+   "(defun checks (x) (check-type x string))" "(defun ignores () (ignore-errors (checks 1)))"
+   "(defmacro with-care (&body body) `(handler-case (progn ,@body) (error () nil)))"
+   "(defun in-macro () (with-care (error 'trouble)))"
+   "(defun call-safely (function) (handler-case (funcall function) (trouble () 2)))"
+   "(defun in-lambda () (call-safely (lambda () (signal 'trouble))))"
+   "(defgeneric shape-size (x))" "(defmethod shape-size ((x circle)) (error \"none\"))"
+   "(defun uses-generic (x) (ignore-errors (shape-size x)))"
+   "(defun not-the-standard-one () (flet ((f () (error (make-it)))) (f)))"
+   "(defun idle () (handler-case (print 1) (file-error () 1)))"))
+
 (defun run-suite ()
   "Run all tests. What the user has saved makes no difference to them."
   (call-with-empty-data (lambda () (run! :cloud-view))))

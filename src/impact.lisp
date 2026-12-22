@@ -508,7 +508,11 @@ order of what they are tied to, which the function SOURCE says."
 (defcommand show-impact ("a") (app)
   "Show what could be affected by changing the selection, here and in other projects"
   (let* ((visit (or (current-visit app) (error "Open a project first")))
-         (node (and (selected app) (definition-of (selected app))))
+         (chosen (and (selected app) (definition-of (selected app))))
+         ;; Other views have nodes of their own for some definitions.
+         (node (or (find chosen (graph-nodes (visit-graph visit)))
+                   (find-same-node chosen (visit-graph visit))
+                   chosen))
          (shown (and (view-shown-p visit "a") (circle-about (visit-circle visit)))))
     (cond ((and shown (or (null node) (eq node (impact-center shown)))) (show-whole app))
           ((and (null shown) (marks-shown-p visit "a")) (setf (visit-marks visit) nil))

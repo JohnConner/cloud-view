@@ -141,6 +141,16 @@ it, and which tie in its ring is the loosest, so the easiest to cut. Lines from 
 selection are green toward what it uses and pink from what uses it. For a project with
 one package, `k` shows its files this way. `k` again shows the whole project.
 
+`e` shows where conditions are signaled and which handlers could catch them. On the left
+is what signals, in the middle the conditions, and on the right what handles them. What
+nothing in the project could catch is red, and `C-n` goes through that first. Selecting
+something says what goes there. It follows the calls in the source, through the project's
+own macros and functions that wrap a handler around the code they are given, and knows
+which condition inherits from which. A `handler-case` stops what it catches, and a
+`handler-bind` lets it go on. Conditions that the Lisp itself or other projects signal
+are not known, so a handler that seems to get nothing may be there for those. `e` again
+shows the whole project.
+
 `d` marks what was added or edited since a git commit, and in blue what uses that.
 Choose a commit, branch or tag, or press `RET` for what is not committed yet. Each
 definition is compared by itself, so moving or indenting one doesn't count. The echo
@@ -201,6 +211,7 @@ page with all of them, in your web browser.
 | `d` | mark what was added or edited since a commit, or hide that |
 | `a` | show what a change to the selection could affect, or hide that |
 | `k` | show which package uses which, or hide that |
+| `e` | show where errors are signaled and what could catch them, or hide that |
 | `r` | run the tests and dim what they never reach, or hide that |
 | `t` | show the calls of a function in a running Lisp, or stop that |
 | `i` | save the view as a PNG image |
@@ -432,6 +443,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/compare.lisp` compares two profiles
 - `src/coverage.lisp` marks what the tests reach
 - `src/packages.lisp` shows which package uses which
+- `src/errors.lisp` shows where conditions go
 - `src/impact.lisp` shows what a change could affect, here and in other projects
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
