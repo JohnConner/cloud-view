@@ -44,7 +44,8 @@ the speed, set `ast-graph::*aim-speed*`.
 
 ## Keys
 
-`C-h b` lists them all in the window.
+`C-h b` lists them all in the window, and `C-h r` opens [help.html](help.html), a
+page with all of them, in your web browser.
 
 | Keys | |
 |---|---|
@@ -127,6 +128,13 @@ has a server (`M-x server-start`), and starts an Emacs daemon if not. To use
 another command, set `ast-graph:*emacs-command*` or the environment variable
 `CLOUD_VIEW_EMACS`, for example `CLOUD_VIEW_EMACS="emacs"`.
 
+## The help page
+
+`C-h r` opens it with `xdg-open` (`open` on a Mac). To use another browser, set
+`ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSER`.
+The page is made from the commands themselves. After changing one, run
+`(ast-graph::write-help-file)`; the tests fail if the page is out of date.
+
 ## How it works
 
 Projects are read as text and not loaded (except by the profiler, in another
@@ -142,7 +150,7 @@ macros are not seen.
 - `src/app.lisp` holds the state and moves between projects
 - `src/keys.lisp` has the commands, chords and minibuffer
 - `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
-- `src/emacs.lisp` opens frames
+- `src/emacs.lisp` opens frames, and `src/help.lisp` writes and opens the help page
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
 

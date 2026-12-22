@@ -17,6 +17,7 @@
                (:file "font")
                (:file "app")
                (:file "keys")
+               (:file "help")
                (:file "render")
                (:file "viewer"))
   :in-order-to ((test-op (test-op "cloud-view/tests"))))

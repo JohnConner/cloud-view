@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud View keys</title>
+<style>
+:root { color-scheme: light dark; --page: #fbfbfd; --text: #1d2130; --dim: #5c6378;
+        --line: #dfe2ea; --key: #ffffff; --edge: #c3c8d6; }
+@media (prefers-color-scheme: dark) {
+  :root { --page: #0f111a; --text: #e3e6f0; --dim: #9aa1b8;
+          --line: #262a3a; --key: #1c2030; --edge: #3d4460; } }
+body { margin: 2.5rem auto; max-width: 46rem; padding: 0 1.25rem; background: var(--page);
+       color: var(--text); font: 1rem/1.5 system-ui, sans-serif; }
+h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.1rem; margin: 2.25rem 0 .5rem; }
+p { color: var(--dim); max-width: 38rem; }
+table { border-collapse: collapse; width: 100%; }
+td { border-top: 1px solid var(--line); padding: .45rem 0; vertical-align: top; }
+td:first-child { width: 17rem; padding-right: 1rem; }
+.chord { white-space: nowrap; display: inline-block; margin: 0 .75rem .15rem 0; }
+kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width: 2px;
+      border-radius: 4px; padding: .05rem .35rem; font: .85rem ui-monospace, monospace; }
+@media (max-width: 34rem) {
+  td, td:first-child { display: block; width: auto; padding: .45rem 0; }
+  td + td { border: 0; padding-top: 0; } }
+</style>
+</head>
+<body>
+<h1>Cloud View keys</h1>
+<p><kbd>C-x</kbd> means hold Control and press x, and <kbd>M-x</kbd> means hold Alt and press x, or press Escape first. Press the keys of a chord such as <kbd>C-x</kbd> <kbd>C-f</kbd> one after the other. <kbd>RET</kbd> is Enter, <kbd>DEL</kbd> is Backspace, <kbd>SPC</kbd> is the space bar, <kbd>S-</kbd> is Shift, and <kbd>&lt;prior&gt;</kbd> and <kbd>&lt;next&gt;</kbd> are Page Up and Page Down.</p>
+<h2>Moving between projects</h2>
+<table>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>C-f</kbd></span></td><td>Open a project by system name, package name or path</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>b</kbd></span>
+<span class="chord"><kbd>C-x</kbd> <kbd>C-b</kbd></span></td><td>Switch to a project already on the trail</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>&lt;left&gt;</kbd></span>
+<span class="chord"><kbd>C-x</kbd> <kbd>C-&lt;left&gt;</kbd></span>
+<span class="chord"><kbd>M-,</kbd></span></td><td>Go back to the previously viewed project</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>&lt;right&gt;</kbd></span>
+<span class="chord"><kbd>C-x</kbd> <kbd>C-&lt;right&gt;</kbd></span></td><td>Go forward again after going back</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>k</kbd></span></td><td>Close this project and return to the previous one</td></tr>
+<tr><td><span class="chord"><kbd>g</kbd></span></td><td>Read the source again, for example after editing it</td></tr>
+</table>
+<h2>Moving within a project</h2>
+<table>
+<tr><td><span class="chord"><kbd>C-n</kbd></span>
+<span class="chord"><kbd>&lt;down&gt;</kbd></span></td><td>Select the next definition</td></tr>
+<tr><td><span class="chord"><kbd>C-p</kbd></span>
+<span class="chord"><kbd>&lt;up&gt;</kbd></span></td><td>Select the previous definition</td></tr>
+<tr><td><span class="chord"><kbd>TAB</kbd></span>
+<span class="chord"><kbd>C-f</kbd></span>
+<span class="chord"><kbd>&lt;right&gt;</kbd></span></td><td>Select the next cube</td></tr>
+<tr><td><span class="chord"><kbd>S-TAB</kbd></span>
+<span class="chord"><kbd>C-b</kbd></span>
+<span class="chord"><kbd>&lt;left&gt;</kbd></span></td><td>Select the previous cube</td></tr>
+<tr><td><span class="chord"><kbd>M-&lt;</kbd></span></td><td>Select the first definition</td></tr>
+<tr><td><span class="chord"><kbd>M-&gt;</kbd></span></td><td>Select the last definition</td></tr>
+<tr><td><span class="chord"><kbd>RET</kbd></span>
+<span class="chord"><kbd>M-.</kbd></span></td><td>Open the selection: a cube here, a definition in Emacs</td></tr>
+<tr><td><span class="chord"><kbd>C-s</kbd></span></td><td>Search for a name in this project</td></tr>
+<tr><td><span class="chord"><kbd>C-r</kbd></span></td><td>Search backward for a name in this project</td></tr>
+<tr><td><span class="chord"><kbd>+</kbd></span>
+<span class="chord"><kbd>=</kbd></span></td><td>Show the syntax tree of the selected definition</td></tr>
+<tr><td><span class="chord"><kbd>-</kbd></span></td><td>Hide the syntax tree of the selected definition</td></tr>
+</table>
+<h2>Profiling</h2>
+<table>
+<tr><td><span class="chord"><kbd>C-c</kbd> <kbd>p</kbd></span></td><td>Profile: run this project and show CPU time on the lines</td></tr>
+<tr><td><span class="chord"><kbd>q</kbd></span></td><td>Stop profiling, or hide the timings</td></tr>
+<tr><td><span class="chord"><kbd>C-c</kbd> <kbd>r</kbd></span></td><td>Show the CPU time of the last few seconds, or all of it</td></tr>
+<tr><td><span class="chord"><kbd>C-c</kbd> <kbd>z</kbd></span></td><td>Count CPU time from zero again, without stopping the program</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>C-s</kbd></span></td><td>Save the timings</td></tr>
+<tr><td><span class="chord"><kbd>C-c</kbd> <kbd>o</kbd></span></td><td>Open saved timings, with their project</td></tr>
+</table>
+<h2>The view and everything else</h2>
+<table>
+<tr><td><span class="chord"><kbd>C-v</kbd></span>
+<span class="chord"><kbd>C-x</kbd> <kbd>C-+</kbd></span>
+<span class="chord"><kbd>C-x</kbd> <kbd>C-=</kbd></span>
+<span class="chord"><kbd>&lt;next&gt;</kbd></span></td><td>Move closer</td></tr>
+<tr><td><span class="chord"><kbd>M-v</kbd></span>
+<span class="chord"><kbd>C-x</kbd> <kbd>C--</kbd></span>
+<span class="chord"><kbd>&lt;prior&gt;</kbd></span></td><td>Move away</td></tr>
+<tr><td><span class="chord"><kbd>C-l</kbd></span>
+<span class="chord"><kbd>C-x</kbd> <kbd>C-0</kbd></span></td><td>Fit the whole project in the window</td></tr>
+<tr><td><span class="chord"><kbd>SPC</kbd></span></td><td>Freeze or resume the layout</td></tr>
+<tr><td><span class="chord"><kbd>C-h</kbd> <kbd>b</kbd></span>
+<span class="chord"><kbd>C-h</kbd> <kbd>?</kbd></span>
+<span class="chord"><kbd>C-h</kbd> <kbd>m</kbd></span>
+<span class="chord"><kbd>?</kbd></span>
+<span class="chord"><kbd>&lt;f1&gt;</kbd></span></td><td>Show or hide the list of keys in the window</td></tr>
+<tr><td><span class="chord"><kbd>M-x</kbd></span></td><td>Run a command by name</td></tr>
+<tr><td><span class="chord"><kbd>C-g</kbd></span>
+<span class="chord"><kbd>ESC</kbd> <kbd>ESC</kbd> <kbd>ESC</kbd></span></td><td>Cancel a prompt, a load or the selection, or stop profiling</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>C-c</kbd></span></td><td>Leave the viewer</td></tr>
+<tr><td><span class="chord"><kbd>C-h</kbd> <kbd>r</kbd></span>
+<span class="chord"><kbd>C-h</kbd> <kbd>i</kbd></span></td><td>Open the help page with all the keys in a web browser</td></tr>
+</table>
+<h2>Typing a name at the bottom of the window</h2>
+<table>
+<tr><td><span class="chord"><kbd>RET</kbd></span></td><td>Accept</td></tr>
+<tr><td><span class="chord"><kbd>TAB</kbd></span></td><td>Complete as far as possible</td></tr>
+<tr><td><span class="chord"><kbd>C-n</kbd></span>
+<span class="chord"><kbd>&lt;down&gt;</kbd></span></td><td>Next match</td></tr>
+<tr><td><span class="chord"><kbd>C-p</kbd></span>
+<span class="chord"><kbd>&lt;up&gt;</kbd></span></td><td>Previous match</td></tr>
+<tr><td><span class="chord"><kbd>C-v</kbd></span>
+<span class="chord"><kbd>M-v</kbd></span></td><td>Ten matches down, up</td></tr>
+<tr><td><span class="chord"><kbd>C-a</kbd></span>
+<span class="chord"><kbd>C-e</kbd></span></td><td>To the start, end of the text</td></tr>
+<tr><td><span class="chord"><kbd>C-f</kbd></span>
+<span class="chord"><kbd>C-b</kbd></span></td><td>A character forward, back</td></tr>
+<tr><td><span class="chord"><kbd>C-d</kbd></span>
+<span class="chord"><kbd>DEL</kbd></span></td><td>Delete the next, previous character</td></tr>
+<tr><td><span class="chord"><kbd>M-DEL</kbd></span>
+<span class="chord"><kbd>C-w</kbd></span></td><td>Delete the previous word</td></tr>
+<tr><td><span class="chord"><kbd>C-k</kbd></span>
+<span class="chord"><kbd>C-u</kbd></span></td><td>Delete to the end, start</td></tr>
+<tr><td><span class="chord"><kbd>C-y</kbd></span></td><td>Paste</td></tr>
+<tr><td><span class="chord"><kbd>C-s</kbd></span>
+<span class="chord"><kbd>C-r</kbd></span></td><td>While searching: next, previous match</td></tr>
+<tr><td><span class="chord"><kbd>C-g</kbd></span></td><td>Cancel</td></tr>
+</table>
+<h2>Mouse</h2>
+<table>
+<tr><td><span class="chord"><kbd>click</kbd></span></td><td>Open a definition in Emacs, or a cube here. While timings are shown, the first click on a definition shows the time beneath it, and the second opens Emacs</td></tr>
+<tr><td><span class="chord"><kbd>right click</kbd></span></td><td>Select without opening</td></tr>
+<tr><td><span class="chord"><kbd>drag</kbd></span></td><td>Rotate</td></tr>
+<tr><td><span class="chord"><kbd>right drag</kbd></span></td><td>Move the view</td></tr>
+<tr><td><span class="chord"><kbd>wheel</kbd></span></td><td>Zoom, moving toward what is under the pointer</td></tr>
+</table>
+</body>
+</html>

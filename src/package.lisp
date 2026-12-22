@@ -1,4 +1,4 @@
 (defpackage :ast-graph
   (:use :cl)
   (:export :view :visualize-file :main
-           :*emacs-command*))
+           :*emacs-command* :*browser-command*))

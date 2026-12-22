@@ -2,11 +2,13 @@
 
 ;;; Emacs-style keys: commands, chords, and the minibuffer.
 
-(defstruct command name keys documentation function)
+(defstruct command name keys documentation function group)
 
 (defvar *commands* '() "Every COMMAND, in the order they are defined.")
 (defvar *keymap* (make-hash-table :test 'equal)
   "Key sequences such as \"C-x C-f\" -> COMMAND.")
+
+(defvar *command-group* nil "The heading for the commands that are defined next.")
 
 (defmacro defcommand (name keys (app) documentation &body body)
   "Define a command that takes the APP, run by any of KEYS or by M-x."
@@ -16,7 +18,8 @@
 
 (defun register-command (name keys documentation)
   (let ((command (make-command :name (string-downcase name) :keys keys
-                               :documentation documentation :function name)))
+                               :documentation documentation :function name
+                               :group *command-group*)))
     (setf *commands* (append (remove (command-name command) *commands*
                                      :key #'command-name :test #'string=)
                              (list command)))
@@ -226,6 +229,8 @@
 
 ;;; Commands: moving between packages
 
+(setf *command-group* "Moving between projects")
+
 (defun system-names (app)
   (when (eq :unknown (app-system-names app))
     (setf (app-system-names app) (installed-system-names)))
@@ -285,6 +290,8 @@
   (refresh app))
 
 ;;; Commands: moving within a package
+
+(setf *command-group* "Moving within a project")
 
 (defun step-selection (app step test)
   "Select the next node after the current one that passes TEST, going around."
@@ -396,6 +403,8 @@
 
 ;;; Commands: profiling
 
+(setf *command-group* "Profiling")
+
 (defcommand profile-package ("C-c p") (app)
   "Profile: run this project and show CPU time on the lines"
   (let ((visit (current-visit app)))
@@ -461,6 +470,8 @@
 
 ;;; Commands: the view
 
+(setf *command-group* "The view and everything else")
+
 (defun zoom (app factor)
   (setf (app-auto-fit app) nil
         (app-distance app) (max 0.5 (min 900.0 (* factor (app-distance app))))))
@@ -483,7 +494,7 @@
   (say app (if (app-paused app) "Layout paused" "Layout running")))
 
 (defcommand describe-bindings ("C-h b" "C-h ?" "C-h m" "?" "<f1>") (app)
-  "Show or hide this list of keys"
+  "Show or hide the list of keys in the window"
   (setf (app-help-p app) (not (app-help-p app))))
 
 (defcommand execute-command ("M-x") (app)
@@ -499,7 +510,7 @@
                                                     #'string<))))
 
 (defcommand keyboard-quit ("C-g" "ESC ESC ESC") (app)
-  "Cancel a chord, a prompt, a load or the selection, or else stop profiling"
+  "Cancel a prompt, a load or the selection, or stop profiling"
   (let ((busy (or (app-prefix app) (app-minibuffer app) (app-help-p app) (app-loading app)
                   (selected app))))
     (setf (app-prefix app) '()

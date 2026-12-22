@@ -387,3 +387,24 @@
       (with-open-file (out file :direction :output :if-exists :supersede)
         (write-string "(1 2 #.(error \"evaluated\"))" out))
       (signals error (ast-graph::read-saved-profile file)))))
+
+(test help-page
+  (let ((page (ast-graph::help-page)))
+    (is (string= page (uiop:read-file-string ast-graph::*help-file* :external-format :utf-8))
+        "help.html is out of date. Run (ast-graph::write-help-file)")
+    (dolist (command ast-graph::*commands*)
+      (is (search (ast-graph::escape-html (ast-graph::command-documentation command)) page)))
+    (is (search "<kbd>C-x</kbd> <kbd>&lt;left&gt;</kbd>" page))
+    (is (null (search "<left>" page)))))
+
+(test help-chord-opens-the-page
+  (let ((app (make-app)) (original #'ast-graph::run-outside) (command nil))
+    (unwind-protect
+         (progn (setf (fdefinition 'ast-graph::run-outside)
+                      (lambda (name words report) (declare (ignore name report))
+                        (setf command words)))
+                (press app "C-h" "r"))
+      (setf (fdefinition 'ast-graph::run-outside) original))
+    (is (uiop:string-suffix-p (first (last command)) "help.html"))
+    (press app "C-h" "b")
+    (is-true (ast-graph::app-help-p app) "The list in the window is still there")))

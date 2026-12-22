@@ -15,23 +15,26 @@ The environment variable CLOUD_VIEW_EMACS, split at spaces, takes its place.")
             (list (format nil "+~D:~D" line column)
                   (uiop:native-namestring file)))))
 
-(defun open-in-emacs (file line column report)
-  "Open FILE in a new Emacs frame without waiting for it.
+(defun run-outside (name command report)
+  "Run COMMAND, which opens NAME, without waiting for it.
 Calls REPORT, from another thread, with a message if that fails."
-  (let ((command (emacs-command file line column)))
-    (bt:make-thread
-     (lambda ()
-       (handler-case
-           (multiple-value-bind (output error-output code)
-               (uiop:run-program command :ignore-error-status t :output nil
-                                         :error-output '(:string :stripped t))
-             (declare (ignore output))
-             (unless (eql code 0)
-               (funcall report (format nil "Emacs did not open: ~A"
-                                       (clip (substitute #\Space #\Newline error-output) 110)))))
-         (error (condition)
-           (funcall report (format nil "Could not run ~A: ~A" (first command)
-                                   (clip (substitute #\Space #\Newline
-                                                     (princ-to-string condition))
-                                         90))))))
-     :name "cloud-view emacs")))
+  (bt:make-thread
+   (lambda ()
+     (handler-case
+         (multiple-value-bind (output error-output code)
+             (uiop:run-program command :ignore-error-status t :output nil
+                                       :error-output '(:string :stripped t))
+           (declare (ignore output))
+           (unless (eql code 0)
+             (funcall report (format nil "~A did not open: ~A" name
+                                     (clip (substitute #\Space #\Newline error-output) 110)))))
+       (error (condition)
+         (funcall report (format nil "Could not run ~A: ~A" (first command)
+                                 (clip (substitute #\Space #\Newline
+                                                   (princ-to-string condition))
+                                       90))))))
+   :name (format nil "cloud-view ~A" name)))
+
+(defun open-in-emacs (file line column report)
+  "Open FILE in a new Emacs frame. Calls REPORT with a message if that fails."
+  (run-outside "Emacs" (emacs-command file line column) report))
