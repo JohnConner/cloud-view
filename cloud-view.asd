@@ -9,6 +9,7 @@
   :serial t
   :components ((:file "package")
                (:file "reader")
+               (:file "system")
                (:file "project")
                (:file "graph")
                (:file "emacs")

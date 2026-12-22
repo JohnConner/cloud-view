@@ -55,70 +55,6 @@
 
 ;;; Finding systems
 
-(defun find-system-quietly (name)
-  "The ASDF system called NAME, or NIL if it is missing or its .asd is broken."
-  (let ((*standard-output* (make-broadcast-stream))
-        (*error-output* (make-broadcast-stream)))
-    (handler-case (handler-bind ((warning #'muffle-warning))
-                    (asdf:find-system name nil))
-      (error () nil))))
-
-(defun system-files (system)
-  (let ((files '()))
-    (labels ((walk (component)
-               (when (applies-p component)
-                 (typecase component
-                   (asdf:cl-source-file
-                    (let ((path (asdf:component-pathname component)))
-                      (when (and path (probe-file path))
-                        (push path files))))
-                   (asdf:parent-component
-                    (mapc #'walk (asdf:component-children component))))))
-             (applies-p (component)
-               (let ((feature (asdf::component-if-feature component)))
-                 (or (null feature) (uiop:featurep feature)))))
-      (walk system))
-    (nreverse files)))
-
-(defun needed-system (specification)
-  "The system name in a :DEPENDS-ON entry, or NIL if it doesn't apply here."
-  (cond ((null specification) nil)
-        ((atom specification) (string-downcase specification))
-        ((eq (first specification) :feature)
-         (and (uiop:featurep (second specification))
-              (needed-system (third specification))))
-        ((member (first specification) '(:version :require))
-         (needed-system (second specification)))))
-
-(defun system-dependencies (system)
-  (remove-duplicates
-   (remove nil (mapcar #'needed-system
-                       (append (asdf:system-defsystem-depends-on system)
-                               (asdf:system-depends-on system))))
-   :test #'string= :from-end t))
-
-(defun split-dependencies (system)
-  "The files of SYSTEM and the other systems it needs.
-Systems that share its primary name, as in package-inferred projects, are part
-of the project and not dependencies."
-  (let ((primary (asdf:primary-system-name system))
-        (seen (list (asdf:component-name system)))
-        (files (system-files system))
-        (outside '()))
-    (labels ((visit (names)
-               (dolist (name names)
-                 (unless (member name seen :test #'string=)
-                   (push name seen)
-                   (let ((inside (and (string= primary (asdf:primary-system-name name))
-                                      (find-system-quietly name))))
-                     (cond (inside
-                            (visit (system-dependencies inside))
-                            (setf files (append files (system-files inside))))
-                           (t (push name outside))))))))
-      (visit (system-dependencies system)))
-    (values (remove-duplicates files :test #'equal :from-end t)
-            (nreverse outside))))
-
 (defun installed-system-names ()
   "Every system name we can find on this machine, for completion."
   (let ((names (and (sbcl-source-directory) (list "sbcl"))))
@@ -380,7 +316,7 @@ of the project and not dependencies."
   "Note the packages defined by the system NAME and by everything it depends on."
   (unless (gethash name *indexed-systems*)
     (setf (gethash name *indexed-systems*) t)
-    (let ((system (find-system-quietly name)))
+    (let ((system (find-system name)))
       (when system
         (dolist (file (system-files system))
           (let ((text (ignore-errors (file-text file))))
@@ -607,7 +543,7 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
     resolver))
 
 (defun system-status (name)
-  (let ((system (find-system-quietly name)))
+  (let ((system (find-system name)))
     (cond ((and (string= name "sbcl") (sbcl-source-directory)) :openable)
           ((and system (split-dependencies system)) :openable)
           ;; A system that only pulls in others is still worth opening.
@@ -677,7 +613,8 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
 
 (defun load-system-project (system)
   (multiple-value-bind (files outside) (split-dependencies system)
-    (let ((name (asdf:component-name system)))
+    (let ((name (system-name system))
+          (*source-features* (append (system-features system) *source-features*)))
       (build-project name name files outside))))
 
 (defun asd-in-directory (directory)
@@ -709,12 +646,12 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
                    (build-project (car (last (pathname-directory path)))
                                   (namestring path) files '())))))
           ((equal (pathname-type path) "asd")
-           (let ((*standard-output* (make-broadcast-stream))
-                 (*error-output* (make-broadcast-stream)))
-             (asdf:load-asd path))
-           (load-system-project
-            (or (find-system-quietly (pathname-name path))
-                (error 'project-not-found :designator (pathname-name path)))))
+           (let ((names (open-asd path)))
+             (load-system-project
+              (or (find-system (or (find (pathname-name path) names :test #'string=)
+                                   (first names)
+                                   ""))
+                  (error 'project-not-found :designator (pathname-name path))))))
           (t (build-project (file-namestring path) (namestring path) (list path) '())))))
 
 (defun path-designator-p (string)
@@ -744,12 +681,12 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
                  (load-path-project path)
                  (error 'project-not-found :designator string))))
           ((string-equal string "sbcl") (load-sbcl-project))
-          ((find-system-quietly (string-downcase string))
-           (load-system-project (find-system-quietly (string-downcase string))))
+          ((find-system (string-downcase string))
+           (load-system-project (find-system (string-downcase string))))
           (t
            (let ((pkg (gethash (string-upcase string) *package-index*)))
              (if (and pkg (pkg-system pkg)
                       (not (string-equal (pkg-system pkg) string))
-                      (find-system-quietly (pkg-system pkg)))
+                      (find-system (pkg-system pkg)))
                  (load-project (pkg-system pkg))
                  (error 'project-not-found :designator string)))))))

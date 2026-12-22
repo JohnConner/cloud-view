@@ -427,7 +427,7 @@ went wrong. It never enters a debugger."
 (defun profile-job (project work place output live)
   "The property list that tells the runner what to do."
   (let ((system (and (not (path-designator-p (project-designator project)))
-                     (find-system-quietly (project-designator project)))))
+                     (find-system (project-designator project)))))
     (append
      (list :output (uiop:native-namestring output)
            :live (uiop:native-namestring live)
@@ -440,18 +440,18 @@ went wrong. It never enters a debugger."
        ((eql :watch) (list :watch t))
        (string (list :expression work)))
      (if system
-         (let ((asd (asdf:system-source-file system))
+         (let ((asd (system-asd system))
                (setup (and (find-package :ql)
                            (probe-file (merge-pathnames
                                         "setup.lisp"
                                         (symbol-value (find-symbol "*QUICKLISP-HOME*" :ql)))))))
-           (list :system (asdf:component-name system)
+           (list :system (system-name system)
                  :asd (and asd (uiop:native-namestring asd))
                  :quicklisp (and setup (uiop:native-namestring setup))
                  :dependencies (nth-value 1 (split-dependencies system))
                  :cache (uiop:native-namestring
                          (merge-pathnames
-                          (format nil "~A/" (substitute #\- #\/ (asdf:component-name system)))
+                          (format nil "~A/" (substitute #\- #\/ (system-name system)))
                           (profile-directory)))))
          (list :files (mapcar #'uiop:native-namestring (project-files project)))))))
 
@@ -459,10 +459,19 @@ went wrong. It never enters a debugger."
   (let ((lines (remove "" (ignore-errors (uiop:read-file-lines file)) :test #'string=)))
     (format nil "~{~A~^ ~}" (last lines 2))))
 
+(defparameter *data-readtable*
+  (let ((table (copy-readtable nil)))
+    (set-macro-character #\# (lambda (stream char)
+                               (declare (ignore stream char))
+                               (error "This file has more than plain data in it."))
+                         t table)
+    table)
+  "Reads lists, strings, numbers and symbols. Without # nothing can be run or made.")
+
 (defun read-result (file)
   (with-open-file (in file :external-format :utf-8)
     (with-standard-io-syntax
-      (let ((*read-eval* nil)) (read in)))))
+      (let ((*read-eval* nil) (*readtable* *data-readtable*)) (read in)))))
 
 (defun run-job (project work place on-start &optional (on-progress #'identity))
   "Profile PROJECT and return the runner's result. WORK is NIL for the test suite,

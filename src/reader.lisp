@@ -89,9 +89,9 @@ Returns its CST and the offset after it, or NIL when there is nothing left."
                                               stream nil nil))))
       (values (and (cst-p form) form) (file-position stream)))))
 
-(defun read-forms (text)
+(defun read-forms (text &optional (note #'identity))
   "All toplevel CSTs in TEXT. Unreadable forms are skipped.
-The second value is the number skipped."
+The second value is the number skipped. Calls NOTE with each one before reading the next."
   (let ((position 0) (forms '()) (skipped 0))
     (loop
       (multiple-value-bind (form next)
@@ -102,7 +102,8 @@ The second value is the number skipped."
                 (if next (values :skip next) (values nil nil)))))
         (cond ((eq form :skip) (setf position next))
               ((null form) (return))
-              (t (push form forms)
+              (t (funcall note form)
+                 (push form forms)
                  (setf position (max next (1+ position)))))))
     (values (nreverse forms) skipped)))
 

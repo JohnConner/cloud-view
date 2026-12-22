@@ -18,7 +18,7 @@
   (asdf:system-relative-pathname "cloud-view" (concatenate 'string "tests/fixtures/" path)))
 
 (defun outer ()
-  (asdf:load-asd (fixture "inner/inner.asd"))
+  (ast-graph::open-asd (fixture "inner/inner.asd"))
   (load-project (uiop:native-namestring (fixture "outer/"))))
 
 (defun definition (project label)
