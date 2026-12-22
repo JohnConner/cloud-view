@@ -1,9 +1,9 @@
 ;;; Loads the viewer. See README.md.
 
-#-quicklisp
-(let ((setup (merge-pathnames "quicklisp/setup.lisp" (user-homedir-pathname))))
-  (when (probe-file setup) (load setup)))
-
 (require :asdf)
 (asdf:load-asd (merge-pathnames "cloud-view.asd" (or *load-truename* *default-pathname-defaults*)))
-(ql:quickload :cloud-view :silent t)
+;; Quicklisp comes from the user's SBCL init file. Without it, ASDF has to find the
+;; libraries.
+(if (find-package :ql)
+    (uiop:symbol-call :ql :quickload :cloud-view :silent t)
+    (asdf:load-system :cloud-view))

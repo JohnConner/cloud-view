@@ -19,7 +19,9 @@
   "The output of git in DIRECTORY. Signals an error if it fails."
   (multiple-value-bind (output error-output code)
       (uiop:run-program (list* "git" "--no-optional-locks" "--no-pager"
-                               "-c" "core.fsmonitor=false" "-c" "core.hooksPath=/dev/null"
+                               "-c" "core.fsmonitor=false" "-c"
+                               (format nil "core.hooksPath=~A"
+                                       (uiop:native-namestring (uiop:null-device-pathname)))
                                "-c" "protocol.allow=never" "-c" "log.showSignature=false"
                                "-C" (uiop:native-namestring directory) arguments)
                         :input (and *git-input* (make-string-input-stream *git-input*))

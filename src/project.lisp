@@ -392,6 +392,7 @@ It may leave with THROW, so call it only where nothing is half done.")
 ;;; The source of SBCL, which has no system. SBCL keeps where it is in the
 ;;; translations of the logical host SYS. Those are always there, but point to the
 ;;; machine that SBCL was built on until someone sets them, so look for the files.
+;;; If they aren't there, look around the places that the running SBCL names.
 
 (defun sbcl-source-pattern ()
   "Where SYS says that the source is, as a string, or NIL when it says nothing."
@@ -404,16 +405,68 @@ It may leave with THROW, so call it only where nothing is half done.")
   (uiop:pathname-parent-directory-pathname
    (uiop:pathname-parent-directory-pathname (uiop:pathname-directory-pathname file))))
 
+(defun sbcl-places ()
+  "Directories around which the source may be: those that the running SBCL and its
+library are in, all above them, and the home directory."
+  (let ((places '()))
+    (dolist (file (list sb-ext:*runtime-pathname* (sb-int:sbcl-homedir-pathname)))
+      (let ((directory (and file (ignore-errors
+                                  (uiop:pathname-directory-pathname (truename file))))))
+        (loop while directory
+              do (pushnew directory places :test #'equal)
+                 (let ((parent (uiop:pathname-parent-directory-pathname directory)))
+                   (setf directory (and (not (equal parent directory)) parent))))))
+    (nreverse (adjoin (user-homedir-pathname) places :test #'equal))))
+
+(defun source-of-this-sbcl-p (directory)
+  "Whether DIRECTORY has the source of SBCL, and not that of another version if it says."
+  (flet ((file (name) (ignore-errors (probe-file (merge-pathnames name directory)))))
+    (and (file "src/code/list.lisp")
+         (let ((version (file "version.lisp-expr")))
+           (or (null version)
+               (let ((text (uiop:read-file-string version))
+                     (this (lisp-implementation-version)))
+                 (loop for number in (list this (version-number this))
+                       thereis (search (format nil "\"~A\"" number) text))))))))
+
+(defun version-number (version)
+  "VERSION without what a distribution has added, as in 2.2.9.debian."
+  (string-right-trim "." (subseq version 0 (position-if-not (lambda (char)
+                                                              (or (digit-char-p char)
+                                                                  (char= char #\.)))
+                                                            version))))
+
+(defun look-for-sbcl-source (places)
+  "The source of the running SBCL in or near one of PLACES, or NIL."
+  (let ((names (list "" (format nil "sbcl-~A/" (version-number (lisp-implementation-version)))
+                     "sbcl/" "sbcl-source/")))
+    (dolist (place places)
+      (dolist (between '("" "src/" "share/"))
+        (dolist (name names)
+          (let ((directory (merge-pathnames (concatenate 'string between name) place)))
+            (when (source-of-this-sbcl-p directory)
+              (return-from look-for-sbcl-source (truename directory)))))))))
+
+(defvar *found-sbcl-source* :unknown
+  "What LOOK-FOR-SBCL-SOURCE has found, because this is asked for every cube.")
+
 (defun sbcl-source-directory ()
-  "The top directory of the SBCL source that SYS leads to, or NIL if it isn't there."
+  "The top directory of the SBCL source, or NIL if it isn't there."
   (let ((file (ignore-errors (probe-file "SYS:SRC;CODE;LIST.LISP"))))
-    (and file (three-up file))))
+    (cond (file (three-up file))
+          ((eq *found-sbcl-source* :unknown)
+           (setf *found-sbcl-source* (look-for-sbcl-source (sbcl-places))))
+          (t *found-sbcl-source*))))
 
 (defun sbcl-source-advice ()
   (format nil "~:[SYS has no translations~;~:*No SBCL source in ~A~]. ~
-               Put (sb-ext:set-sbcl-source-location \"/path/to/sbcl/\") in ~~/.sbclrc"
+               Put (sb-ext:set-sbcl-source-location DIRECTORY) in ~A"
           (let ((pattern (sbcl-source-pattern)))
-            (and pattern (clip pattern 60)))))
+            (and pattern (clip pattern 60)))
+          ;; There is none when SBCL was started without an init file.
+          (let ((init-file (and sb-ext:*userinit-pathname-function*
+                                (funcall sb-ext:*userinit-pathname-function*))))
+            (if init-file (uiop:native-namestring init-file) "your SBCL init file"))))
 
 (defun sbcl-features ()
   "Features that SBCL was built with but keeps out of *FEATURES*."
@@ -944,6 +997,10 @@ its files, and a function that calls another one with the features they are read
       (and (find #\/ string) (null (find-system (string-downcase string))))
       (uiop:string-suffix-p string ".lisp") (uiop:string-suffix-p string ".asd")))
 
+(defun starting-directory ()
+  "Where relative paths start: the directory that SBCL says it is in."
+  (merge-pathnames *default-pathname-defaults* (uiop:getcwd)))
+
 (defun expand-path (string)
   "STRING as an absolute path, with a leading ~ meaning the home directory."
   (uiop:native-namestring
@@ -954,7 +1011,7 @@ its files, and a function that calls another one with the features they are read
             (concatenate 'string (uiop:native-namestring (user-homedir-pathname))
                          (subseq string 2)))
            (t string)))
-    (uiop:getcwd))))
+    (starting-directory))))
 
 (defun load-project (designator)
   "Read the project DESIGNATOR names: an ASDF system, a path, or a package."

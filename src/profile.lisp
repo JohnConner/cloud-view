@@ -710,11 +710,25 @@ may say not to run the project under the user's own account."
     (when (or settings (probe-file (settings-file project)))
       (write-settings project settings))))
 
+(defun open-to-others-p (directory)
+  "Whether other accounts can pass through DIRECTORY and all above it, and can't take
+away what is in them."
+  (loop for path = (truename directory) then (uiop:pathname-parent-directory-pathname path)
+        for stat = (sb-posix:stat (uiop:native-namestring path))
+        for mode = (sb-posix:stat-mode stat)
+        always (and (logtest #o001 mode)
+                    (or (not (logtest #o002 mode)) (logtest #o1000 mode)))
+        until (equal path (uiop:pathname-parent-directory-pathname path))))
+
 (defun shared-directory ()
   "A new directory where another account can find a file if it knows its name, but not
-see what there is."
-  (let ((path (format nil "/tmp/cloud-view-~36R/" (random (expt 36 20)
-                                                          (make-random-state t)))))
+see what there is. It is in the directory for temporary files that TMPDIR names."
+  (let* ((parent (uiop:temporary-directory))
+         (path (format nil "~Acloud-view-~36R/" (uiop:native-namestring parent)
+                       (random (expt 36 20) (make-random-state t)))))
+    (unless (open-to-others-p parent)
+      (error "Another account can't get to ~A. Start the viewer with TMPDIR set to a ~
+              directory that it can get to" (uiop:native-namestring parent)))
     (sb-posix:mkdir path #o700) ; signals an error if it exists
     (sb-posix:chmod path #o711)
     (uiop:parse-native-namestring path)))

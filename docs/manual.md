@@ -1,7 +1,8 @@
 # Cloud View manual
 
 How each part of the viewer behaves, in detail. The [README](../README.md) has an
-overview, the setup and the table of keys.
+overview, the setup and the table of keys, and says where the data and cache directories
+[are](../README.md#directories).
 
 ## Contents
 
@@ -67,7 +68,7 @@ What is new in the source since then goes next to its file, and new cubes go to 
 In the views that show only a part, like `f` and `a`, things can be moved too, but that
 lasts only as long as the view.
 
-The places are kept in `~/.local/share/cloud-view/layouts/`, never in your projects, and
+The places are kept in `layouts` in the viewer's data directory, never in your projects, and
 are written when you let go of something and when the viewer closes.
 
 ## Reading the source
@@ -169,7 +170,7 @@ changes the note, and `x` removes the bookmark. Bookmarked definitions have a `*
 their name, and the note is in the box beside the mouse and in the popup of `v`. `j`
 lists the bookmarks of all projects, those of this one first. Type a part of a name or
 a note, and it opens the project there. A bookmark stays with its definition when that
-moves. Bookmarks are in `~/.local/share/cloud-view/bookmarks.sexp`, not in the project.
+moves. Bookmarks are in `bookmarks.sexp` in the viewer's data directory, not in the project.
 
 ## Searching many projects
 
@@ -183,7 +184,7 @@ the libraries that Quicklisp has downloaded, and other systems that ASDF finds. 
 part of a name to find one, and press `RET` or click to add or remove it. You can also
 type or paste (`C-y`) several names or paths, with spaces, commas or line breaks between
 them. `M-a` adds all rows shown, so `local M-a` adds all your local projects, and `M-d`
-removes them. The list is in `~/.local/share/cloud-view/search-list.sexp`.
+removes them. The list is in `search-list.sexp` in the viewer's data directory.
 
 ## Profiling
 
@@ -218,7 +219,7 @@ then hides them. While timings are shown:
   run has ended, it clears the timings.
 - `C-x C-s` saves the timings and `C-c o` opens saved ones, with their project.
   What is saved is all the time since the start or the last `C-c z`. A name goes
-  to `~/.local/share/cloud-view/`, and a path with a `/` goes where it says. Saved
+  to the viewer's data directory, and a path with a `/` goes where it says. Saved
   timings are shown on the source as it is now, so definitions that have been
   renamed or removed since then are left out.
 - `C-c c` compares the timings with earlier ones, to see if a change helped. Choose
@@ -247,7 +248,7 @@ reach your Emacs (`M-x server-start`). For any other, evaluate this in it first:
 
 Profiling there loads the project again, compiled with debug information, so
 `defparameter`s go back to their initial values. Its test suite runs there too.
-Compiled files go to `~/.cache/cloud-view`, apart from the usual ones.
+Compiled files go to the viewer's cache directory, apart from the usual ones.
 
 Times come from sampling every 2 ms, so quick runs show little. Sampling pauses
 for a moment at each update. Functions that the compiler inlined count as part of
@@ -335,5 +336,5 @@ changes. The notice is careful, so often the check finds no differences.
 `i` saves what is on screen as a PNG file, for documentation for example. The toolbar,
 other buttons and the line at the bottom are left out. Labels, legends, marks,
 timings and open popups are in it, and the size is that of the window. The suggested
-name is one that is free, in `~/Pictures` if there is such a directory. A file that
+name is one that is free, in your desktop's directory for pictures if it has one. A file that
 exists is never written over.

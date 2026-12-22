@@ -17,6 +17,10 @@
 (defun fixture (path)
   (asdf:system-relative-pathname "cloud-view" (concatenate 'string "tests/fixtures/" path)))
 
+(defun nowhere (&optional (name ""))
+  "NAME in a directory that doesn't exist, as a string."
+  (concatenate 'string (uiop:native-namestring (fixture "no such directory/")) name))
+
 (defun outer ()
   (ast-graph::open-asd (fixture "inner/inner.asd"))
   (load-project (uiop:native-namestring (fixture "outer/"))))
@@ -199,8 +203,8 @@
     (is (null (app-minibuffer app)))))
 
 (test emacs-arguments
-  (is (equal '("+12:3" "/tmp/a b.lisp")
-             (last (emacs-command #p"/tmp/a b.lisp" 12 3) 2))))
+  (is (equal (list "+12:3" (nowhere "a b.lisp"))
+             (last (emacs-command (uiop:parse-native-namestring (nowhere "a b.lisp")) 12 3) 2))))
 
 ;;; Profiling
 
@@ -434,8 +438,9 @@
 ;;; The source of SBCL
 
 (defun call-with-sys (directory function)
-  "Call FUNCTION while the logical host SYS says that SBCL's source is in DIRECTORY."
-  (let ((before (logical-pathname-translations "SYS")))
+  "Call FUNCTION while the logical host SYS says that SBCL's source is in DIRECTORY, and
+none has been found elsewhere."
+  (let ((before (logical-pathname-translations "SYS")) (ast-graph::*found-sbcl-source* nil))
     (unwind-protect
          (progn
            (setf (logical-pathname-translations "SYS")
@@ -468,10 +473,11 @@
 
 (test sbcl-without-source
   (call-with-sys
-   #p"/no/such/sbcl/"
+   (pathname (nowhere))
    (lambda ()
      (is (eq :builtin (ast-graph::system-status "sbcl")))
-     (is (search "/no/such/sbcl/" (ast-graph::sbcl-source-advice)))
+     (is (uiop:string-prefix-p (format nil "No SBCL source in ~A" (subseq (nowhere) 0 20))
+                               (ast-graph::sbcl-source-advice)))
      (signals error (load-project "sbcl"))
      (let* ((app (app-at (outer)))
             (cube (ast-graph::make-node
@@ -479,6 +485,77 @@
                    :dependency (ast-graph::make-dependency :name "sbcl" :status :builtin))))
        (ast-graph::open-cube app cube)
        (is (search "set-sbcl-source-location" (app-message app)))))))
+
+(test looking-for-the-source-of-sbcl
+  (is (string= "2.2.9" (ast-graph::version-number "2.2.9.debian")))
+  (is (string= "2.6.11" (ast-graph::version-number "2.6.11")))
+  (is (null (ast-graph::look-for-sbcl-source (list (pathname (nowhere))))))
+  ;; By its name, and then as a place itself.
+  (is (equal (fixture "sbcl/") (ast-graph::look-for-sbcl-source (list (fixture "")))))
+  (is (equal (fixture "sbcl/") (ast-graph::look-for-sbcl-source (list (fixture "sbcl/")))))
+  (is (member (user-homedir-pathname) (ast-graph::sbcl-places) :test #'equal))
+  (is (member (uiop:pathname-directory-pathname (truename sb-ext:*runtime-pathname*))
+              (ast-graph::sbcl-places) :test #'equal))
+  (uiop:with-temporary-file (:pathname temporary)
+    (let ((source (uiop:ensure-directory-pathname
+                   (format nil "~A-source" (uiop:native-namestring temporary)))))
+      (flet ((write-file (name text)
+               (let ((file (merge-pathnames name source)))
+                 (ensure-directories-exist file)
+                 (with-open-file (out file :direction :output :if-exists :supersede)
+                   (write-string text out)))))
+        (unwind-protect
+             (progn
+               (write-file "src/sbcl/src/code/list.lisp" "")
+               (is-true (ast-graph::look-for-sbcl-source (list source)))
+               (write-file "src/sbcl/version.lisp-expr" "\"0.0.1\"")
+               (is (null (ast-graph::look-for-sbcl-source (list source))))
+               (write-file "src/sbcl/version.lisp-expr"
+                           (format nil "~S" (lisp-implementation-version)))
+               (is-true (ast-graph::look-for-sbcl-source (list source)))
+               ;; What was found opens, while SYS leads nowhere.
+               (call-with-sys (pathname (nowhere))
+                              (lambda ()
+                                (setf ast-graph::*found-sbcl-source* (fixture "sbcl/"))
+                                (is (eq :openable (ast-graph::system-status "sbcl")))
+                                (is (string= "sbcl" (project-name (load-project "sbcl")))))))
+          (uiop:delete-directory-tree source :validate t))))))
+
+(test directories-come-from-the-environment
+  ;; Relative paths start where SBCL says it is.
+  (let ((*default-pathname-defaults* (fixture "")))
+    (is (string= (uiop:native-namestring (fixture "inner/inner.asd"))
+                 (ast-graph::expand-path "inner/inner.asd"))))
+  (is (string= (concatenate 'string (uiop:native-namestring (user-homedir-pathname)) "a")
+               (ast-graph::expand-path "~/a")))
+  ;; Where the desktop keeps pictures.
+  (uiop:with-temporary-file (:pathname file :stream out)
+    (format out "# A comment~%XDG_MUSIC_DIR=\"$HOME/Music\"~%XDG_PICTURES_DIR=\"$HOME/My art\"~%")
+    :close-stream
+    (is (equal (merge-pathnames "My art/" (user-homedir-pathname))
+               (ast-graph::pictures-directory file))))
+  (is (null (ast-graph::pictures-directory (pathname (nowhere)))))
+  ;; Where another account finds the runner.
+  (uiop:with-temporary-file (:pathname temporary)
+    (let ((closed (uiop:ensure-directory-pathname
+                   (format nil "~A-closed" (uiop:native-namestring temporary)))))
+      (sb-posix:mkdir (uiop:native-namestring closed) #o700)
+      (unwind-protect
+           (let ((uiop:*temporary-directory* closed))
+             (is (not (ast-graph::open-to-others-p closed)))
+             (signals error (ast-graph::shared-directory))
+             (is (null (uiop:subdirectories closed))))
+        (uiop:delete-directory-tree closed :validate t))))
+  ;; None is written into the program. These are the usual places at the root.
+  (let ((roots (mapcar (lambda (name) (format nil "/~A/" name))
+                       '("home" "usr" "tmp" "opt" "etc" "var" "root" "path"))))
+    (dolist (file (append (mapcar #'fixture '("../../README.md" "../../docs/manual.md"
+                                              "../../ast-cloud.lisp" "../../cloud-view"
+                                              "../../help.html" "../../emacs/cloud-view.el"))
+                          (uiop:directory-files (fixture "../../src/") "*.lisp")))
+      (let ((text (uiop:read-file-string file)))
+        (is (null (find-if (lambda (root) (search root text)) roots))
+            "~A has a fixed directory" (file-namestring file))))))
 
 ;;; Values of variables
 
@@ -612,7 +689,7 @@ waits for a report that passes a test, and the file whose absence ends the trace
   (flet ((start (package name)
            (eval (read-from-string
                   (ast-graph::remote-call ast-graph::*tracer* "CLOUD-VIEW-TRACER" "START"
-                                          package name nil "/nowhere/a" "/nowhere/b")))))
+                                          package name nil (nowhere "a") (nowhere "b"))))))
     (is (search "not a function" (start "AST-GRAPH/TESTS" "TRACED-MACRO")))
     (is (search "part of Lisp itself" (start "COMMON-LISP" "CAR")))
     (is (search "part of Lisp itself" (start "AST-GRAPH/TESTS" "CAR")))
@@ -622,7 +699,8 @@ waits for a report that passes a test, and the file whose absence ends the trace
 (test tracing-in-the-window
   (let* ((app (app-at (outer))) (graph (ast-graph::visit-graph (first (app-visits app))))
          (tracing (ast-graph::make-tracing :label "run" :place 4005
-                                           :report #p"/nowhere/a" :life #p"/nowhere/b"))
+                                           :report (pathname (nowhere "a"))
+                                           :life (pathname (nowhere "b"))))
          (calls (loop for number from 40 downto 1
                       collect (list number 0 "main" :returned '("1" "(a b)") '("2") 0.002 nil))))
     (press app "t")
@@ -716,7 +794,7 @@ waits for a report that passes a test, and the file whose absence ends the trace
         (press app "C-g")
         (signals error (ast-graph::image-file ""))
         (signals error (ast-graph::image-file (uiop:native-namestring taken)))
-        (signals error (ast-graph::image-file "/no/such/directory/a.png"))
+        (signals error (ast-graph::image-file (nowhere "a.png")))
         (let ((file (ast-graph::image-file free)))
           (is (string= "png" (pathname-type file)))
           (is (equalp #(4 5 6 1 2 3) (ast-graph::upside-down #(1 2 3 4 5 6) 1 2)))
@@ -852,8 +930,8 @@ waits for a report that passes a test, and the file whose absence ends the trace
          (is (equal '("*.fasl" "CAST.sexp") (lines)))
          (is (search "sudo -n -H -u nobody --"
                      (format nil "~{~A~^ ~}"
-                             (ast-graph::new-lisp-command #p"/r.lisp" #p"/j.lisp" "nobody"))))
-         (is (not (member "sudo" (ast-graph::new-lisp-command #p"/r.lisp" #p"/j.lisp" nil)
+                             (ast-graph::new-lisp-command #p"r.lisp" #p"j.lisp" "nobody"))))
+         (is (not (member "sudo" (ast-graph::new-lisp-command #p"r.lisp" #p"j.lisp" nil)
                           :test #'string=)))
          ;; Never the user's own account when the file is odd.
          (dolist (text '("(:profile-user \"root\")" "(:profile-user \"-u root\")"
@@ -994,7 +1072,7 @@ waits for a report that passes a test, and the file whose absence ends the trace
          (progn
            (dolist (answer (list nil 7 "x" '(:systems 5) '(:features (1) :systems ())
                                  '(:features () :systems ((:name "inner")))
-                                 `(:features () :systems ((:name "inner" :asd "/no/such.asd"
+                                 `(:features () :systems ((:name "inner" :asd ,(nowhere "a.asd")
                                                            :files () :dependencies ())))
                                  `(:features () :systems ((:name "inner" :asd ,asd :files (1)
                                                            :dependencies ())))
@@ -1238,7 +1316,8 @@ waits for a report that passes a test, and the file whose absence ends the trace
 (test requests-are-data
   (flet ((request (line) (handler-case (multiple-value-list (ast-graph::parse-request line))
                            (error () :refused))))
-    (is (equal '(12 "run" "/a b/c.lisp") (request (format nil "12~Arun~A/a b/c.lisp" #\Tab #\Tab))))
+    (is (equal (list 12 "run" (nowhere "c.lisp"))
+               (request (format nil "12~Arun~A~A" #\Tab #\Tab (nowhere "c.lisp")))))
     (is (equal '(1 nil "/c") (request (format nil "1~A~A/c" #\Tab #\Tab))))
     (dolist (line (list "" "(quit)" (format nil "x~Aa~A/c" #\Tab #\Tab)
                         (format nil "1~Aa~Ac.lisp" #\Tab #\Tab)
@@ -1287,7 +1366,7 @@ waits for a report that passes a test, and the file whose absence ends the trace
                (press app "f")
                (is (string= "Cloud View shows broken-syntax" (ask 1 "BROKEN-syntax")))
                (is (null (ast-graph::visit-circle (first (app-visits app)))))
-               (is (search "no file" (ask 1 "x" "/no/such.lisp")))
+               (is (search "no file" (ask 1 "x" (nowhere "a.lisp"))))
                (is (string= "That is not a request" (ask-viewer app path (format nil "(quit)~%"))))
                (is (search "too long" (ask 1 (make-string 9000 :initial-element #\a)))))
           (ast-graph::stop-listener listener)
@@ -1425,7 +1504,7 @@ waits for a report that passes a test, and the file whose absence ends the trace
            (is (wait-until app (lambda () (null (ast-graph::app-loading app)))))
            (is (equal '("new" "edited") (marked app)))
            (press app "d")
-           (compare "--output=/tmp/x")
+           (compare "--output=x")
            (is (search "There is no commit" (app-message app))))))))
   (call-with-source
    (lambda (project)

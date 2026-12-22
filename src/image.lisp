@@ -2,9 +2,26 @@
 
 ;;; Saving the view as a PNG file.
 
+(defun pictures-directory (file)
+  "The directory for pictures that the desktop has noted in FILE, or NIL. The line is
+XDG_PICTURES_DIR=\"$HOME/...\", or has an absolute path."
+  (dolist (line (and (uiop:file-exists-p file) (uiop:read-file-lines file)))
+    (let ((start "XDG_PICTURES_DIR=\"") (home "$HOME/") (line (string-trim " " line)))
+      (when (uiop:string-prefix-p start line)
+        (let ((value (string-right-trim "\"" (subseq line (length start)))))
+          (return
+            (cond ((uiop:string-prefix-p home value)
+                   (merge-pathnames (uiop:parse-native-namestring
+                                     (subseq value (length home)) :ensure-directory t)
+                                    (user-homedir-pathname)))
+                  ((uiop:string-prefix-p "/" value)
+                   (uiop:parse-native-namestring value :ensure-directory t)))))))))
+
 (defun image-directory ()
-  (let ((pictures (uiop:subpathname (user-homedir-pathname) "Pictures/")))
-    (if (uiop:directory-exists-p pictures) pictures (user-homedir-pathname))))
+  "Where the desktop keeps pictures, or else the home directory."
+  (let ((pictures (ignore-errors
+                   (pictures-directory (uiop:xdg-config-home "user-dirs.dirs")))))
+    (if (and pictures (uiop:directory-exists-p pictures)) pictures (user-homedir-pathname))))
 
 (defun image-file (text)
   "The file that the user means with TEXT. Signals an error if there is one already."

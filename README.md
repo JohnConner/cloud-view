@@ -11,8 +11,44 @@ picture shows where the time goes, what a change could break, and what the tests
 
 **Developed by Claude**, Anthropic's AI, **with James as the driver**. See [Credits](#credits).
 
+## Assumptions
+
+Cloud View expects this of your computer.
+
+| | Needed | Tried with |
+|---|---|---|
+| System | Linux with a desktop. Other systems are untested | Ubuntu 24.04 and 26.04, x86-64 |
+| Lisp | SBCL with threads, as `sbcl` in your `PATH` | SBCL 2.2.9 on 24.04, 2.6.11 on 26.04 |
+| Lisp libraries | Quicklisp, loaded by your SBCL init file. It downloads the libraries listed in `cloud-view.asd` on the first run | the distribution of 2026-11-29 |
+| Drawing | SDL2 and OpenGL: the packages `libsdl2-2.0-0` and `libgl1`, and a graphics driver | SDL 2.30 and 2.32 |
+| Editing | GNU Emacs 26.1 or later, with `emacsclient` | Emacs 29.3 and 30.2 |
+
+On Ubuntu, this installs what is not Lisp:
+
+    sudo apt install libsdl2-2.0-0 libgl1 emacs git xdg-utils
+
+These settings are assumed too:
+
+- **SBCL init file**: it loads Quicklisp, as `(ql:add-to-init-file)` arranges.
+- **Emacs init file**: it has `(server-start)`, so that definitions open in the Emacs you
+  are using. Without it, a separate Emacs daemon is started.
+- **SLIME or Sly**, connected to an SBCL on the same computer, but only for profiling and
+  looking into the Lisp of your Emacs.
+
+Some features need more, and the rest works without it:
+
+- Marking changes since a commit (`d`) needs `git`.
+- The help page (`C-h r`) needs `xdg-open` and a web browser.
+- Running code under another account (`C-c u`) needs `sudo`, an account and, for the setup
+  below, `setfacl` from the package `acl`.
+- Opening the `sbcl` cube needs the source of your version of SBCL.
+
+No directory is written into the program. It asks the running SBCL and the desktop's
+settings, as [Directories](#directories) explains.
+
 ## Contents
 
+- [Assumptions](#assumptions)
 - [Quick start](#quick-start)
 - [Features](#features)
   - [Moving through code](#moving-through-code)
@@ -31,18 +67,23 @@ The [manual](docs/manual.md) describes each feature in detail.
 
 ## Quick start
 
-You need SBCL, Quicklisp and the SDL2 library (`libsdl2-2.0-0` on Debian and Ubuntu).
-The first run downloads the Lisp libraries.
+With what is listed under [Assumptions](#assumptions) in place, go to the directory of this
+repository. The first run takes longer, because it downloads and compiles the libraries.
 
     ./cloud-view                     # choose a project in the window
     ./cloud-view hunchentoot         # an ASDF system
-    ./cloud-view ~/lisp/my-project   # a directory, .asd file or .lisp file
+    ./cloud-view ../my-project       # a directory, .asd file or .lisp file
 
-or from Lisp:
+or from an SBCL that was started there:
 
-    (asdf:load-asd "/path/to/cloud-view/cloud-view.asd")
+    (asdf:load-asd (truename "cloud-view.asd"))
     (ql:quickload :cloud-view)
     (ast-graph:view "hunchentoot")
+
+To start it from anywhere, put a link to the script in a directory of your `PATH`, for
+example the one that has `sbcl`:
+
+    sudo ln -s "$PWD/cloud-view" "$(dirname "$(command -v sbcl)")/"
 
 Then:
 
@@ -252,27 +293,38 @@ another command, set `ast-graph:*emacs-command*` or the environment variable
 #### From Emacs to the viewer
 
 `emacs/cloud-view.el` has the other direction: with point in a definition, a key
-shows it in the viewer. Put this in your init file, with the path of this repository
-and a key you like:
+shows it in the viewer. Put this in your init file, with a key you like:
 
-    (autoload 'cloud-view-show "/path/to/cloud-view/emacs/cloud-view.el" nil t)
-    (define-key lisp-mode-map (kbd "C-c v") #'cloud-view-show)
+    (let ((program (executable-find "cloud-view")))
+      (when program
+        (autoload 'cloud-view-show
+          (expand-file-name "emacs/cloud-view" (file-name-directory (file-truename program)))
+          nil t)
+        (define-key lisp-mode-map (kbd "C-c v") #'cloud-view-show)))
+
+It finds this repository through the link in your `PATH` from [Quick start](#quick-start).
 
 The viewer opens the project the file belongs to, from the `.asd` files beside or above
 it, and selects the definition. If no viewer is running, Emacs offers to start one.
 With several, the one that was started last gets the request.
 
 Emacs sends only a line number, a name and a file, which the viewer looks up and never
-evaluates. They go through a Unix socket in `~/.cache/cloud-view/viewer/`, a directory
+evaluates. They go through a Unix socket in the viewer's cache directory, in a part of it
 that only your own account can open.
 
 ### The source of SBCL
 
-The viewer looks where the translations of the logical host `SYS` lead. SBCL
-always has some, but they often name the machine it was built on. Put this in
-`~/.sbclrc`, with the directory of the source for the version you run:
+The viewer asks the running SBCL. First it looks where the translations of the logical
+host `SYS` lead. SBCL always has some, but they often name the machine it was built on. If
+there is no source there, it looks around the program and the library of the running SBCL,
+in the directories above them, and in your home directory. In each of those it tries the
+directory itself, `src` and `share`, and in them `sbcl-VERSION`, `sbcl` and `sbcl-source`.
+A source that says it is of another version is not used.
 
-    (sb-ext:set-sbcl-source-location "/path/to/sbcl/")
+If yours is somewhere else, tell SBCL in its init file, with your directory in place of
+`DIRECTORY`:
+
+    (sb-ext:set-sbcl-source-location DIRECTORY)
 
 It shows the files that this kind of machine is built from, more than 15,000
 definitions, and takes 10 to 20 seconds to open the first time.
@@ -289,36 +341,59 @@ The viewer adds `CAST.sexp` to the `.gitignore` of the project's repository. If
 the file can't be read, or the switch to the account fails, nothing is run. A Lisp
 that is running already keeps its own account, whatever this says.
 
-The viewer uses `sudo`, which has to allow it. To make an account called
-`cloudview` on Linux, once, with your own name in place of `YOU`:
+The viewer uses `sudo`, which has to allow it. These commands do that once, for an account
+called `cloudview`. They ask your system where things are, so run them in one shell, from
+the directory of the project that the account should run:
 
-    sudo useradd --create-home --shell /usr/sbin/nologin cloudview
-    echo 'YOU ALL=(cloudview) NOPASSWD: /usr/local/bin/sbcl' | sudo tee /etc/sudoers.d/cloud-view
-    sudo chmod 440 /etc/sudoers.d/cloud-view
+    account=cloudview
+    sbcl=$(sbcl --noinform --no-userinit --non-interactive \
+           --eval '(write-string (sb-ext:native-namestring sb-ext:*runtime-pathname*))')
+    quicklisp=$(sbcl --noinform --non-interactive \
+                --eval '(write-string (sb-ext:native-namestring ql:*quicklisp-home*))')
+    rules=$(sudo sudo -V | sed -n 's/^Sudoers path: //p').d
+
+    sudo useradd --create-home --shell "$(sudo which nologin)" "$account"
+    echo "$(id -un) ALL=($account) NOPASSWD: $sbcl" | sudo tee "$rules/cloud-view"
+    sudo chmod 440 "$rules/cloud-view"
     sudo visudo -c
 
-The path must be the one of the `sbcl` that runs the viewer. Then let the account
-read, but not change, what it needs. `setfacl` is in the package `acl`:
+The rule must name the `sbcl` that runs the viewer, which is what the second line finds.
+Then let the account read, but not change, what it needs:
 
-    setfacl -m u:cloudview:x ~
-    setfacl -R -m u:cloudview:rX ~/quicklisp
-    setfacl -R -m u:cloudview:rX -m d:u:cloudview:rX /path/to/project
+    setfacl -m "u:$account:x" "$HOME"
+    setfacl -R -m "u:$account:rX" "$quicklisp"
+    setfacl -R -m "u:$account:rX" -m "d:u:$account:rX" "$PWD"
 
 The first line lets the account pass through your home directory. It can then read
 any file there that all users may read, if the directories on the way allow it.
 Files that only you may read stay closed. Tests that write files into the project
 fail under this account. It can still use the network.
 
+What the two accounts share for a run is in the directory for temporary files, which
+`TMPDIR` names. If the other account can't get to that, nothing is run, and a message says so.
+
 ### Web browser
 
 `C-h r` opens the help page with `xdg-open` (`open` on a Mac). To use another browser,
 set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSER`.
 
-### Where the viewer keeps its files
+### Directories
 
-Bookmarks, saved timings, layouts and the search list are in `~/.local/share/cloud-view/`,
-and compiled files in `~/.cache/cloud-view/`. Unless you give it a path there, the only things
-it writes in your projects are `CAST.sexp` and its line in `.gitignore`, when you choose an account with `C-c u`.
+| What | Where it comes from |
+|---|---|
+| Where relative paths start | `*default-pathname-defaults*` of the running SBCL, which is the directory you started it in unless your init file changes it |
+| Your home directory | `(user-homedir-pathname)` |
+| SBCL and its source | the running SBCL, see [above](#the-source-of-sbcl) |
+| Quicklisp | `ql:*quicklisp-home*` |
+| The viewer itself | ASDF, or the script's own place |
+| Bookmarks, saved timings, layouts, the search list | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
+| Compiled files, the socket for Emacs | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
+| Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
+| Temporary files | `(uiop:temporary-directory)`, which follows `TMPDIR` |
+
+Evaluate one of the expressions in SBCL to see where that is for you. Unless you give a
+path in one, the only things the viewer writes in your projects are `CAST.sexp` and its
+line in `.gitignore`, when you choose an account with `C-c u`.
 
 ## How it works
 
@@ -348,7 +423,7 @@ Code runs only when you ask for it, and never in the viewer's own Lisp:
 | `t` on a function | `src/tracer.lisp`, which wraps that function until you stop | that Lisp, under its account |
 | opening a project while attached | `src/asdf-facts.lisp`, which looks at systems that are defined already | that Lisp, under its account |
 
-When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc`.
+When it starts, the viewer loads its own code and libraries, and your SBCL init file.
 
 ### The source files
 

@@ -6,10 +6,19 @@
 
 ;; In your init file:
 ;;
-;;   (autoload 'cloud-view-show "/path/to/cloud-view/emacs/cloud-view.el" nil t)
-;;   (define-key lisp-mode-map (kbd "C-c v") #'cloud-view-show)
+;;   (let ((program (executable-find "cloud-view")))
+;;     (when program
+;;       (autoload 'cloud-view-show
+;;         (expand-file-name "emacs/cloud-view" (file-name-directory (file-truename program)))
+;;         nil t)
+;;       (define-key lisp-mode-map (kbd "C-c v") #'cloud-view-show)))
+;;
+;; This finds the repository through a link to its script `cloud-view' in a directory
+;; where Emacs looks for programs.
 
 ;;; Code:
+
+(require 'xdg)
 
 (defgroup cloud-view nil
   "Show Common Lisp code in Cloud View."
@@ -23,8 +32,7 @@
 
 (defun cloud-view--socket ()
   "The file of the socket that the viewer listens on."
-  (expand-file-name "cloud-view/viewer/socket"
-                    (or (getenv "XDG_CACHE_HOME") "~/.cache")))
+  (expand-file-name "cloud-view/viewer/socket" (xdg-cache-home)))
 
 (defun cloud-view--name ()
   "The name that the toplevel form at point defines, or an empty string."
