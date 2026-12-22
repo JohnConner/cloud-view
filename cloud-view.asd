@@ -3,7 +3,8 @@
   :author "James Price"
   :version "0.2.0"
   :depends-on ("sdl2" "cl-opengl" "eclector" "cl-ppcre" "bordeaux-threads"
-               "zpb-ttf" "cl-vectors" "cl-paths-ttf")
+               "zpb-ttf" "cl-vectors" "cl-paths-ttf"
+               "usocket" "babel")
   :pathname "src/"
   :serial t
   :components ((:file "package")
@@ -11,6 +12,8 @@
                (:file "project")
                (:file "graph")
                (:file "emacs")
+               (:file "profile")
+               (:static-file "profile-runner.lisp")
                (:file "font")
                (:file "app")
                (:file "keys")

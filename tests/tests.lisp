@@ -191,3 +191,61 @@
 (test emacs-arguments
   (is (equal '("+12:3" "/tmp/a b.lisp")
              (last (emacs-command #p"/tmp/a b.lisp" 12 3) 2))))
+
+;;; Profiling
+
+(defun edge-share (graph profile from to)
+  (gethash (find-if (lambda (edge) (and (string= from (node-label (edge-from edge)))
+                                        (string= to (node-label (edge-to edge)))))
+                    (graph-edges graph))
+           (ast-graph::profile-edges profile)))
+
+(test samples-land-on-lines
+  (let* ((project (outer)) (graph (build-graph project '()))
+         (edges (length (graph-edges graph)))
+         (profile (ast-graph::apply-samples
+                   graph project
+                   ;; Innermost frame first
+                   '((3 ("COMMON-LISP" "+") ("OUTER" "HELPER") ("OUTER" "RUN") ("SB-IMPL" "EVAL"))
+                     (4 ("INNER" "MEASURE") ("OUTER" "RUN"))
+                     (1 ("OUTER" "HELPER") ("OUTER" "RUN") ("OUTER" "HELPER") ("OUTER" "RUN"))
+                     (2 ("OUTER" "HELPER") ("OUTER" "DRAW" :METHOD "circle" "="))
+                     (90 ("COMMON-LISP" "+") ("ELSEWHERE" "F"))
+                     (50 ("INNER" "MEASURE"))))))
+    (flet ((share (from to) (or (edge-share graph profile from to) 0)))
+      (is (= 10 (ast-graph::profile-samples profile)) "Only this project's time counts")
+      (is (< (abs (- 0.4 (share "run" "helper"))) 0.001) "Recursion counts once")
+      (is (< (abs (- 0.4 (share "run" "inner"))) 0.001))
+      (is (< (abs (- 0.8 (share "main.lisp" "run"))) 0.001))
+      (is (< (abs (- 0.2 (share "draw circle =?" "helper"))) 0.001) "A call the source hides"))
+    (let ((visit (make-visit :project project :graph graph)))
+      (setf (ast-graph::visit-profile visit) profile)
+      (ast-graph::remove-profile visit)
+      (is (= edges (length (graph-edges graph)))))))
+
+(test busier-lines-are-brighter-wider-and-more-opaque
+  (let ((quiet (multiple-value-list (ast-graph::heat-style 0.1)))
+        (busy (multiple-value-list (ast-graph::heat-style 0.9))))
+    (is (every #'< quiet busy))))
+
+(test answers-to-the-profile-prompts
+  (is (eq :new (ast-graph::parse-place "new Lisp")))
+  (is (eq :emacs (ast-graph::parse-place "Lisp in Emacs (SLIME or Sly)")))
+  (is (eql 4005 (ast-graph::parse-place "4005")))
+  (signals error (ast-graph::parse-place "somewhere"))
+  (is (null (ast-graph::parse-work "")))
+  (is (eql 20 (ast-graph::parse-work "20")))
+  (is (string= "(run)" (ast-graph::parse-work "(run)")))
+  (let ((app (app-at (outer))))
+    (press app "C-c" "p" "RET")
+    (is (search "test suite" (ast-graph::minibuffer-prompt (app-minibuffer app))))))
+
+(test profile-in-a-new-lisp
+  (let* ((project (load-project "alexandria"))
+         (result (ast-graph::run-job
+                  project "(median (iota 100))" :new #'identity)))
+    (is (null (getf result :failure)))
+    (let* ((graph (build-graph project '()))
+           (profile (ast-graph::apply-samples graph project (getf result :traces))))
+      (is-true profile)
+      (is (< 0.1 (gethash (node graph "median") (ast-graph::profile-nodes profile)))))))

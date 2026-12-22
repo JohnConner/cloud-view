@@ -58,10 +58,44 @@ the speed, set `ast-graph::*aim-speed*`.
 | `C-s`, `C-r` | search by name |
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
+| `C-c p`, `q` | profile, hide the timings |
 | `C-g` | cancel |
 | `C-x C-c` | quit |
 
 `ESC` works as Meta, as in Emacs, so it does not close the window.
+
+## Profiling
+
+`C-c p` compiles the project on screen with debug information, runs it, and
+shows where the CPU time went on the lines. A line gets brighter, more opaque
+and thicker the more time was spent in that call, including everything called
+from there. The percentages are shares of the time spent in this project and
+what it calls. When something outside the project calls into it, the time is on
+the line between that definition and its file. `q` hides the timings, and `C-g`
+stops a run.
+
+It asks two questions, and `RET` twice takes the defaults:
+
+1. Where to run. The default is a new Lisp, started for the purpose. The others
+   are a Lisp that is running already: the one Emacs is connected to with SLIME
+   or Sly, or any with a Swank server, by its port.
+2. What to run. The default is the project's test suite. Otherwise type an
+   expression, which is repeated for three seconds. In a running Lisp you can
+   also type a number, to watch for that many seconds while you use the program.
+
+A running Lisp must be SBCL and on this machine. For Emacs, `emacsclient` must
+reach your Emacs (`M-x server-start`). For any other, evaluate this in it first:
+
+    (ql:quickload :swank)
+    (swank:create-server :port 4005 :dont-close t)
+
+Profiling there loads the project again, compiled with debug information, so
+`defparameter`s go back to their initial values. Its test suite runs there too.
+Compiled files go to `~/.cache/cloud-view`, apart from the usual ones.
+
+Times come from sampling every 2 ms, so quick runs show little. Functions that
+the compiler inlined count as part of their caller. Macros take no time when the
+program runs.
 
 ## Emacs
 
@@ -72,7 +106,8 @@ another command, set `ast-graph:*emacs-command*` or the environment variable
 
 ## How it works
 
-Projects are read as text and never loaded, so a project that doesn't compile
+Projects are read as text and not loaded (except by the profiler, in another
+Lisp), so a project that doesn't compile
 can still be viewed. (ASDF does evaluate the `.asd` files.) What a name refers
 to is worked out from the package definitions, which has limits: a local
 variable named like a function counts as a use of it, and packages created by
@@ -85,6 +120,8 @@ macros are not seen.
 - `src/keys.lisp` has the commands, chords and minibuffer
 - `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
 - `src/emacs.lisp` opens frames
+- `src/profile.lisp` runs the profiler and reads its samples, and
+  `src/profile-runner.lisp` is the part that runs in the other Lisp
 
 Run the tests with `(ql:quickload :cloud-view/tests)` and then
 `(asdf:test-system :cloud-view)`.

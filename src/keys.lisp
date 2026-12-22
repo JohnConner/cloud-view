@@ -122,8 +122,9 @@
          (text (string-trim " " (minibuffer-text mini)))
          (index (minibuffer-index mini)))
     (setf (app-minibuffer app) nil)
-    (funcall (minibuffer-accept mini)
-             (or (and index (nth index (minibuffer-matches mini))) text))))
+    (handler-case (funcall (minibuffer-accept mini)
+                           (or (and index (nth index (minibuffer-matches mini))) text))
+      (error (condition) (say app "~A" condition)))))
 
 (defun accept-match (app index)
   "The user clicked a match."
@@ -386,6 +387,42 @@
       (contract-node (current-graph app) node)
       (setf (app-hover app) nil)
       (select app node))))
+
+;;; Commands: profiling
+
+(defcommand profile-package ("C-c p") (app)
+  "Profile: run this project and show CPU time on the lines"
+  (let ((visit (current-visit app)))
+    (if (null visit)
+        (say app "Open a project first")
+        (read-from-minibuffer
+         app "Profile in (or type a Swank port): "
+         (lambda (place-name)
+           (let ((place (parse-place place-name)))
+             (setf (app-profile-place app) place-name)
+             (ask-for-work app visit place)))
+         :candidates (lambda (text)
+                       (let* ((places '("new Lisp" "Lisp in Emacs (SLIME or Sly)"))
+                              (last (app-profile-place app)))
+                         (remove-if-not (lambda (place)
+                                          (search text place :test #'char-equal))
+                                        (cons last (remove last places :test #'string=)))))))))
+
+(defun ask-for-work (app visit place)
+  (let* ((name (project-name (visit-project visit)))
+         (before (or (cdr (assoc name (app-profile-work app) :test #'string=)) "")))
+    (read-from-minibuffer
+     app (format nil "Run in ~(~A~) (empty: test suite~:[~;, number: watch for seconds~]): "
+                 (main-package-name (visit-project visit)) (not (eq place :new)))
+     (lambda (text)
+       (push (cons name text) (app-profile-work app))
+       (profile-visit app visit (parse-work text) place))
+     :text before :point (length before))))
+
+(defcommand quit-profile ("q") (app)
+  "Hide the timings"
+  (let ((visit (current-visit app)))
+    (when visit (remove-profile visit))))
 
 ;;; Commands: the view
 

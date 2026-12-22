@@ -1,0 +1,337 @@
+(in-package :ast-graph)
+
+;;; Profiling: where the time goes when the code on screen runs.
+;;;
+;;; The code runs in another Lisp, either one started for the purpose or one
+;;; that is running already. profile-runner.lisp does the work there. The two
+;;; sides talk through files, so the other Lisp must be on this machine.
+
+(defstruct profile
+  "Shares are of the CPU time spent in the project and what it calls, from 0 to 1."
+  (edges (make-hash-table :test 'eq))  ; EDGE -> share of the time inside that call
+  (nodes (make-hash-table :test 'eq))  ; NODE -> share of the time inside that node
+  (added '())                          ; edges for calls that reading the source didn't show
+  (highest 0.0)                        ; the largest share of an edge
+  (samples 0))
+
+(defparameter *profile-seconds* 3 "How long to repeat an expression.")
+
+(defparameter *profile-runner*
+  (asdf:system-relative-pathname "cloud-view" "src/profile-runner.lisp"))
+
+;;; Making sense of the samples
+
+(defun project-node-finder (graph project)
+  "A function from a frame, as DESCRIBE-FRAME makes them, to the node it runs in:
+a definition of PROJECT, the cube of a dependency, or NIL for anything else."
+  (let ((nodes (make-hash-table :test 'eq))
+        (cubes (make-hash-table :test 'equal))
+        (methods (make-hash-table :test 'equal))
+        (cache (make-hash-table :test 'equal))
+        (resolver (make-project-resolver (project-packages project)
+                                         (project-definitions project))))
+    (loop for node across (graph-nodes graph)
+          do (cond ((node-dependency node)
+                    (setf (gethash (dependency-name (node-dependency node)) cubes) node))
+                   ((and (node-definition node) (null (node-owner node)))
+                    (setf (gethash (node-definition node) nodes) node))))
+    (dolist (definition (project-definitions project))
+      (when (eq :method (definition-kind definition))
+        (push definition (gethash (definition-name definition) methods))))
+    (labels ((method-definition (name specializers)
+               (find-if (lambda (definition)
+                          (let ((form (cst-form (definition-cst definition))))
+                            (specializers-match-p (method-specializers form) specializers)))
+                        (gethash name methods)))
+             (find-node (package name kind specializers)
+               (or (and (eq kind :method)
+                        (gethash (method-definition name specializers) nodes))
+                   (let ((pkg (gethash package (resolver-packages resolver))))
+                     (and pkg
+                          (gethash (gethash (cons (pkg-name pkg) name)
+                                            (resolver-definitions resolver))
+                                   nodes)))
+                   (let ((pkg (gethash package *package-index*)))
+                     (and pkg
+                          (null (gethash package (resolver-packages resolver)))
+                          (gethash (pkg-system pkg) cubes))))))
+      (lambda (frame)
+        (multiple-value-bind (node known) (gethash frame cache)
+          (if known
+              node
+              (setf (gethash frame cache)
+                    (destructuring-bind (package name &optional kind &rest specializers) frame
+                      (find-node package name kind specializers)))))))))
+
+(defun specializers-match-p (written running)
+  "Compare specializers from source with those of a running method.
+An EQL specializer is written \"=...\" and matches any other."
+  (and (= (length written) (length running))
+       (every (lambda (a b)
+                (or (string-equal a b)
+                    (and (plusp (length a)) (plusp (length b))
+                         (char= #\= (char a 0) (char b 0)))))
+              written running)))
+
+(defun call-edge (graph profile edges caller callee)
+  "The edge that stands for CALLER calling CALLEE, added if there is none."
+  (or (gethash (cons caller callee) edges)
+      ;; A dependency calling back shares the line of the call into it.
+      (and (cube-p caller) (gethash (cons callee caller) edges))
+      (let ((edge (add-edge graph caller callee
+                            (if (or (cube-p caller) (cube-p callee)) :boundary :semantic))))
+        (push edge (profile-added profile))
+        (setf (gethash (cons caller callee) edges) edge))))
+
+(defun index-edges (graph)
+  (let ((table (make-hash-table :test 'equal)))
+    (loop for edge across (graph-edges graph)
+          do (setf (gethash (cons (edge-from edge) (edge-to edge)) table) edge))
+    table))
+
+(defun apply-samples (graph project traces)
+  "Turn TRACES, a list of (COUNT . FRAMES) with the innermost frame first, into a
+PROFILE of GRAPH. Returns NIL if none of them ran code of PROJECT."
+  (let ((find-node (project-node-finder graph project))
+        (profile (make-profile))
+        (edges (index-edges graph))
+        (total 0))
+    (dolist (trace traces)
+      (destructuring-bind (count . frames) trace
+        (let ((path '()) (seen-nodes '()) (seen-edges '()))
+          (dolist (frame frames)
+            (let ((node (funcall find-node frame)))
+              (when (and node (not (eq node (first path))))
+                (push node path))))
+          ;; PATH now starts at the outermost node. Time in a dependency counts
+          ;; only when the project called it.
+          (setf path (member-if-not #'cube-p path))
+          (when path
+            (incf total count)
+            (dolist (node path) (pushnew node seen-nodes))
+            ;; What the outside world calls is shown on the line from its file.
+            (let ((entry (find-if (lambda (edge) (and (eq :syntax (edge-kind edge))
+                                                      (eq (first path) (edge-to edge))))
+                                  (graph-edges graph))))
+              (when entry (push entry seen-edges)))
+            ;; In a recursive function a call is on the stack many times, but
+            ;; the time is spent only once.
+            (loop for (caller callee) on path
+                  while callee
+                  do (pushnew (call-edge graph profile edges caller callee) seen-edges))
+            (dolist (node seen-nodes)
+              (incf (gethash node (profile-nodes profile) 0) count))
+            (dolist (edge seen-edges)
+              (incf (gethash edge (profile-edges profile) 0) count))))))
+    (when (plusp total)
+      (flet ((shares (table)
+               (loop for key being the hash-keys of table using (hash-value count)
+                     do (setf (gethash key table) (/ (float count 1.0) total)))))
+        (shares (profile-nodes profile))
+        (shares (profile-edges profile)))
+      (setf (profile-samples profile) total
+            (profile-highest profile)
+            (loop for share being the hash-values of (profile-edges profile) maximize share))
+      profile)))
+
+(defun edge-heat (profile edge)
+  "How strongly to draw EDGE, from 0 for no time to 1 for the busiest line."
+  (let ((share (gethash edge (profile-edges profile) 0.0)))
+    (if (plusp share) (sqrt (/ share (profile-highest profile))) 0.0)))
+
+(defun remove-profile (visit)
+  "Show the plain cloud again."
+  (let ((profile (visit-profile visit)) (graph (visit-graph visit)))
+    (when profile
+      (let ((added (profile-added profile)))
+        (dolist (edge added)
+          (decf (node-degree (edge-from edge)))
+          (decf (node-degree (edge-to edge))))
+        (let ((kept (remove-if (lambda (edge) (member edge added)) (graph-edges graph))))
+          (setf (graph-edges graph)
+                (make-array (length kept) :adjustable t :fill-pointer t
+                                          :initial-contents kept))))
+      (setf (visit-profile visit) nil))))
+
+;;; Reaching a Lisp that is running already
+
+(defun print-form (form)
+  "FORM as text that any package can read."
+  (with-standard-io-syntax
+    (let ((*print-readably* nil) (*package* (find-package :keyword)))
+      (prin1-to-string form))))
+
+(defun runner-call (function &rest arguments)
+  "Text that loads the runner if needed, calls FUNCTION in it, and gives back
+\"ok\" or what went wrong. It never enters a debugger."
+  (print-form
+   `(handler-case
+        (progn
+          #+sbcl (load ,(uiop:native-namestring *profile-runner*))
+          (funcall (intern ,function "CLOUD-VIEW-RUNNER") ,@arguments)
+          "ok")
+      (error (condition) (princ-to-string condition)))))
+
+(defun evaluate-through-emacs (text)
+  "Evaluate TEXT in the Lisp that Emacs is connected to with SLIME or Sly."
+  (flet ((elisp (string)
+           (with-output-to-string (out)
+             (write-char #\" out)
+             (loop for char across string
+                   do (when (find char "\"\\") (write-char #\\ out))
+                      (write-char char out))
+             (write-char #\" out))))
+    (multiple-value-bind (output errors code)
+        (uiop:run-program
+         (list "emacsclient" "--eval"
+               (format nil "(cond ((and (fboundp 'slime-connected-p) (slime-connected-p)) ~
+                                   (cadr (slime-eval '(swank:eval-and-grab-output ~A)))) ~
+                                  ((and (fboundp 'sly-connected-p) (sly-connected-p)) ~
+                                   (cadr (sly-eval '(slynk:eval-and-grab-output ~A)))) ~
+                                  (t \"Emacs is not connected to a Lisp. Start one with M-x slime.\"))"
+                       (elisp text) (elisp text)))
+         :ignore-error-status t :output '(:string :stripped t)
+         :error-output '(:string :stripped t))
+      (if (eql code 0)
+          output
+          (error "Emacs did not answer: ~A" (if (string= errors "") output errors))))))
+
+(defun evaluate-through-swank (port text)
+  "Evaluate TEXT in a Lisp on this machine that has a Swank server on PORT."
+  (let ((socket (handler-case
+                    (usocket:socket-connect "127.0.0.1" port
+                                            :element-type '(unsigned-byte 8) :timeout 5)
+                  (error ()
+                    (error "No Lisp answers on port ~D. Evaluate ~
+                            (swank:create-server :port ~:*~D :dont-close t) in it first."
+                           port)))))
+    (unwind-protect
+         (let* ((stream (usocket:socket-stream socket))
+                (message (babel:string-to-octets
+                          (format nil "(:emacs-rex (swank:eval-and-grab-output ~S) ~
+                                       \"COMMON-LISP-USER\" t 1)" text)
+                          :encoding :utf-8)))
+           (write-sequence (babel:string-to-octets (format nil "~6,'0X" (length message)))
+                           stream)
+           (write-sequence message stream)
+           (finish-output stream)
+           ;; Other messages may come before the answer.
+           (loop
+             (let* ((header (make-array 6 :element-type '(unsigned-byte 8)))
+                    (length (progn
+                              (unless (and (usocket:wait-for-input socket :timeout 30
+                                                                          :ready-only t)
+                                           (= 6 (read-sequence header stream)))
+                                (error "The Lisp on port ~D did not answer." port))
+                              (parse-integer (babel:octets-to-string header) :radix 16)))
+                    (body (make-array length :element-type '(unsigned-byte 8))))
+               (read-sequence body stream)
+               (let ((answer (babel:octets-to-string body :encoding :utf-8 :errorp nil)))
+                 (when (uiop:string-prefix-p "(:return" answer) (return answer))))))
+      (usocket:socket-close socket))))
+
+(defun evaluate-in (place text)
+  "Evaluate TEXT in PLACE, which is :EMACS or a port. Signals an error if it fails."
+  (let ((answer (if (eq place :emacs)
+                    (evaluate-through-emacs text)
+                    (evaluate-through-swank place text))))
+    ;; The answer has been printed and quoted once or twice on its way here.
+    (unless (search "\"ok" (remove #\\ answer))
+      (error "~A" (string-trim "\\\"() " answer)))))
+
+;;; Doing a job
+
+(defun profile-directory ()
+  (uiop:ensure-directory-pathname
+   (uiop:xdg-cache-home "cloud-view" (uiop:implementation-identifier))))
+
+(defun main-package-name (project)
+  "The package with the most definitions, to read expressions in."
+  (let ((counts (make-hash-table :test 'equal)))
+    (dolist (definition (project-definitions project))
+      (incf (gethash (definition-package definition) counts 0)))
+    (or (first (sort (loop for name being the hash-keys of counts collect name)
+                     #'> :key (lambda (name) (gethash name counts))))
+        "COMMON-LISP-USER")))
+
+(defun profile-job (project work place output)
+  "The property list that tells the runner what to do."
+  (let ((system (and (not (path-designator-p (project-designator project)))
+                     (find-system-quietly (project-designator project)))))
+    (append
+     (list :output (uiop:native-namestring output)
+           :package (main-package-name project)
+           :seconds *profile-seconds*
+           :attached (and (not (eq place :new)) t))
+     (etypecase work
+       (null '())
+       (integer (list :watch work))
+       (string (list :expression work)))
+     (if system
+         (let ((asd (asdf:system-source-file system))
+               (setup (and (find-package :ql)
+                           (probe-file (merge-pathnames
+                                        "setup.lisp"
+                                        (symbol-value (find-symbol "*QUICKLISP-HOME*" :ql)))))))
+           (list :system (asdf:component-name system)
+                 :asd (and asd (uiop:native-namestring asd))
+                 :quicklisp (and setup (uiop:native-namestring setup))
+                 :dependencies (nth-value 1 (split-dependencies system))
+                 :cache (uiop:native-namestring
+                         (merge-pathnames
+                          (format nil "~A/" (substitute #\- #\/ (asdf:component-name system)))
+                          (profile-directory)))))
+         (list :files (mapcar #'uiop:native-namestring (project-files project)))))))
+
+(defun last-lines (file)
+  (let ((lines (remove "" (ignore-errors (uiop:read-file-lines file)) :test #'string=)))
+    (format nil "~{~A~^ ~}" (last lines 2))))
+
+(defun run-job (project work place on-start)
+  "Profile PROJECT and return the runner's result. WORK is NIL for the test suite,
+a string to evaluate, or a number of seconds to watch what the Lisp does by itself.
+PLACE is :NEW, :EMACS or a port. Calls ON-START with a function that stops the job."
+  (let* ((directory (merge-pathnames (format nil "job-~36R/" (random (expt 36 8)
+                                                                     (make-random-state t)))
+                                     (profile-directory)))
+         (job (merge-pathnames "job.lisp" directory))
+         (output (merge-pathnames "result.lisp" directory))
+         (log (merge-pathnames "log.txt" directory))
+         (process nil))
+    (ensure-directories-exist job)
+    (unwind-protect
+         (progn
+           (with-open-file (out job :direction :output :external-format :utf-8)
+             (write-string (print-form (profile-job project work place output)) out))
+           (cond
+             ((eq place :new)
+              (setf process
+                    (uiop:launch-program
+                     (list (or #+sbcl sb-ext:*runtime-pathname* "sbcl")
+                           "--noinform" "--disable-debugger"
+                           "--load" (uiop:native-namestring *profile-runner*)
+                           "--eval" (print-form
+                                     `(funcall (intern "RUN" "CLOUD-VIEW-RUNNER")
+                                               ,(uiop:native-namestring job)))
+                           "--eval" "(sb-ext:exit :code 0 :abort t)")
+                     :output log :error-output :output))
+              (funcall on-start
+                       (lambda () (uiop:terminate-process process :urgent t))))
+             (t
+              (evaluate-in place (runner-call "START" (uiop:native-namestring job)))
+              (funcall on-start
+                       (lambda ()
+                         (evaluate-in place (runner-call "CANCEL"))
+                         (ignore-errors
+                          (with-open-file (out output :direction :output)
+                            (print '(:failure "Stopped") out)))))))
+           (loop until (probe-file output)
+                 do (when (and process (not (uiop:process-alive-p process))
+                               (not (probe-file output)))
+                      (error "The Lisp being profiled stopped: ~A" (last-lines log)))
+                    (sleep 0.2))
+           (with-open-file (in output :external-format :utf-8)
+             (with-standard-io-syntax
+               (let ((*read-eval* nil)) (read in)))))
+      (when process (uiop:wait-process process))
+      (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore))))

@@ -29,7 +29,8 @@
 (defstruct visit
   "A project the user has opened."
   project graph
-  selected)  ; a NODE or NIL
+  selected   ; a NODE or NIL
+  profile)   ; a PROFILE while its timings are shown
 
 (defun cube-p (node)
   (member (node-kind node) '(:dependency :trail)))
@@ -69,7 +70,9 @@
 (defun add-edge (graph from to kind)
   (incf (node-degree from))
   (incf (node-degree to))
-  (vector-push-extend (make-edge :from from :to to :kind kind) (graph-edges graph)))
+  (let ((edge (make-edge :from from :to to :kind kind)))
+    (vector-push-extend edge (graph-edges graph))
+    edge))
 
 (defun jitter (center spread)
   (+ center (- (random (* 2.0 spread)) spread)))

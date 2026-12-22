@@ -1,0 +1,219 @@
+;;; The part of the profiler that runs in the Lisp being profiled. profile.lisp
+;;; loads it into a new Lisp, or into one that is already running. It compiles
+;;; a project with debug information, samples it while it works, and writes the
+;;; stacks it saw to a file. The job is a property list, read from another file.
+;;;
+;;; This may be loaded into a Lisp that someone is working in, so everything it
+;;; changes there apart from the project itself is put back.
+
+(require :asdf)
+(require :sb-sprof)
+
+(defpackage :cloud-view-runner (:use :cl))
+(in-package :cloud-view-runner)
+
+(defvar *job* '())
+(defun job (key) (getf *job* key))
+
+(defvar *traces* (make-hash-table :test 'equal) "Stack -> how often it was seen.")
+(defvar *samples* 0)
+(defvar *seconds* 0)
+(defvar *thread* nil "The thread of a job started with START.")
+
+(defun describe-frame (name)
+  "A debug name as (PACKAGE SYMBOL . SPECIALIZERS), or NIL if it isn't a definition.
+Local functions and lambdas count as the definition they are in."
+  (cond ((null name) nil)
+        ((symbolp name)
+         (and (symbol-package name)
+              (list (package-name (symbol-package name)) (symbol-name name))))
+        ((atom name) nil)
+        ((ignore-errors (member :in name))
+         (describe-frame (second (member :in name))))
+        ((eq (first name) 'setf) (describe-frame (second name)))
+        ((member (symbol-name* (first name)) '("FAST-METHOD" "SLOW-METHOD" "METHOD")
+                 :test #'equal)
+         (let ((base (describe-frame (second name)))
+               (specializers (car (last name))))
+           (and base
+                (append base (list :method)
+                        (mapcar #'describe-specializer
+                                (if (listp specializers) specializers '()))))))
+        ((member (symbol-name* (first name)) '("MACRO-FUNCTION" "COMPILER-MACRO-FUNCTION")
+                 :test #'equal)
+         (describe-frame (second name)))))
+
+(defun symbol-name* (thing) (and (symbolp thing) (symbol-name thing)))
+
+(defun describe-specializer (specializer)
+  (cond ((symbolp specializer) (string-downcase specializer))
+        ((consp specializer) "=") ; (eql x)
+        (t "t")))
+
+(defun note-samples ()
+  "Add what the profiler has recorded since it was last started to *TRACES*."
+  (sb-sprof:report :type nil) ; collects the raw data into *SAMPLES*
+  (when sb-sprof::*samples*
+    (sb-sprof:map-traces
+     (lambda (thread trace)
+       (declare (ignore thread))
+       (incf *samples*)
+       (let ((frames '()))
+         ;; Outermost first, so FRAMES ends up with the innermost first.
+         (sb-sprof::map-trace-pc-locs
+          (lambda (info pc)
+            (declare (ignore pc))
+            (when (typep info 'sb-di::compiled-debug-fun)
+              (let ((frame (describe-frame (sb-di:debug-fun-name info))))
+                (when (and frame (not (equal frame (first frames))))
+                  (push frame frames)))))
+          trace)
+         (incf (gethash frames *traces* 0))))
+     sb-sprof::*samples*)
+    (sb-sprof:reset)))
+
+(defun call-sampled (function)
+  (let ((start (get-internal-real-time)))
+    (sb-sprof:start-profiling :mode :cpu :sample-interval 0.002 :max-samples 100000)
+    (unwind-protect (funcall function)
+      (sb-sprof:stop-profiling)
+      (incf *seconds* (/ (- (get-internal-real-time) start) internal-time-units-per-second))
+      (note-samples))))
+
+;;; Compiling with debug information
+
+(defun debug-restriction ()
+  (or (cdr (assoc 'debug (sb-ext:restrict-compiler-policy))) 0))
+
+(defun call-with-debug-information (function)
+  "Compile files in FUNCTION with DEBUG at 2, which records names and keeps tail
+calls on the stack. DEBUG 3 would slow the code down and distort the timings."
+  (let ((before (debug-restriction)))
+    (sb-ext:restrict-compiler-policy 'debug 2)
+    (unwind-protect (funcall function)
+      (sb-ext:restrict-compiler-policy 'debug before))))
+
+(defun call-with-own-cache (system function)
+  "Keep compiled files of SYSTEM made in FUNCTION out of the usual cache."
+  (let ((asdf/output-translations:*output-translations*
+          asdf/output-translations:*output-translations*))
+    (asdf:initialize-output-translations
+     `(:output-translations
+       (,(merge-pathnames "**/*.*" (asdf:system-source-directory system))
+        ,(merge-pathnames "**/*.*" (uiop:ensure-directory-pathname (job :cache))))
+       :inherit-configuration))
+    (funcall function)))
+
+(defun continue-if-constant-changed (condition)
+  "Loading a file again redefines its constants."
+  (when (typep condition 'sb-ext:defconstant-uneql)
+    (let ((restart (find-restart 'continue condition)))
+      (when restart (invoke-restart restart)))))
+
+(defun load-project ()
+  (when (and (job :quicklisp) (not (find-package :ql)))
+    (load (job :quicklisp)))
+  (handler-bind ((error #'continue-if-constant-changed))
+    (if (job :system)
+        (let ((system (job :system)))
+          (when (and (job :asd) (null (asdf:find-system system nil)))
+            (asdf:load-asd (job :asd)))
+          ;; Dependencies are compiled as usual.
+          (mapc #'asdf:load-system (job :dependencies))
+          (call-with-own-cache
+           system
+           (lambda ()
+             (call-with-debug-information
+              ;; A running Lisp may have the project loaded already, compiled
+              ;; without debug information.
+              (lambda () (asdf:load-system system :force (and (job :attached)
+                                                              (list system))))))))
+        (call-with-debug-information (lambda () (mapc #'load (job :files)))))))
+
+;;; Work to sample
+
+(defun run-tests ()
+  "Run the test suite, sampling only the tests and not compiling and loading them."
+  (let* ((testing nil)
+         (method (eval '(defmethod asdf:perform :around ((operation asdf:test-op) (component t))
+                         (funcall (get 'asdf:test-op 'around) #'call-next-method)))))
+    (setf (get 'asdf:test-op 'around)
+          (lambda (next)
+            (if testing
+                (funcall next)
+                (progn (setf testing t)
+                       (unwind-protect (call-sampled next)
+                         (setf testing nil))))))
+    (unwind-protect (progn (asdf:test-system (job :system)) 1)
+      (remove-method #'asdf:perform method)
+      (remprop 'asdf:test-op 'around))))
+
+(defun run-expression ()
+  "Evaluate the expression over and over for a few seconds. Returns how many times."
+  (let* ((*package* (or (find-package (job :package)) (find-package :cl-user)))
+         (form (handler-case (read-from-string (job :expression))
+                 (end-of-file () (error "The expression to run is not complete."))))
+         (function (compile nil `(lambda () ,form)))
+         (runs 0)
+         (end (+ (get-internal-real-time)
+                 (* (job :seconds) internal-time-units-per-second))))
+    (call-sampled (lambda ()
+                    (loop do (funcall function)
+                             (incf runs)
+                          while (< (get-internal-real-time) end))))
+    runs))
+
+(defun run-work ()
+  (cond ((job :watch) (call-sampled (lambda () (sleep (job :watch)))) 1)
+        ((job :expression) (run-expression))
+        (t (run-tests))))
+
+;;; Entry points
+
+(defun write-result (result)
+  "Write to another file first, so that the viewer never sees half a result."
+  (let ((partial (concatenate 'string (job :output) ".partial")))
+    (with-open-file (out partial :direction :output :if-exists :supersede
+                                 :external-format :utf-8)
+      (with-standard-io-syntax
+        (let ((*print-readably* nil)) (prin1 result out))))
+    (rename-file partial (job :output))))
+
+(defun run (job-file)
+  "Do the job and write its result."
+  (setf *job* (with-open-file (in job-file :external-format :utf-8)
+                (with-standard-io-syntax (read in)))
+        *samples* 0 *seconds* 0)
+  (clrhash *traces*)
+  (let* ((runs 0)
+         (failure (handler-case
+                      (progn
+                        (when sb-sprof::*profiling* (error "This Lisp is being profiled already."))
+                        (load-project)
+                        (setf runs (run-work))
+                        nil)
+                    (error (condition)
+                      (substitute #\Space #\Newline (princ-to-string condition))))))
+    (write-result (list :failure failure :runs runs :seconds (float *seconds* 1.0)
+                        :samples *samples*
+                        :traces (loop for frames being the hash-keys of *traces*
+                                        using (hash-value count)
+                                      collect (cons count frames))))))
+
+(defun start (job-file)
+  "Do the job in a thread of its own. For a Lisp that has other things to do."
+  (when (and *thread* (sb-thread:thread-alive-p *thread*))
+    (error "This Lisp is being profiled already."))
+  (setf *thread* (sb-thread:make-thread
+                  (lambda ()
+                    (let* ((quiet (make-broadcast-stream))
+                           (*standard-output* quiet) (*error-output* quiet)
+                           (*trace-output* quiet))
+                      (run job-file)))
+                  :name "cloud-view profiler"))
+  t)
+
+(defun cancel ()
+  (when (and *thread* (sb-thread:thread-alive-p *thread*))
+    (sb-thread:terminate-thread *thread*))
+  t)

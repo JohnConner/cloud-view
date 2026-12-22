@@ -31,6 +31,8 @@
   (paused nil) (quit nil)
   (loading nil)          ; name of the project being read, while that runs
   (load-id 0)
+  (stop-loading nil)     ; function that stops the profiled Lisp, while one runs
+  (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
   (results '())          ; functions from other threads, run by the event loop
   (lock (bt:make-lock "cloud-view"))
   (system-names :unknown))
@@ -61,11 +63,12 @@
                      (shiftf (app-results app) '()))))
     (mapc #'funcall (reverse functions))))
 
-(defun load-in-background (app label load show)
+(defun load-in-background (app label load show &key (message "Reading ~A..."))
   "Call LOAD in another thread, then SHOW with its value in the event loop."
-  (let ((id (incf (app-load-id app))))
+  (cancel-loading app)
+  (let ((id (app-load-id app)))
     (setf (app-loading app) label)
-    (say app "Reading ~A..." label)
+    (say app message label)
     (bt:make-thread
      (lambda ()
        (let* ((failure nil)
@@ -77,7 +80,7 @@
          (run-in-viewer app
                         (lambda ()
                           (when (= id (app-load-id app)) ; not cancelled with C-g
-                            (setf (app-loading app) nil)
+                            (setf (app-loading app) nil (app-stop-loading app) nil)
                             (if failure
                                 (say app "~A" (clip failure 140))
                                 (funcall show value)))))))
@@ -85,7 +88,12 @@
 
 (defun cancel-loading (app)
   (incf (app-load-id app))
-  (setf (app-loading app) nil))
+  (setf (app-loading app) nil)
+  (let ((stop (shiftf (app-stop-loading app) nil)))
+    (when stop
+      ;; Reaching another Lisp can take a while.
+      (bt:make-thread (lambda () (ignore-errors (funcall stop)))
+                      :name "cloud-view stop"))))
 
 (defparameter *large-graph* 2000
   "Graphs with more nodes than this move too slowly to watch, so they arrive finished.")
@@ -185,6 +193,60 @@ What was on screen becomes the first cube of its trail."
                                            (string= (node-label node) (node-label selected))))
                                     (graph-nodes (visit-graph visit)))))
              (describe-visit app))))))))
+
+;;; Profiling
+
+(defun parse-place (text)
+  "Where to profile, from the user's answer: :NEW, :EMACS or a port."
+  (let ((port (ignore-errors (parse-integer (string-left-trim "localhost:" text)))))
+    (cond ((and port (< 0 port 65536)) port)
+          ((search "emacs" (string-downcase text)) :emacs)
+          ((search "new" (string-downcase text)) :new)
+          (t (error "~A is not a place to profile. Use a new Lisp, Emacs, or a Swank port."
+                    text)))))
+
+(defun parse-work (text)
+  "What to run: NIL for the test suite, seconds to watch, or an expression."
+  (cond ((string= text "") nil)
+        ((every #'digit-char-p text) (max 1 (parse-integer text)))
+        (t text)))
+
+(defun profile-visit (app visit work place)
+  "Run WORK in PLACE and show the time it takes on the lines of VISIT."
+  (let* ((project (visit-project visit)) (name (project-name project))
+         (id nil) (stop nil))
+    (load-in-background
+     app name
+     (lambda ()
+       (run-job project work place
+                (lambda (stopper)
+                  (run-in-viewer app
+                                 (lambda ()
+                                   (setf stop stopper)
+                                   (if (eql id (app-load-id app))
+                                       (setf (app-stop-loading app) stop)
+                                       ;; Cancelled before the job had started.
+                                       (bt:make-thread
+                                        (lambda () (ignore-errors (funcall stop))))))))))
+     (lambda (result) (show-samples app visit result))
+     :message "Compiling and profiling ~A... (C-g stops it)")
+    (setf id (app-load-id app))))
+
+(defun show-samples (app visit result)
+  (destructuring-bind (&key failure (seconds 0) traces &allow-other-keys) result
+    (let ((name (project-name (visit-project visit))))
+      (remove-profile visit)
+      (let ((profile (and traces
+                          (apply-samples (visit-graph visit) (visit-project visit) traces))))
+        (setf (visit-profile visit) profile)
+        (cond ((and failure (null profile)) (say app "~A" (clip failure 150)))
+              ((null profile)
+               (say app "Nothing in ~A ran for long enough to measure. ~
+                         Try C-c p with an expression that calls it" name))
+              (t (say app "~A: ~,1F s, ~D samples in this code~@[. It stopped with: ~A~]. ~
+                           q hides the timings"
+                      name seconds (profile-samples profile)
+                      (and failure (clip failure 60)))))))))
 
 ;;; Acting on nodes
 

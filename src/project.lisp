@@ -206,22 +206,25 @@ of the project and not dependencies."
            (values name (format nil "(setf ~(~A~))" name))))
         ((consp form) (defined-name (first form)))))
 
-(defun method-signature (form)
-  "The specializers of a DEFMETHOD form, as a string to tell methods apart."
+(defun method-specializers (form)
+  "The specializers of a DEFMETHOD form, as strings."
   (let ((lambda-list (find-if #'listp (cddr form))))
-    (format nil "~{ ~(~A~)~}"
-            (loop for parameter in (and (consp lambda-list) lambda-list)
-                  until (and (ref-p parameter)
-                             (plusp (length (ref-name parameter)))
-                             (char= #\& (char (ref-name parameter) 0)))
-                  collect (let ((class (and (consp parameter) (consp (cdr parameter))
-                                            (second parameter))))
-                            (cond ((designator-name class))
-                                  ((consp class) ; (eql x)
-                                   (format nil "=~A" (or (and (consp (cdr class))
-                                                              (designator-name (second class)))
-                                                         "?")))
-                                  (t "t")))))))
+    (loop for parameter in (and (consp lambda-list) lambda-list)
+          until (and (ref-p parameter)
+                     (plusp (length (ref-name parameter)))
+                     (char= #\& (char (ref-name parameter) 0)))
+          collect (let ((class (and (consp parameter) (consp (cdr parameter))
+                                    (second parameter))))
+                    (cond ((designator-name class))
+                          ((consp class) ; (eql x)
+                           (format nil "=~A" (or (and (consp (cdr class))
+                                                      (designator-name (second class)))
+                                                 "?")))
+                          (t "t"))))))
+
+(defun method-signature (form)
+  "The specializers of a DEFMETHOD form, to show after its name."
+  (format nil "~{ ~(~A~)~}" (method-specializers form)))
 
 (defun accessor-names (head form)
   "Other function names that a DEFSTRUCT or DEFCLASS form defines."

@@ -136,34 +136,54 @@ and fit the cloud unless zoomed by hand."
 
 ;;; The cloud
 
-(defun draw-edges (graph lit)
-  "Edges of the node LIT are drawn brighter."
+(defun draw-edge-line (edge)
+  (let ((a (edge-from edge)) (b (edge-to edge)))
+    (gl:vertex (node-x a) (node-y a) (node-z a))
+    (gl:vertex (node-x b) (node-y b) (node-z b))))
+
+(defun draw-edges (graph lit profile)
+  "Edges of the node LIT are drawn brighter. With a PROFILE, see DRAW-TIMINGS."
   (let* ((edges (graph-edges graph))
-         (fade (min 1.0 (sqrt (/ 500.0 (max 1 (length edges)))))))
+         (fade (* (if profile 0.35 1.0)
+                  (min 1.0 (sqrt (/ 500.0 (max 1 (length edges))))))))
     (gl:line-width 1.2)
     (gl:begin :lines)
     (loop for edge across edges
-          for a = (edge-from edge)
-          for b = (edge-to edge)
-          unless (eq :trail (edge-kind edge))
-            do (let ((bright (and lit (or (eq a lit) (eq b lit)))))
+          unless (or (eq :trail (edge-kind edge))
+                     (and profile (plusp (edge-heat profile edge))))
+            do (let ((bright (and lit (or (eq (edge-from edge) lit) (eq (edge-to edge) lit)))))
                  (ecase (edge-kind edge)
                    (:syntax (gl:color 0.35 0.55 0.85 (if bright 0.9 (* 0.40 (max 0.4 fade)))))
                    (:semantic (gl:color 0.25 0.90 0.55 (if bright 0.8 (* 0.18 fade))))
                    (:boundary (gl:color 0.45 0.55 0.85 (if bright 0.8 (* 0.30 fade)))))
-                 (gl:vertex (node-x a) (node-y a) (node-z a))
-                 (gl:vertex (node-x b) (node-y b) (node-z b))))
+                 (draw-edge-line edge)))
     (gl:end)
     (gl:line-width 2.5)
     (gl:begin :lines)
     (loop for edge across edges
-          for a = (edge-from edge)
-          for b = (edge-to edge)
           when (eq :trail (edge-kind edge))
             do (gl:color 1.0 0.84 0.20 0.85)
-               (gl:vertex (node-x a) (node-y a) (node-z a))
-               (gl:vertex (node-x b) (node-y b) (node-z b)))
+               (draw-edge-line edge))
     (gl:end)))
+
+(defun heat-style (heat)
+  "Red, green, blue, opacity and thickness of a line, for a HEAT from 0 to 1."
+  (values (+ 0.45 (* 0.55 heat)) (+ 0.08 (* 0.52 heat)) (+ 0.05 (* 0.25 heat heat))
+          (+ 0.25 (* 0.75 heat))
+          (+ 1.0 (* 7.0 heat))))
+
+(defun draw-timings (profile)
+  "Lines are brighter, more opaque and thicker the more CPU time was spent in the call."
+  (let ((edges (sort (loop for edge being the hash-keys of (profile-edges profile)
+                           collect (cons (edge-heat profile edge) edge))
+                     #'< :key #'car)))
+    (loop for (heat . edge) in edges
+          do (multiple-value-bind (r g b alpha width) (heat-style heat)
+               (gl:line-width width)
+               (gl:begin :lines)
+               (gl:color r g b alpha)
+               (draw-edge-line edge)
+               (gl:end)))))
 
 (defun point-size (app node)
   (* (max 0.8 (min 1.6 (/ (app-height app) 800.0)))
@@ -173,7 +193,8 @@ and fit the cloud unless zoomed by hand."
        (:form 5.0)
        (t 7.5))))
 
-(defun draw-points (app graph)
+(defun draw-points (app graph profile)
+  "With a PROFILE, code that took no time fades, so that the lines stand out."
   (let ((by-size (make-hash-table)))
     (loop for node across (graph-nodes graph)
           unless (cube-p node)
@@ -183,7 +204,10 @@ and fit the cloud unless zoomed by hand."
              (gl:begin :points)
              (dolist (node nodes)
                (destructuring-bind (r g b) (node-color node)
-                 (gl:color r g b 1.0))
+                 (gl:color r g b (if (and profile (node-definition node)
+                                          (null (gethash node (profile-nodes profile))))
+                                     0.3
+                                     1.0)))
                (gl:vertex (node-x node) (node-y node) (node-z node)))
              (gl:end))))
 
@@ -223,6 +247,7 @@ and fit the cloud unless zoomed by hand."
 
 (defun draw-cloud (app)
   (let ((graph (current-graph app))
+        (profile (visit-profile (current-visit app)))
         (lit (or (app-hover app) (selected app))))
     (set-camera app)
     (gl:enable :depth-test)
@@ -230,9 +255,10 @@ and fit the cloud unless zoomed by hand."
           when (cube-p node) do (draw-cube app node lit))
     ;; Lines are translucent, so they must not hide the points behind them.
     (gl:depth-mask nil)
-    (draw-edges graph lit)
+    (draw-edges graph lit profile)
+    (when profile (draw-timings profile))
     (gl:depth-mask t)
-    (draw-points app graph)
+    (draw-points app graph profile)
     (gl:disable :depth-test)))
 
 (defun node-under-mouse (app)
@@ -295,6 +321,7 @@ and fit the cloud unless zoomed by hand."
                                  ("Find  C-s" isearch-forward)
                                  ("Fit  C-l" recenter)
                                  ("Refresh  g" refresh-package)
+                                 ("Profile  C-c p" profile-package)
                                  ("Keys  C-h b" describe-bindings))
         do (let ((command command))
              (setf x (draw-button app label x 5 (- *bar-height* 10)
@@ -321,6 +348,10 @@ and fit the cloud unless zoomed by hand."
   "Lower ranks get their label first. NIL means no label."
   (cond ((eq node (selected app)) 0)
         ((eq node (app-hover app)) 0)
+        ;; The busiest code is what a profile is for.
+        ((and (visit-profile (current-visit app)) (node-definition node)
+              (> (node-share app node) 0.03))
+         1.5)
         (t (case (node-kind node)
              (:trail 1) (:project 2) (:dependency 3) (:package 4) (:file 5)
              ((:atom :list) (and (selected app)
@@ -328,6 +359,11 @@ and fit the cloud unless zoomed by hand."
                                      (or (node-owner (selected app)) (selected app)))
                                  7))
              (t 6)))))
+
+(defun node-share (app node)
+  "The share of the profiled time spent in NODE, or 0."
+  (let ((profile (visit-profile (current-visit app))))
+    (if profile (gethash node (profile-nodes profile) 0.0) 0.0)))
 
 (defun draw-labels (app)
   "Name as many nodes as fit without names covering each other."
@@ -345,7 +381,10 @@ and fit the cloud unless zoomed by hand."
                                     (and (= (first a) (first b)) (< (second a) (second b)))))))
     (loop for (rank depth node x y) in wanted
           while (< drawn 90)
-          do (let* ((label (node-label node))
+          do (let* ((label (if (plusp (node-share app node))
+                               (format nil "~A ~D%" (node-label node)
+                                       (round (* 100 (node-share app node))))
+                               (node-label node)))
                     (width (text-width font label))
                     (height (font-cell-height font))
                     (offset (if (cube-p node)
@@ -366,6 +405,7 @@ and fit the cloud unless zoomed by hand."
                             (case rank
                               (0 '(1.0 1.0 1.0))
                               (1 (kind-color :trail))
+                              (1.5 '(1.0 0.80 0.60))
                               (3 '(0.66 0.74 0.95))
                               ((2 4) '(0.92 0.93 1.0))
                               (t *dim-text*))
@@ -386,8 +426,8 @@ and fit the cloud unless zoomed by hand."
             (gl:vertex (+ x (* radius (cos angle))) (+ y (* radius (sin angle))))))
         (gl:end)))))
 
-(defun describe-node (node)
-  "Lines for the box beside the mouse."
+(defun describe-node (node share)
+  "Lines for the box beside the mouse. SHARE is its part of the profiled time."
   (let ((dependency (node-dependency node)) (definition (node-definition node)))
     (remove
      nil
@@ -397,6 +437,7 @@ and fit the cloud unless zoomed by hand."
        (dependency
         (list (dependency-name dependency)
               (format nil "used by ~D definition~:P" (length (dependency-users dependency)))
+              (and (plusp share) (format nil "~,1F% of the CPU time" (* 100 share)))
               (ecase (dependency-status dependency)
                 (:openable "click: open it here")
                 (:builtin "part of the Lisp system")
@@ -407,11 +448,12 @@ and fit the cloud unless zoomed by hand."
                       (or (head-name (definition-cst definition)) "form")
                       (definition-package definition))
               (node-place node)
+              (and (plusp share) (format nil "~,1F% of the CPU time" (* 100 share)))
               "click: edit in Emacs"))
        (t (list (node-label node) (string-downcase (node-kind node))))))))
 
 (defun draw-node-box (app node)
-  (let* ((font (app-font app)) (lines (describe-node node))
+  (let* ((font (app-font app)) (lines (describe-node node (node-share app node)))
          (width (+ 16 (reduce #'max lines :key (lambda (line) (text-width font line)))))
          (height (+ 12 (* *line-height* (length lines))))
          (x (min (+ (app-mouse-x app) 16) (- (app-width app) width 4)))
@@ -434,7 +476,20 @@ and fit the cloud unless zoomed by hand."
           for cube = (member kind '(:dependency :trail))
           do (draw-box (if cube 9 11) (+ top (if cube 4 6)) (if cube 11 7) (if cube 11 7)
                        (kind-color kind))
-             (draw-text font label 28 top *dim-text*))))
+             (draw-text font label 28 top *dim-text*))
+    (let ((profile (visit-profile (current-visit app))))
+      (when profile (draw-timing-legend app profile (- y 78))))))
+
+(defun draw-timing-legend (app profile y)
+  "What the lines stand for, from no time to the busiest one."
+  (let ((font (app-font app)))
+    (draw-text font "CPU time in each call" 11 y *text*)
+    (loop for part in '(1.0 0.25 0.05)
+          for top from (+ y 20) by 18
+          do (multiple-value-bind (r g b alpha width) (heat-style (sqrt part))
+               (draw-box 11 (+ top 8 (/ width -2)) 40 width (list r g b) alpha)
+               (draw-text font (format nil "~,1F%" (* 100 part (profile-highest profile)))
+                          60 top *dim-text*)))))
 
 (defun draw-matches (app mini)
   "The candidates, above the minibuffer."
