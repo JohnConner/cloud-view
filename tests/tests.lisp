@@ -394,7 +394,7 @@
         "help.html is out of date. Run (ast-graph::write-help-file)")
     (dolist (command ast-graph::*commands*)
       (is (search (ast-graph::escape-html (ast-graph::command-documentation command)) page)))
-    (is (search "<kbd>C-x</kbd> <kbd>&lt;left&gt;</kbd>" page))
+    (is (search "<kbd>C-x</kbd> <kbd>&lt;right&gt;</kbd>" page))
     (is (search "<kbd>C-n</kbd></span> <span class=\"or\">or</span>" page)
         "Alternatives don't look like one long chord")
     (is (null (search "<left>" page)))))
@@ -408,5 +408,12 @@
                 (press app "C-h" "r"))
       (setf (fdefinition 'ast-graph::run-outside) original))
     (is (uiop:string-suffix-p (first (last command)) "help.html"))
-    (press app "C-h" "b")
+    (press app "?")
     (is-true (ast-graph::app-help-p app) "The list in the window is still there")))
+
+(test one-chord-for-each-command
+  (dolist (command ast-graph::*commands*)
+    (is (= 1 (count-if-not (lambda (keys) (uiop:string-prefix-p "<" keys))
+                           (ast-graph::command-keys command)))
+        "~A has more than one chord besides arrow and page keys"
+        (ast-graph::command-name command))))

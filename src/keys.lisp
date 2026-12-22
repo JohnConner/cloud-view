@@ -247,7 +247,7 @@
                                             (path-candidates text)
                                             (funcall systems text))))))
 
-(defcommand switch-to-package ("C-x b" "C-x C-b") (app)
+(defcommand switch-to-package ("C-x b") (app)
   "Switch to a project already on the trail"
   (let* ((visits (append (rest (app-visits app)) (app-forward app)
                          (and (app-visits app) (list (current-visit app)))))
@@ -265,13 +265,13 @@
                               :candidates (matching names))
         (say app "No other project has been visited"))))
 
-(defcommand previous-package ("C-x <left>" "C-x C-<left>" "M-,") (app)
+(defcommand previous-package ("M-,") (app)
   "Go back to the previously viewed project"
   (if (rest (app-visits app))
       (return-to app (second (app-visits app)))
       (say app "Nothing further back")))
 
-(defcommand next-package ("C-x <right>" "C-x C-<right>") (app)
+(defcommand next-package ("C-x <right>") (app)
   "Go forward again after going back"
   (cond ((app-forward app)
          (push (pop (app-forward app)) (app-visits app))
@@ -319,11 +319,11 @@
   "Select the previous definition"
   (step-selection app -1 #'definition-node-p))
 
-(defcommand next-dependency ("TAB" "C-f" "<right>") (app)
+(defcommand next-dependency ("TAB" "<right>") (app)
   "Select the next cube"
   (step-selection app 1 #'cube-p))
 
-(defcommand previous-dependency ("S-TAB" "C-b" "<left>") (app)
+(defcommand previous-dependency ("S-TAB" "<left>") (app)
   "Select the previous cube"
   (step-selection app -1 #'cube-p))
 
@@ -337,7 +337,7 @@
   (select app nil)
   (step-selection app -1 #'definition-node-p))
 
-(defcommand find-definition ("RET" "M-.") (app)
+(defcommand find-definition ("RET") (app)
   "Open the selection: a cube here, a definition in Emacs"
   (let ((node (selected app)))
     (cond ((null node) (say app "Nothing is selected"))
@@ -383,7 +383,7 @@
   "Search backward for a name in this project"
   (start-search app -1))
 
-(defcommand expand-definition ("+" "=") (app)
+(defcommand expand-definition ("+") (app)
   "Show the syntax tree of the selected definition"
   (let* ((selected (selected app))
          (node (and selected (or (node-owner selected) selected))))
@@ -476,11 +476,11 @@
   (setf (app-auto-fit app) nil
         (app-distance app) (max 0.5 (min 900.0 (* factor (app-distance app))))))
 
-(defcommand zoom-in ("C-v" "C-x C-+" "C-x C-=" "<next>") (app)
+(defcommand zoom-in ("C-v" "<next>") (app)
   "Move closer"
   (zoom app 0.8))
 
-(defcommand zoom-out ("M-v" "C-x C--" "<prior>") (app)
+(defcommand zoom-out ("M-v" "<prior>") (app)
   "Move away"
   (zoom app 1.25))
 
@@ -493,7 +493,7 @@
   (setf (app-paused app) (not (app-paused app)))
   (say app (if (app-paused app) "Layout paused" "Layout running")))
 
-(defcommand describe-bindings ("C-h b" "C-h ?" "C-h m" "?" "<f1>") (app)
+(defcommand describe-bindings ("?") (app)
   "Show or hide the list of keys in the window"
   (setf (app-help-p app) (not (app-help-p app))))
 
@@ -509,7 +509,7 @@
                         :candidates (matching (sort (mapcar #'command-name *commands*)
                                                     #'string<))))
 
-(defcommand keyboard-quit ("C-g" "ESC ESC ESC") (app)
+(defcommand keyboard-quit ("C-g") (app)
   "Cancel a prompt, a load or the selection, or stop profiling"
   (let ((busy (or (app-prefix app) (app-minibuffer app) (app-help-p app) (app-loading app)
                   (selected app))))

@@ -44,18 +44,18 @@ the speed, set `ast-graph::*aim-speed*`.
 
 ## Keys
 
-`C-h b` lists them all in the window, and `C-h r` opens [help.html](help.html), a
+`?` lists them all in the window, and `C-h r` opens [help.html](help.html), a
 page with all of them, in your web browser.
 
 | Keys | |
 |---|---|
 | `C-x C-f` | open a project |
 | `C-x b` | switch to a project on the trail |
-| `M-,` or `C-x <left>`, `C-x <right>` | back, forward |
+| `M-,`, `C-x <right>` | back, forward |
 | `C-x k` | close this project and go back |
 | `C-n`, `C-p` | next, previous definition |
-| `TAB`, `S-TAB` (or `C-f`, `C-b`) | next, previous cube |
-| `RET` or `M-.` | open the selection |
+| `TAB`, `S-TAB` | next, previous cube |
+| `RET` | open the selection |
 | `C-s`, `C-r` | search by name |
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |

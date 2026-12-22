@@ -33,13 +33,9 @@ kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width
 <h2>Moving between projects</h2>
 <table>
 <tr><td><span class="chord"><kbd>C-x</kbd> <kbd>C-f</kbd></span></td><td>Open a project by system name, package name or path</td></tr>
-<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>b</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-x</kbd> <kbd>C-b</kbd></span></td><td>Switch to a project already on the trail</td></tr>
-<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>&lt;left&gt;</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-x</kbd> <kbd>C-&lt;left&gt;</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>M-,</kbd></span></td><td>Go back to the previously viewed project</td></tr>
-<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>&lt;right&gt;</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-x</kbd> <kbd>C-&lt;right&gt;</kbd></span></td><td>Go forward again after going back</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>b</kbd></span></td><td>Switch to a project already on the trail</td></tr>
+<tr><td><span class="chord"><kbd>M-,</kbd></span></td><td>Go back to the previously viewed project</td></tr>
+<tr><td><span class="chord"><kbd>C-x</kbd> <kbd>&lt;right&gt;</kbd></span></td><td>Go forward again after going back</td></tr>
 <tr><td><span class="chord"><kbd>C-x</kbd> <kbd>k</kbd></span></td><td>Close this project and return to the previous one</td></tr>
 <tr><td><span class="chord"><kbd>g</kbd></span></td><td>Read the source again, for example after editing it</td></tr>
 </table>
@@ -50,19 +46,15 @@ kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width
 <tr><td><span class="chord"><kbd>C-p</kbd></span> <span class="or">or</span>
 <span class="chord"><kbd>&lt;up&gt;</kbd></span></td><td>Select the previous definition</td></tr>
 <tr><td><span class="chord"><kbd>TAB</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-f</kbd></span> <span class="or">or</span>
 <span class="chord"><kbd>&lt;right&gt;</kbd></span></td><td>Select the next cube</td></tr>
 <tr><td><span class="chord"><kbd>S-TAB</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-b</kbd></span> <span class="or">or</span>
 <span class="chord"><kbd>&lt;left&gt;</kbd></span></td><td>Select the previous cube</td></tr>
 <tr><td><span class="chord"><kbd>M-&lt;</kbd></span></td><td>Select the first definition</td></tr>
 <tr><td><span class="chord"><kbd>M-&gt;</kbd></span></td><td>Select the last definition</td></tr>
-<tr><td><span class="chord"><kbd>RET</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>M-.</kbd></span></td><td>Open the selection: a cube here, a definition in Emacs</td></tr>
+<tr><td><span class="chord"><kbd>RET</kbd></span></td><td>Open the selection: a cube here, a definition in Emacs</td></tr>
 <tr><td><span class="chord"><kbd>C-s</kbd></span></td><td>Search for a name in this project</td></tr>
 <tr><td><span class="chord"><kbd>C-r</kbd></span></td><td>Search backward for a name in this project</td></tr>
-<tr><td><span class="chord"><kbd>+</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>=</kbd></span></td><td>Show the syntax tree of the selected definition</td></tr>
+<tr><td><span class="chord"><kbd>+</kbd></span></td><td>Show the syntax tree of the selected definition</td></tr>
 <tr><td><span class="chord"><kbd>-</kbd></span></td><td>Hide the syntax tree of the selected definition</td></tr>
 </table>
 <h2>Profiling</h2>
@@ -77,25 +69,16 @@ kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width
 <h2>The view and everything else</h2>
 <table>
 <tr><td><span class="chord"><kbd>C-v</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-x</kbd> <kbd>C-+</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-x</kbd> <kbd>C-=</kbd></span> <span class="or">or</span>
 <span class="chord"><kbd>&lt;next&gt;</kbd></span></td><td>Move closer</td></tr>
 <tr><td><span class="chord"><kbd>M-v</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-x</kbd> <kbd>C--</kbd></span> <span class="or">or</span>
 <span class="chord"><kbd>&lt;prior&gt;</kbd></span></td><td>Move away</td></tr>
 <tr><td><span class="chord"><kbd>C-l</kbd></span></td><td>Fit the whole project in the window</td></tr>
 <tr><td><span class="chord"><kbd>SPC</kbd></span></td><td>Freeze or resume the layout</td></tr>
-<tr><td><span class="chord"><kbd>C-h</kbd> <kbd>b</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-h</kbd> <kbd>?</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-h</kbd> <kbd>m</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>?</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>&lt;f1&gt;</kbd></span></td><td>Show or hide the list of keys in the window</td></tr>
+<tr><td><span class="chord"><kbd>?</kbd></span></td><td>Show or hide the list of keys in the window</td></tr>
 <tr><td><span class="chord"><kbd>M-x</kbd></span></td><td>Run a command by name</td></tr>
-<tr><td><span class="chord"><kbd>C-g</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>ESC</kbd> <kbd>ESC</kbd> <kbd>ESC</kbd></span></td><td>Cancel a prompt, a load or the selection, or stop profiling</td></tr>
+<tr><td><span class="chord"><kbd>C-g</kbd></span></td><td>Cancel a prompt, a load or the selection, or stop profiling</td></tr>
 <tr><td><span class="chord"><kbd>C-x</kbd> <kbd>C-c</kbd></span></td><td>Leave the viewer</td></tr>
-<tr><td><span class="chord"><kbd>C-h</kbd> <kbd>r</kbd></span> <span class="or">or</span>
-<span class="chord"><kbd>C-h</kbd> <kbd>i</kbd></span></td><td>Open the help page with all the keys in a web browser</td></tr>
+<tr><td><span class="chord"><kbd>C-h</kbd> <kbd>r</kbd></span></td><td>Open the help page with all the keys in a web browser</td></tr>
 </table>
 <h2>Typing a name at the bottom of the window</h2>
 <table>

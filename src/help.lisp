@@ -122,7 +122,7 @@ kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width
     (write-string (help-page) out))
   *help-file*)
 
-(defcommand open-help ("C-h r" "C-h i") (app)
+(defcommand open-help ("C-h r") (app)
   "Open the help page with all the keys in a web browser"
   (say app "Opening the help page in a browser")
   (open-in-browser *help-file*

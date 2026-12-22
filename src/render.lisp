@@ -323,7 +323,7 @@ and fit the cloud unless zoomed by hand."
                                  ("Fit  C-l" recenter)
                                  ("Refresh  g" refresh-package)
                                  ("Profile  C-c p" profile-package)
-                                 ("Keys  C-h b" describe-bindings))
+                                 ("Keys  ?" describe-bindings))
         do (let ((command command))
              (setf x (draw-button app label x 5 (- *bar-height* 10)
                                   (lambda (app)
