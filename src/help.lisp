@@ -66,7 +66,8 @@ p { color: var(--dim); max-width: 38rem; }
 table { border-collapse: collapse; width: 100%; }
 td { border-top: 1px solid var(--line); padding: .45rem 0; vertical-align: top; }
 td:first-child { width: 17rem; padding-right: 1rem; }
-.chord { white-space: nowrap; display: inline-block; margin: 0 .75rem .15rem 0; }
+.chord { white-space: nowrap; display: inline-block; margin: 0 .15rem .15rem 0; }
+.or, .note { color: var(--dim); font-size: .85rem; margin-right: .15rem; }
 kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width: 2px;
       border-radius: 4px; padding: .05rem .35rem; font: .85rem ui-monospace, monospace; }
 @media (max-width: 34rem) {
@@ -93,25 +94,27 @@ kbd { background: var(--key); border: 1px solid var(--edge); border-bottom-width
                  <h1>Cloud View keys</h1>~%" *help-style*)
     (format out "<p><kbd>C-x</kbd> means hold Control and press x, and <kbd>M-x</kbd> means ~
                  hold Alt and press x, or press Escape first. Press the keys of a chord such as ~
-                 <kbd>C-x</kbd> <kbd>C-f</kbd> one after the other. <kbd>RET</kbd> is Enter, ~
+                 <kbd>C-x</kbd> <kbd>C-f</kbd> one after the other. Where a row has ~
+                 several chords with \"or\" between them, any one of them will do. <kbd>RET</kbd> is Enter, ~
                  <kbd>DEL</kbd> is Backspace, <kbd>SPC</kbd> is the space bar, <kbd>S-</kbd> ~
                  is Shift, and <kbd>&lt;prior&gt;</kbd> and <kbd>&lt;next&gt;</kbd> are Page Up ~
                  and Page Down.</p>~%")
     (loop for (heading . rows) in (help-groups)
           do (format out "<h2>~A</h2>~%<table>~%" (escape-html heading))
              (loop for (keys documentation) in rows
-                   do (format out "<tr><td>~{~A~^~%~}</td><td>~A</td></tr>~%"
+                   do (format out "<tr><td>~{~A~^ <span class=\"or\">or</span>~%~}</td><td>~A</td></tr>~%"
                               (mapcar #'chord-html keys) (escape-html documentation)))
              (format out "</table>~%"))
     (format out "</body>~%</html>~%")))
 
 (defun chord-html (chord)
   "The mouse has gestures of two words that are not chords."
-  (format nil "<span class=\"chord\">~{<kbd>~A</kbd>~^ ~}</span>"
+  (format nil "<span class=\"chord\">~{<kbd>~A</kbd>~^ ~}~:[~; <span class=\"note\">(zero)</span>~]</span>"
           (mapcar #'escape-html
                   (if (uiop:string-prefix-p "right " chord)
                       (list chord)
-                      (uiop:split-string chord :separator " ")))))
+                      (uiop:split-string chord :separator " ")))
+          (find #\0 chord)))
 
 (defun write-help-file ()
   "Bring help.html up to date with the commands."

@@ -395,6 +395,8 @@
     (dolist (command ast-graph::*commands*)
       (is (search (ast-graph::escape-html (ast-graph::command-documentation command)) page)))
     (is (search "<kbd>C-x</kbd> <kbd>&lt;left&gt;</kbd>" page))
+    (is (search "<kbd>C-l</kbd></span> <span class=\"or\">or</span>" page)
+        "Alternatives don't look like one long chord")
     (is (null (search "<left>" page)))))
 
 (test help-chord-opens-the-page
