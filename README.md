@@ -105,10 +105,29 @@ Methods hang from their generic function, and using the function counts as using
 A name that is only a local variable or function where it stands is not a use. The
 viewer knows this from the standard binding forms, but not from other macros.
 
+`c` shows the classes, conditions and structures as a tree instead: each is to the
+right of its first superclass, and other superclasses are lines across. Superclasses
+from other projects are blue, and a click opens them there. `c` again goes back.
+
 `p` shows how the selection reaches another definition or a cube. Type its name or
 click it. The shortest way there is numbered, everything else fades, and `C-n` and
 `C-p` follow it. If there is only a way in the other direction, you get that. `p`
 again hides it.
+
+`u` marks definitions that nothing in the project refers to and that are not exported.
+Those whose name is still somewhere in the files have another color, for example in a
+string, a comment, or code that `#+` skips. These are
+only hints: code can also be called by a name that is made at run time, from another
+project, or from tests that are a system of their own. What macros other than the
+standard ones define is left out, because it is often found in some other way.
+
+`d` marks what was added or edited since a git commit, and in blue what uses that.
+Choose a commit, branch or tag, or press `RET` for what is not committed yet. Each
+definition is compared by itself, so moving or indenting one doesn't count. The echo
+area names what was removed.
+
+While something is marked, `C-n` and `C-p` go through the marked definitions, and the
+same key hides the marks again.
 
 ## Mouse
 
@@ -135,7 +154,10 @@ page with all of them, in your web browser.
 | `v` | show the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | show only what is around the selection, or all; widen, narrow |
 | `+`, `-` | show, hide the syntax tree of a definition |
+| `c` | show which class inherits from which, or everything |
 | `p` | show how the selection reaches another definition, or hide that |
+| `u` | mark what nothing refers to, or hide that |
+| `d` | mark what was added or edited since a commit, or hide that |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
@@ -306,6 +328,9 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
   `src/profile-runner.lisp` is the part that runs in the other Lisp
 - `src/check.lisp` corrects the view, and `src/asdf-facts.lisp` is the part that asks
   ASDF in the other Lisp
+- `src/unused.lisp` marks what nothing refers to, and `src/changes.lisp` what git says is
+  new
+- `src/classes.lisp` shows the inheritance of classes
 - `src/preview.lisp` shows source
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that
   runs in the other Lisp

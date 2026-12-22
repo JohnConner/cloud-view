@@ -41,7 +41,11 @@ and fit the cloud unless zoomed by hand."
       (multiple-value-bind (middle radius) (cloud-bounds graph)
         (setf (app-radius app) (max 3.0 radius))
         (when (app-auto-fit app)
-          (let ((fit (* (if focus 0.75 1.9) (app-radius app))))
+          (let ((fit (* (cond (focus 0.75)
+                               ;; A tree is flat, so there is no corner to turn into view.
+                               ((class-view-p (current-visit app)) 1.5)
+                               (t 1.9))
+                         (app-radius app))))
             (incf (app-distance app) (* 0.08 (- fit (app-distance app))))))
         (setf (app-center app)
               (mapcar (lambda (now goal)
@@ -166,6 +170,7 @@ With a PROFILE, see DRAW-TIMINGS."
                                                       ;; There is room to see them.
                                                       (circle (* 0.40 fade))
                                                       (t (* 0.18 fade))))))
+                   (:inherits (gl:color 0.25 0.90 0.45 (if bright 0.95 0.45)))
                    (:boundary (gl:color 0.45 0.55 0.85 (if bright 0.8 (* 0.30 fade)))))
                  (draw-edge-line edge)))
     (gl:end)
@@ -380,16 +385,22 @@ what is not marked, when something is."
   (let* ((visit (current-visit app)) (circle (and visit (visit-circle visit)))
          (font (app-font app)) (y (+ *bar-height* 88)))
     (when circle
-      (let ((text (format nil "Around ~A: ~D of ~D, ~D step~:P"
-                          (clip (node-label (circle-center circle)) 40)
-                          (length (circle-nodes circle))
-                          (length (project-definitions (visit-project visit)))
-                          (circle-steps circle)))
+      (let ((text (if (class-view-p visit)
+                      (format nil "~D classes, each to the right of its superclass"
+                              (length (circle-nodes circle)))
+                      (format nil "Around ~A: ~D of ~D, ~D step~:P"
+                              (clip (node-label (circle-center circle)) 40)
+                              (length (circle-nodes circle))
+                              (length (project-definitions (visit-project visit)))
+                              (circle-steps circle))))
             (x 8))
         (draw-text font text (+ x 4) (+ y 3) '(1.0 1.0 1.0))
         (incf x (+ 18 (text-width font text)))
-        (loop for (label command) in '(("Wider  w" widen-circle) ("Narrower  n" narrow-circle)
-                                       ("All  f" show-whole))
+        (loop for (label command) in (if (class-view-p visit)
+                                         '(("All  c" show-whole))
+                                         '(("Wider  w" widen-circle)
+                                           ("Narrower  n" narrow-circle)
+                                           ("All  f" show-whole)))
               do (let ((command command))
                    (setf x (draw-button app label x y 24
                                         (lambda (app)
@@ -511,6 +522,13 @@ what is not marked, when something is."
      (cond
        ((eq :trail (node-kind node))
         (list (node-label node) "viewed before this project" "click: go back to it"))
+       ((outside-class-p node)
+        (list (node-label node)
+              (if dependency
+                  (format nil "class in ~A" (dependency-name dependency))
+                  "class of the Lisp system, or not known")
+              (and dependency (eq :openable (dependency-status dependency))
+                   "click: open it there")))
        (dependency
         (list (dependency-name dependency)
               (format nil "used by ~D definition~:P" (length (dependency-users dependency)))

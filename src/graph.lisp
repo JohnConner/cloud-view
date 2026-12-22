@@ -20,7 +20,7 @@
 (defstruct edge
   from to
   kind)  ; :syntax (parent->child), :semantic (uses), :boundary (into a cube), :trail, or
-         ; :method (generic function->method)
+         ; :method (generic function->method), :inherits (class->superclass)
 
 (defstruct graph
   (nodes (make-array 0 :adjustable t :fill-pointer 0))
@@ -40,6 +40,10 @@
 
 (defun hub-p (node)
   (member (node-kind node) '(:project :package :file)))
+
+(defun outside-class-p (node)
+  "True for a class from another project, which only the view of the classes has."
+  (and (eq :class (node-kind node)) (null (node-definition node))))
 
 (defun definition-of (node)
   "NODE, or for a piece of a syntax tree the definition that it is in."

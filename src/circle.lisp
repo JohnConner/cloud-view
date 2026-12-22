@@ -6,10 +6,13 @@
 ;;; project, so the selection, the timings and the keys work on it as they are.
 
 (defstruct circle
-  center  ; the node it is about
+  center  ; the node it is about, or NIL when it is the view of all classes
   steps   ; how far it goes
   graph
   (places (make-hash-table :test 'eq))) ; node -> where it is in the whole project
+
+(defun class-view-p (visit)
+  (and (visit-circle visit) (null (circle-center (visit-circle visit)))))
 
 (defun circle-nodes (circle)
   "Its definitions and cubes, without pieces of syntax trees."
@@ -109,12 +112,13 @@ A cube is where the project ends, so nothing is followed through one."
 
 (defun change-graph (visit project graph)
   "Show PROJECT, read anew as GRAPH, in VISIT: same layout, selection and circle."
-  (let ((circle (visit-circle visit)))
+  (let ((circle (visit-circle visit)) (classes (class-view-p visit)))
     (leave-circle visit)
     (copy-layout (visit-graph visit) graph)
     (setf (visit-project visit) project
           (visit-graph visit) graph
           (visit-selected visit) (find-same-node (visit-selected visit) graph))
     (let ((center (and circle (find-same-node (circle-center circle) graph))))
-      (when center (draw-circle-around visit center (circle-steps circle))))
+      (cond (center (draw-circle-around visit center (circle-steps circle)))
+            (classes (ignore-errors (draw-classes visit)))))
     (make-marks-again visit)))

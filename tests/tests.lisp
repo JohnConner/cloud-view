@@ -165,7 +165,9 @@
                  (list (node-x run) (ast-graph::node-y run) (ast-graph::node-z run)))))))
 
 (test wheel-moves-to-the-mouse
-  (multiple-value-bind (app run) (aimed-app)
+  ;; The same layout each time: in some, the target is in the middle to begin with.
+  (multiple-value-bind (app run) (let ((*random-state* (sb-ext:seed-random-state 1)))
+                                   (aimed-app))
     (flet ((off-center ()
              (destructuring-bind (x y depth) (on-screen app run)
                (declare (ignore depth))
@@ -1083,3 +1085,143 @@
           (ast-graph::stop-listener listener)
           (is (null (probe-file path)))
           (uiop:delete-directory-tree directory :validate t))))))
+
+(test class-view
+  (call-with-source
+   (lambda (project)
+     (let* ((app (app-at project)) (visit (first (app-visits app)))
+            (graph (ast-graph::visit-graph visit))
+            (places (map 'list #'ast-graph::node-position (graph-nodes graph))))
+       (flet ((x (label) (node-x (node (ast-graph::current-graph app) label))))
+         (press app "c")
+         (is (equal '("a" "b" "c" "d" "error" "loop1" "loop2" "s" "s2" "trouble")
+                    (shown-labels app)))
+         (is (equal '(("b" "a") ("c" "b") ("d" "c") ("d" "a") ("s2" "s") ("trouble" "error"))
+                    (remove-if (lambda (pair) (search "loop" (first pair)))
+                               (sort (edges-of (ast-graph::current-graph app) :inherits)
+                                     #'string< :key #'first))))
+         (is (< (x "a") (x "b") (x "c") (x "d")))
+         (press app "w")
+         (is (search "press f first" (app-message app)))
+         (press app "g")
+         (is (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
+         (is (= 10 (length (shown-labels app))))
+         (press app "C-n" "f")
+         (is (member "d" (shown-labels app) :test #'string=))
+         (press app "f" "c" "c")
+         (is (equal places (map 'list #'ast-graph::node-position
+                                (graph-nodes (ast-graph::current-graph app))))))))
+   "(defclass a () ())" "(defclass b (a) ())" "(defclass c (b) ())" "(defclass d (c a) ())"
+   "(define-condition trouble (error) ())" "(defstruct s x)" "(defstruct (s2 (:include s)) y)"
+   "(deftype small () '(integer 0 5))" "(defun make () (make-instance 'a))"
+   "(defclass loop1 (loop2) ())" "(defclass loop2 (loop1) ())")
+  (let ((app (app-at (outer))))
+    (press app "c")
+    (is (search "defines no classes" (app-message app)))
+    (is (null (ast-graph::visit-circle (first (app-visits app)))))))
+
+(defun marked (app)
+  "The labels of what is marked, in order."
+  (let ((marks (ast-graph::visit-marks (first (app-visits app)))))
+    (and marks (mapcar #'node-label (ast-graph::marks-order marks)))))
+
+(test unused-definitions
+  (call-with-source
+   (lambda (project)
+     (let ((app (app-at project)))
+       (press app "u")
+       (is (equal '("recursive" "*unused*" "dead" "by-name" "skipped") (marked app)))
+       (press app "C-n" "C-n")
+       (is (string= "*unused*" (node-label (selected app))))
+       (press app "u")
+       (is (null (marked app)))))
+   "(defpackage :p (:use :cl) (:export #:main #:api))" "(in-package :p)"
+   "(defun main () (helper) (setf (place 1) 2) (funcall (find-symbol \"BY-NAME\")))"
+   "(defmacro api ())" "(defun helper ())" "(defun (setf place) (new x) (list new x))"
+   "(defun place (x) x)" "(defun recursive () (recursive))" "(defvar *unused*)"
+   "(defclass dead () ((a :accessor dead-a)))" "(defun by-name ())"
+   "(defmethod print-object ((d t) s) s)" "(def-something odd ())" "(helper)"
+   "(defun in-macrolet ())"
+   "(macrolet ((make (name) `(defun ,name () (in-macrolet)))) (make one) (defun main2 ()))"
+   "(defun skipped ())" "#+no-such-feature (skipped)" "(defun car (x) (main2))"))
+
+(defun call-with-repository (function)
+  "Call FUNCTION with a new git repository, and a function that runs git there."
+  (uiop:with-temporary-file (:pathname temporary)
+    (let ((directory (uiop:ensure-directory-pathname
+                      (format nil "~A-git" (uiop:native-namestring temporary)))))
+      (ensure-directories-exist directory)
+      (unwind-protect
+           (flet ((git (&rest arguments)
+                    (uiop:run-program (list* "git" "-C" (uiop:native-namestring directory)
+                                             "-c" "user.name=t" "-c" "user.email=t@example.org"
+                                             "-c" "commit.gpgsign=false" arguments))))
+             (git "init" "-q")
+             (funcall function directory #'git))
+        (uiop:delete-directory-tree directory :validate t)))))
+
+(test changes-since-a-commit
+  (call-with-repository
+   (lambda (directory git)
+     (flet ((put (name &rest lines)
+              (with-open-file (out (merge-pathnames name directory)
+                                   :direction :output :if-exists :supersede)
+                (format out "~{~A~%~}" lines)))
+            (commit (message)
+              (funcall git "add" "-A") (funcall git "commit" "-q" "-m" message)))
+       (put "p.asd" "(defsystem \"p\" :serial t :components ((:file \"a\") (:file \"b\")))")
+       (put "a.lisp" "(defun same (x) x)" "(defun edited () 1)" "(defun moves () 2)"
+            "(defun gone ())")
+       (put "b.lisp" "(defun user () (edited))")
+       (commit "first")
+       (let ((app nil))
+         (flet ((compare (text)
+                  (press app "d")
+                  (is-true (app-minibuffer app))
+                  (loop for char across text do (press app (string char)))
+                  (press app "RET")
+                  (wait-until app (lambda () (not (search "Comparing" (app-message app))))))
+                (open-project ()
+                  (setf app (app-at (load-project (uiop:native-namestring directory))))))
+           (open-project)
+           (compare "")
+           (is (null (marked app)))
+           (is (search "Nothing in this project" (app-message app)))
+           ;; A repository can name programs for git to run. None of them may run.
+           (let ((trap (uiop:native-namestring (merge-pathnames "ran" directory))))
+             (put ".gitattributes" "*.lisp filter=trap diff=trap")
+             (dolist (key '("filter.trap.clean" "diff.trap.command" "diff.trap.textconv"
+                            "core.fsmonitor" "gpg.program"))
+               (funcall git "config" key (format nil "touch ~A; cat" trap)))
+             (funcall git "config" "log.showSignature" "true"))
+           (put "a.lisp" "(defun  same (x)" "  x)" "(defun new () 0)" "(defun edited () 10)")
+           (put "b.lisp" "(defun user () (edited))" "(defun moves () 2)")
+           (open-project)
+           (compare "")
+           (is (equal '("new" "edited") (marked app)))
+           (is (search "Removed: gone" (app-message app)))
+           (is (not (uiop:file-exists-p (merge-pathnames "ran" directory))))
+           (dolist (key '("filter.trap.clean" "core.fsmonitor")) (funcall git "config" "--unset" key))
+           (let ((marks (ast-graph::visit-marks (first (app-visits app)))))
+             (is (gethash (node (ast-graph::current-graph app) "user")
+                          (ast-graph::marks-nodes marks)))
+             (is (= 3 (hash-table-count (ast-graph::marks-nodes marks)))))
+           (commit "second")
+           (press app "d")
+           (is (null (marked app)))
+           (compare "")
+           (is (null (marked app)))
+           (compare "HEAD~1")
+           (is (equal '("new" "edited") (marked app)))
+           (press app "g")
+           (is (wait-until app (lambda () (null (ast-graph::app-loading app)))))
+           (is (equal '("new" "edited") (marked app)))
+           (press app "d")
+           (compare "--output=/tmp/x")
+           (is (search "There is no commit" (app-message app))))))))
+  (call-with-source
+   (lambda (project)
+     (let ((app (app-at project)))
+       (press app "d")
+       (is (search "not in a git repository" (app-message app)))))
+   "(defun a ())"))

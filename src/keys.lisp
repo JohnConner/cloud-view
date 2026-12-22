@@ -416,6 +416,7 @@ While some definitions are marked, that is the next one of those."
 
 (defun show-circle (app center steps)
   (let ((visit (current-visit app)))
+    (when (class-view-p visit) (setf (app-rot-x app) 20.0))
     (draw-circle-around visit center steps)
     (reset-camera app)
     (setf (app-hover app) nil)
@@ -425,6 +426,7 @@ While some definitions are marked, that is the next one of those."
          (node-label center) steps)))
 
 (defun show-whole (app)
+  (when (class-view-p (current-visit app)) (setf (app-rot-x app) 20.0))
   (leave-circle (current-visit app))
   (reset-camera app)
   (setf (app-hover app) nil)
@@ -433,15 +435,16 @@ While some definitions are marked, that is the next one of those."
 (defcommand focus-definition ("f") (app)
   "Show only what the selection uses and is used by, or all"
   (let* ((visit (or (current-visit app) (error "Open a project first")))
-         (circle (visit-circle visit))
+         (circle (and (not (class-view-p visit)) (visit-circle visit)))
          (node (and (selected app) (definition-of (selected app)))))
     (cond ((and circle (or (null node) (eq node (circle-center circle)))) (show-whole app))
           ((null node) (error "Select a definition first, for example with a right click"))
-          ((or (node-definition node) (node-dependency node)) (show-circle app node 1))
+          ((or (node-definition node) (cube-p node)) (show-circle app node 1))
           (t (error "~A is not a definition or a cube" (node-label node))))))
 
 (defun current-circle (app)
-  (or (and (current-visit app) (visit-circle (current-visit app)))
+  (or (and (current-visit app) (not (class-view-p (current-visit app)))
+           (visit-circle (current-visit app)))
       (error "Select a definition and press f first")))
 
 (defcommand widen-circle ("w") (app)

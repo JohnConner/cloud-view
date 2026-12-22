@@ -85,7 +85,7 @@ Where a label is there twice, the place tells them apart."
          (from (and (selected app) (definition-of (selected app)))))
     (cond ((marks-shown-p visit "p")
            (setf (visit-marks visit) nil))
-          ((or (null from) (hub-p from))
+          ((or (null from) (hub-p from) (not (find from (graph-nodes (visit-graph visit)))))
            (error "Select the definition where the path starts first"))
           (t
            (let ((names (node-names (visit-graph visit))))
@@ -96,4 +96,7 @@ Where a label is there twice, the place tells them apart."
                            (or (cdr (assoc name names :test #'string=))
                                (error "There is no ~A here" name))))
               :candidates (matching-names (mapcar #'car names))
-              :pick (lambda (node) (show-path app visit from (definition-of node)))))))))
+              :pick (lambda (node)
+                      (unless (or (node-definition node) (cube-p node))
+                        (error "~A is not a definition or a cube here" (node-label node)))
+                      (show-path app visit from (definition-of node)))))))))

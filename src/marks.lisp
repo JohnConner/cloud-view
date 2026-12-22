@@ -17,6 +17,11 @@
     (setf (marks-order marks) (append (marks-order marks) (list node))))
   (setf (gethash node (marks-nodes marks)) (cons color number)))
 
+(defun mark-nodes (marks nodes color &optional (ordered t))
+  "Mark NODES, and unless ORDERED is NIL go through them after those before."
+  (dolist (node nodes) (setf (gethash node (marks-nodes marks)) (list color)))
+  (when ordered (setf (marks-order marks) (append (marks-order marks) nodes))))
+
 (defun marked-p (visit node)
   "The mark of NODE, or of the definition it is a piece of."
   (let ((marks (visit-marks visit)))

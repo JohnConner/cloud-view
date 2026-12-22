@@ -254,8 +254,11 @@ It may leave with THROW, so call it only where nothing is half done.")
   (packages '()) (definitions '()) (loads '()) (skipped 0))
 
 (defun scan-file (file system scan)
-  (let* ((text (file-text file))
-         (current "COMMON-LISP-USER"))
+  (scan-text (file-text file) file system scan))
+
+(defun scan-text (text file system scan)
+  "Put what is in TEXT, the source in FILE, into SCAN."
+  (let* ((current "COMMON-LISP-USER"))
     (labels ((add (cst name label kind)
                (multiple-value-bind (line column) (line-and-column text (cst-start cst))
                  (push (make-definition :name name :label (clip label 60) :kind kind
@@ -281,12 +284,16 @@ It may leave with THROW, so call it only where nothing is half done.")
                    (wrapper
                     (let ((before (scan-definitions scan)))
                       (mapc #'visit (nthcdr (cdr wrapper) (cst-children cst)))
-                      ;; Don't lose bindings that reach into a dependency when
-                      ;; there is no definition inside to carry them.
-                      (when (and (eq before (scan-definitions scan))
-                                 (not (member head '("PROGN" "EVAL-WHEN" "LOCALLY")
-                                              :test #'equal)))
-                        (add-toplevel-form cst head))))
+                      ;; Don't lose what the bindings use. With definitions inside, only
+                      ;; the bindings get a node, and only if there is code in them.
+                      (unless (member head '("PROGN" "EVAL-WHEN" "LOCALLY") :test #'equal)
+                        (let ((bindings (second (cst-children cst))))
+                          (cond ((eq before (scan-definitions scan)) (add-toplevel-form cst head))
+                                ((and bindings
+                                      (some (lambda (binding)
+                                              (some #'cst-children (rest (cst-children binding))))
+                                            (cst-children bindings)))
+                                 (add-toplevel-form bindings head)))))))
                    ((and head (defining-head-p head) (consp (cdr form)) (defined-name (second form)))
                     (multiple-value-bind (name label) (defined-name (second form))
                       (let ((kind (kind-of-form head)))

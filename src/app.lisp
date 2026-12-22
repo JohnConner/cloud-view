@@ -555,6 +555,7 @@ definition shows the time beneath it, and the next one opens Emacs."
   (cond ((null node)
          (when (visit-profile (current-visit app)) (select app nil)))
         ((cube-p node) (select app node) (open-cube app node))
+        ((outside-class-p node) (select app node) (open-class app node))
         ((and (visit-profile (current-visit app)) (not (eq node (selected app))))
          (select app node))
         (t (select app node)
