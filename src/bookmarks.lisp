@@ -48,22 +48,8 @@ so that it is not written over."
                          (uiop:native-namestring file)))))))
 
 (defun write-bookmarks (bookmarks)
-  "Write to another file first, so that nothing is lost if that fails."
-  (let* ((file (bookmarks-file))
-         (partial (uiop:parse-native-namestring
-                   (format nil "~A.partial" (uiop:native-namestring file)))))
-    (ensure-directories-exist file)
-    (with-open-file (out partial :direction :output :if-exists :supersede
-                                 :external-format :utf-8)
-      (with-standard-io-syntax
-        ;; Plain strings, so that nothing needs a # to be read again.
-        (let ((*print-readably* nil))
-          (format out "(:CLOUD-VIEW-BOOKMARKS 1 :BOOKMARKS~% (")
-          (dolist (bookmark bookmarks)
-            (prin1 (bookmark-list bookmark) out)
-            (format out "~%  "))
-          (format out "))~%"))))
-    (uiop:rename-file-overwriting-target partial file)))
+  (write-data-file (bookmarks-file) (list :cloud-view-bookmarks 1
+                                          :bookmarks (mapcar #'bookmark-list bookmarks))))
 
 (defun change-bookmarks (app function)
   "Write what FUNCTION makes of the bookmarks. They are read again before, because

@@ -136,6 +136,18 @@ lists the bookmarks of all projects, those of this one first. Type a part of a n
 a note, and it opens the project there. A bookmark stays with its definition when that
 moves. Bookmarks are in `~/.local/share/cloud-view/bookmarks.sexp`, not in the project.
 
+`s` finds a definition by name in many projects at once: all that you have opened since
+the viewer started, and those on a list of your own. They need not be open. Type a part
+of the name, and `RET` opens the project at the definition. The first search reads the
+projects, and the rows appear as it goes. Later ones only read what has changed.
+
+`l` opens a window to choose the list. It offers what is in Quicklisp's `local-projects`,
+the libraries that Quicklisp has downloaded, and other systems that ASDF finds. Type a
+part of a name to find one, and press `RET` or click to add or remove it. You can also
+type or paste (`C-y`) several names or paths, with spaces, commas or line breaks between
+them. `M-a` adds all rows shown, so `local M-a` adds all your local projects, and `M-d`
+removes them. The list is in `~/.local/share/cloud-view/search-list.sexp`.
+
 ## Mouse
 
 Drag to rotate, and drag with the right button to pan. Zooming in with the wheel
@@ -158,6 +170,7 @@ page with all of them, in your web browser.
 | `C-f`, `C-b` | next, previous cube |
 | `RET` or `M-.` | open the selection |
 | `C-s`, `C-r` | search by name |
+| `s`, `l` | search many projects, choose which |
 | `v` | show the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | show only what is around the selection, or all; widen, narrow |
 | `b`, `x`, `j` | bookmark the selection with a note, remove that, go to a bookmark |
@@ -311,7 +324,7 @@ variables that macros of the project bind may count as uses, and packages create
 macros are not seen.
 
 The viewer never evaluates anything it reads. That includes `#.`, `.asd` files,
-`CAST.sexp`, saved timings, bookmarks, and what comes back from another Lisp. It reads
+`CAST.sexp`, saved timings, bookmarks, the search list, and what comes back from another Lisp. It reads
 `defsystem` forms as data, so it can't know what an `.asd` file computes: where a
 file name is computed it shows all the files it could be, and features that the
 `.asd` file adds under some condition are left out. That is what the notice and
@@ -348,6 +361,7 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/unused.lisp` marks what nothing refers to, and `src/changes.lisp` what git says is
   new
 - `src/bookmarks.lisp` keeps bookmarks and notes
+- `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes
 - `src/preview.lisp` shows source
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that

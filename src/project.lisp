@@ -881,6 +881,38 @@ or NIL if nothing is."
                   (error 'project-not-found :designator (pathname-name path))))))
           (t (build-project (file-namestring path) (namestring path) (list path) '())))))
 
+(defun find-source (designator)
+  "What the project DESIGNATOR would be read from: its name, the designator that it gets,
+its files, and a function that calls another one with the features they are read with."
+  (labels ((from-system (system)
+             (values (system-name system) (system-name system)
+                     (split-dependencies system)
+                     (lambda (function) (call-with-system-features system function))))
+           (from-files (name path files)
+             (values name (namestring path) files #'funcall))
+           (from-path (path)
+             (let ((path (or (uiop:directory-exists-p path) path)))
+               (cond ((uiop:directory-pathname-p path)
+                      (let ((asd (asd-in-directory path)))
+                        (if asd
+                            (from-path asd)
+                            (from-files (car (last (pathname-directory path))) path
+                                        (lisp-files-below path)))))
+                     ((equal (pathname-type path) "asd")
+                      (let ((names (open-asd path)))
+                        (from-system (find-system
+                                      (or (find (pathname-name path) names :test #'string=)
+                                          (first names))))))
+                     (t (from-files (file-namestring path) path (list path)))))))
+    (cond ((path-designator-p designator)
+           (from-path (truename (uiop:parse-native-namestring (expand-path designator)))))
+          ((string= designator "sbcl")
+           (values "sbcl" "sbcl" (sbcl-files (sbcl-source-directory))
+                   (lambda (function)
+                     (let ((*source-features* (sbcl-features))) (funcall function)))))
+          (t (from-system (or (find-system designator)
+                              (error 'project-not-found :designator designator)))))))
+
 (defun path-designator-p (string)
   (or (find #\~ string :end (min 1 (length string)))
       (find #\. string :end (min 1 (length string)))

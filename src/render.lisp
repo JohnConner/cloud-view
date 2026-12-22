@@ -660,10 +660,63 @@ changed."
                (add-region app 0 y (app-width app) (1- *line-height*)
                            (lambda (app) (accept-match app number)))))))
 
+(defun draw-search-list (app list)
+  "The window in which the user chooses the projects to search."
+  (let* ((font (app-font app)) (mini (search-list-minibuffer list))
+         (matches (minibuffer-matches mini)) (index (minibuffer-index mini))
+         (width (min 760 (- (app-width app) 20)))
+         (height (max 160 (- (app-height app) *bar-height* 60)))
+         (x (floor (- (app-width app) width) 2)) (y (+ *bar-height* 12))
+         (rows (max 1 (floor (- height 104) *line-height*)))
+         (first (max 0 (min (- (or index 0) (floor rows 2)) (- (length matches) rows))))
+         (path-p (path-designator-p (minibuffer-text mini))))
+    (draw-box (1- x) (1- y) (+ width 2) (+ height 2) '(0.28 0.32 0.46) 0.9)
+    (draw-box x y width height '(0.09 0.10 0.16) 0.98)
+    (add-region app x y width height #'identity)
+    (draw-text font (format nil "Projects to search: ~D chosen"
+                            (length (search-list-projects list)))
+               (+ x 14) (+ y 10) *text*)
+    (draw-text font "Projects that you open are searched, too." (+ x 14) (+ y 30) *dim-text*)
+    (loop for name in (nthcdr first matches)
+          for number from first
+          repeat rows
+          for top from (+ y 58) by *line-height*
+          for origin = (cdr (assoc name (search-list-choices list) :test #'string=))
+          do (let ((name name) (number number) (listed (listed-p list name)))
+               (when (or (eql number index)
+                         (mouse-in-p app x top width (1- *line-height*)))
+                 (draw-box (+ x 6) top (- width 12) *line-height* '(0.20 0.26 0.42)))
+               (unless path-p
+                 (draw-box (+ x 14) (+ top 4) 11 11 (if listed '(0.40 1.0 0.45) '(0.30 0.33 0.45)))
+                 (unless listed (draw-box (+ x 16) (+ top 6) 7 7 '(0.09 0.10 0.16))))
+               (draw-text font (clip name 60) (+ x 34) (+ top 1) (if listed *text* *dim-text*))
+               (when origin
+                 (draw-text font origin (- (+ x width) 14 (text-width font origin)) (+ top 1)
+                            *dim-text*))
+               (add-region app x top width (1- *line-height*)
+                           (lambda (app)
+                             (handler-case
+                                 (if path-p
+                                     (replace-text app name)
+                                     (toggle-listed app list name))
+                               (error (condition) (say app "~A" condition)))
+                             (setf (minibuffer-index mini) (and (not path-p) number))))))
+    (when (null matches)
+      (draw-text font "RET adds what you have typed" (+ x 34) (+ y 59) *dim-text*))
+    (let ((left (+ x 10)) (top (- (+ y height) 36)))
+      (loop for (label key) in '(("Add or remove  RET" "RET") ("Add all shown  M-a" "M-a")
+                                 ("Remove all shown  M-d" "M-d") ("Close  C-g" "C-g"))
+            do (let ((key key))
+                 (setf left (draw-button app label left top 26
+                                         (lambda (app) (handle-key app key)))))))
+    (let ((message (app-message app)))
+      (draw-text font (clip message 80) (+ x 330) (+ y 10) '(1.0 0.92 0.55)))))
+
 (defun draw-echo-area (app)
   (let* ((font (app-font app)) (mini (app-minibuffer app))
          (top (- (app-height app) 26)))
-    (when (and mini (minibuffer-matches mini)) (draw-matches app mini))
+    (cond ((and mini (minibuffer-panel mini)) (funcall (minibuffer-panel mini) app))
+          ((and mini (minibuffer-matches mini)) (draw-matches app mini)))
     (draw-box 0 top (app-width app) 26 '(0.08 0.09 0.13) 0.97)
     (add-region app 0 top (app-width app) 26 #'identity)
     (cond (mini

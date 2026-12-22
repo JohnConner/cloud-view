@@ -537,6 +537,24 @@ can be found."
     (with-standard-io-syntax
       (let ((*read-eval* nil) (*readtable* *data-readtable*)) (read in)))))
 
+(defun write-data-file (file list)
+  "Write the property list LIST, for READ-RESULT. The items of lists in it get lines of
+their own. This writes to another file first, so that nothing is lost if that fails."
+  (let ((partial (uiop:parse-native-namestring
+                  (format nil "~A.partial" (uiop:native-namestring file)))))
+    (ensure-directories-exist file)
+    (with-open-file (out partial :direction :output :if-exists :supersede
+                                 :external-format :utf-8)
+      (with-standard-io-syntax
+        ;; Plain strings, so that nothing needs a # to be read again.
+        (let ((*print-readably* nil))
+          (format out "(~{~S ~:[~S~;(~:*~{~S~^~%  ~})~]~^~% ~})~%"
+                  (loop for (key value) on list by #'cddr
+                        collect key
+                        collect (and (consp value) value)
+                        unless (consp value) collect value)))))
+    (uiop:rename-file-overwriting-target partial file)))
+
 ;;; Settings of a project, in CAST.sexp in its directory. The file may have come with
 ;;; the project, so what it says is checked like anything else that is read.
 

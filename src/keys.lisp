@@ -48,6 +48,7 @@
   accept            ; called with the final text
   change            ; called with the text after every edit, or NIL
   cancel            ; called on C-g, or NIL
+  panel             ; draws the matches in a way of its own, called with the app, or NIL
   pick              ; called with a node that the user clicks instead, or NIL
   keys)             ; extra keys: alist of key -> function
 

@@ -28,6 +28,7 @@
                (:file "variable")
                (:file "preview")
                (:file "bookmarks")
+               (:file "search")
                (:file "path")
                (:file "classes")
                (:file "unused")
