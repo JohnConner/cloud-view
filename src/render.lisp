@@ -144,11 +144,11 @@ and fit the cloud unless zoomed by hand."
 (defparameter *uses-color* '(0.25 0.90 0.55))
 (defparameter *used-by-color* '(1.0 0.45 0.60))
 
-(defun draw-edges (graph lit profile circle)
+(defun draw-edges (graph lit profile circle marks)
   "Edges of the node LIT are drawn brighter, and those from its users in another color.
 With a PROFILE, see DRAW-TIMINGS."
   (let* ((edges (graph-edges graph))
-         (fade (* (if profile 0.35 1.0)
+         (fade (* (if (or profile marks) 0.35 1.0)
                   (min 1.0 (sqrt (/ 500.0 (max 1 (length edges))))))))
     (gl:line-width 1.2)
     (gl:begin :lines)
@@ -157,7 +157,7 @@ With a PROFILE, see DRAW-TIMINGS."
                      (and profile (gethash edge (profile-shown profile))))
             do (let ((bright (and lit (or (eq (edge-from edge) lit) (eq (edge-to edge) lit)))))
                  (ecase (edge-kind edge)
-                   (:syntax (gl:color 0.35 0.55 0.85 (if bright 0.9 (* 0.40 (max 0.4 fade)))))
+                   ((:syntax :method) (gl:color 0.35 0.55 0.85 (if bright 0.9 (* 0.40 (max 0.4 fade)))))
                    (:semantic (destructuring-bind (r g b)
                                   (if (and bright (eq (edge-to edge) lit))
                                       *used-by-color*
@@ -200,8 +200,18 @@ With a PROFILE, see DRAW-TIMINGS."
                (draw-edge-line edge)
                (gl:end)))))
 
+(defun draw-marked-edges (marks)
+  (gl:line-width 4.0)
+  (gl:begin :lines)
+  (dolist (edge (marks-edges marks))
+    (destructuring-bind (r g b) (first (gethash (edge-to edge) (marks-nodes marks)))
+      (gl:color r g b 0.95))
+    (draw-edge-line edge))
+  (gl:end))
+
 (defun point-size (app node)
   (* (max 0.8 (min 1.6 (/ (app-height app) 800.0)))
+     (if (and (marked-p (current-visit app) node) (null (node-owner node))) 1.5 1.0)
      (case (node-kind node)
        (:project 18.0) (:package 13.0) (:file 9.0)
        ((:list :atom) 5.5)
@@ -209,8 +219,9 @@ With a PROFILE, see DRAW-TIMINGS."
        (t 7.5))))
 
 (defun draw-points (app graph profile)
-  "With a PROFILE, code that took no time fades, so that the lines stand out."
-  (let ((by-size (make-hash-table)))
+  "With a PROFILE, code that took no time fades, so that the lines stand out. So does
+what is not marked, when something is."
+  (let* ((by-size (make-hash-table)) (visit (current-visit app)) (marks (visit-marks visit)))
     (loop for node across (graph-nodes graph)
           unless (cube-p node)
             do (push node (gethash (point-size app node) by-size)))
@@ -218,11 +229,14 @@ With a PROFILE, see DRAW-TIMINGS."
           do (gl:point-size size)
              (gl:begin :points)
              (dolist (node nodes)
-               (destructuring-bind (r g b) (node-color node)
-                 (gl:color r g b (if (and profile (node-definition node)
-                                          (null (gethash node (profile-nodes profile))))
-                                     0.3
-                                     1.0)))
+               (let ((mark (marked-p visit node)))
+                 (destructuring-bind (r g b)
+                     (if (and mark (null (node-owner node))) (first mark) (node-color node))
+                   (gl:color r g b (cond (marks (if mark 1.0 0.25))
+                                         ((and profile (node-definition node)
+                                               (null (gethash node (profile-nodes profile))))
+                                          0.3)
+                                         (t 1.0)))))
                (gl:vertex (node-x node) (node-y node) (node-z node)))
              (gl:end))))
 
@@ -261,8 +275,9 @@ With a PROFILE, see DRAW-TIMINGS."
           (gl:end))))))
 
 (defun draw-cloud (app)
-  (let ((graph (current-graph app))
-        (profile (visit-profile (current-visit app)))
+  (let* ((visit (current-visit app))
+        (graph (current-graph app))
+        (profile (visit-profile visit))
         (lit (or (app-hover app) (selected app))))
     (set-camera app)
     (gl:enable :depth-test)
@@ -270,8 +285,9 @@ With a PROFILE, see DRAW-TIMINGS."
           when (cube-p node) do (draw-cube app node lit))
     ;; Lines are translucent, so they must not hide the points behind them.
     (gl:depth-mask nil)
-    (draw-edges graph lit profile (visit-circle (current-visit app)))
-    (when profile (draw-timings profile (visit-circle (current-visit app))))
+    (draw-edges graph lit profile (visit-circle visit) (visit-marks visit))
+    (when profile (draw-timings profile (visit-circle visit)))
+    (when (visit-marks visit) (draw-marked-edges (visit-marks visit)))
     (gl:depth-mask t)
     (draw-points app graph profile)
     (gl:disable :depth-test)))
@@ -380,10 +396,30 @@ With a PROFILE, see DRAW-TIMINGS."
                                           (handler-case (funcall command app)
                                             (error (condition) (say app "~A" condition))))))))))))
 
+(defun draw-marks-bar (app)
+  "What is marked, and the way to end that."
+  (let* ((visit (current-visit app)) (marks (and visit (visit-marks visit)))
+         (font (app-font app)) (y (+ *bar-height* 88 (if (and visit (visit-circle visit)) 30 0))))
+    (when marks
+      (let ((x 12))
+        (draw-text font (marks-title marks) x (+ y 3) '(1.0 1.0 1.0))
+        (incf x (+ 14 (text-width font (marks-title marks))))
+        (loop for (color label) in (marks-legend marks)
+              do (draw-box x (+ y 9) 8 8 color)
+                 (draw-text font label (+ x 13) (+ y 3) *dim-text*)
+                 (incf x (+ 27 (text-width font label))))
+        (draw-button app (format nil "Hide  ~A" (marks-key marks)) x y 24
+                     (lambda (app)
+                       (setf (visit-marks visit) nil)
+                       (say app "")))))))
+
 (defun label-rank (app node)
   "Lower ranks get their label first. NIL means no label."
   (cond ((eq node (selected app)) 0)
         ((eq node (app-hover app)) 0)
+        ((and (visit-marks (current-visit app)) (null (node-owner node)))
+         (cond ((marked-p (current-visit app) node) 1.5)
+               ((or (cube-p node) (eq :project (node-kind node))) 3)))
         ;; The busiest code is what a profile is for.
         ((and (visit-profile (current-visit app)) (node-definition node)
               (> (node-share app node) 0.03))
@@ -417,10 +453,10 @@ With a PROFILE, see DRAW-TIMINGS."
                                     (and (= (first a) (first b)) (< (second a) (second b)))))))
     (loop for (rank depth node x y) in wanted
           while (< drawn 90)
-          do (let* ((label (if (plusp (node-share app node))
-                               (format nil "~A ~D%" (node-label node)
-                                       (round (* 100 (node-share app node))))
-                               (node-label node)))
+          do (let* ((number (rest (marked-p (current-visit app) node)))
+                    (label (format nil "~@[~D. ~]~A~@[ ~D%~]" number (node-label node)
+                                   (and (plusp (node-share app node))
+                                        (round (* 100 (node-share app node))))))
                     (width (text-width font label))
                     (height (font-cell-height font))
                     (offset (if (cube-p node)
@@ -712,6 +748,7 @@ With a PROFILE, see DRAW-TIMINGS."
   (draw-trail app)
   (draw-check app)
   (draw-circle-bar app)
+  (draw-marks-bar app)
   (unless (or (current-graph app) (app-loading app) (app-minibuffer app))
     (let ((text "Press C-x C-f or click Open project to choose what to view"))
       (draw-text (app-font app) text

@@ -19,7 +19,8 @@
 
 (defstruct edge
   from to
-  kind)  ; :syntax (parent->child), :semantic (uses), :boundary (into a cube) or :trail
+  kind)  ; :syntax (parent->child), :semantic (uses), :boundary (into a cube), :trail, or
+         ; :method (generic function->method)
 
 (defstruct graph
   (nodes (make-array 0 :adjustable t :fill-pointer 0))
@@ -30,6 +31,7 @@
   "A project the user has opened."
   project graph
   (circle nil) ; the CIRCLE that is shown instead of all of GRAPH, or NIL
+  (marks nil)  ; MARKS on some of its nodes, or NIL
   selected   ; a NODE or NIL
   profile)   ; a PROFILE while its timings are shown
 
@@ -38,6 +40,15 @@
 
 (defun hub-p (node)
   (member (node-kind node) '(:project :package :file)))
+
+(defun definition-of (node)
+  "NODE, or for a piece of a syntax tree the definition that it is in."
+  (or (node-owner node) node))
+
+(defun use-edge-p (edge)
+  "True if EDGE goes from something to what it uses. Whoever calls a generic function
+uses its methods."
+  (member (edge-kind edge) '(:semantic :boundary :method)))
 
 (defun end-node-p (node)
   "True for nodes with source to edit: definitions and pieces of their syntax."
@@ -100,6 +111,55 @@
         do (add-edge graph previous cube :trail)
            (setf previous cube)))
 
+;;; Methods hang from their generic function
+
+(defun function-label (definition)
+  "The label of the function that the method or generic function DEFINITION is of."
+  (nth-value 1 (defined-name (second (cst-form (definition-cst definition))))))
+
+(defun mentions (definition name)
+  "How often the symbol NAME is in DEFINITION."
+  (let ((count 0))
+    (map-refs (lambda (ref) (when (string= name (ref-name ref)) (incf count)))
+              (definition-cst definition))
+    count))
+
+(defun group-methods (definitions)
+  "A table from each method in DEFINITIONS to its generic function there. A method that
+has none there goes to (LABEL . PACKAGE), if others are like it."
+  (let ((generics (make-hash-table :test 'equal)) (alone (make-hash-table :test 'equal))
+        (owners (make-hash-table :test 'eq)))
+    (dolist (definition definitions)
+      (when (string= "DEFGENERIC" (or (head-name (definition-cst definition)) ""))
+        (push definition (gethash (function-label definition) generics))))
+    (dolist (definition definitions)
+      (when (and (eq :method (definition-kind definition)) (definition-name definition))
+        (let* ((label (function-label definition))
+               (candidates (gethash label generics))
+               (generic (or (find-if (lambda (generic)
+                                       (member generic (definition-local-uses definition)))
+                                     candidates)
+                            (find (definition-package definition) candidates
+                                  :key #'definition-package :test #'string=))))
+          (if generic
+              (setf (gethash definition owners) generic)
+              (push definition (gethash (cons label (definition-package definition)) alone))))))
+    (maphash (lambda (key methods)
+               (when (rest methods)
+                 (dolist (method methods) (setf (gethash method owners) key))))
+             alone)
+    owners))
+
+(defun methods-behind (definitions owners)
+  "DEFINITIONS with the methods of each generic function right after it."
+  (let ((methods (make-hash-table :test 'eq)))
+    (dolist (definition (reverse definitions))
+      (let ((owner (gethash definition owners)))
+        (when (definition-p owner) (push definition (gethash owner methods)))))
+    (loop for definition in definitions
+          unless (definition-p (gethash definition owners))
+            append (cons definition (gethash definition methods)))))
+
 (defun build-graph (project trail)
   "The cloud for PROJECT: its own definitions, and a cube where it meets each dependency."
   (let* ((graph (make-graph))
@@ -108,6 +168,8 @@
          (hubs (make-hash-table :test 'equal))
          (nodes (make-hash-table :test 'eq))
          (several-files (rest (project-files project)))
+         (owners (group-methods (project-definitions project)))
+         (definitions (methods-behind (project-definitions project) owners))
          (spread (+ 4.0 (sqrt (float (length (project-definitions project)))))))
     (labels ((package-hub (name)
                (or (gethash name hubs)
@@ -134,6 +196,15 @@
                                                   :file file)))
                           (add-edge graph parent hub :syntax)
                           (setf (gethash key hubs) hub))))))
+             (method-hub (owner method)
+               ;; Methods of a function that is not defined here, like PRINT-OBJECT.
+               (or (gethash owner hubs)
+                   (let* ((parent (package-hub (package-name-of method)))
+                          (hub (add-node-near graph parent (* 0.5 spread)
+                                              :label (first owner) :kind :generic
+                                              :charge 2.0 :color (kind-color :generic))))
+                     (add-edge graph parent hub :syntax)
+                     (setf (gethash owner hubs) hub))))
              (package-name-of (definition)
                ;; IN-PACKAGE may have used a nickname.
                (let* ((name (definition-package definition))
@@ -142,8 +213,12 @@
                                           (member name (pkg-nicknames pkg) :test #'string=)))
                                     (project-packages project))))
                  (if pkg (pkg-name pkg) name))))
-      (dolist (definition (project-definitions project))
-        (let ((hub (file-hub (package-name-of definition) (definition-file definition))))
+      (dolist (definition definitions)
+        (let* ((owner (gethash definition owners))
+               (hub (cond ((definition-p owner) (gethash owner nodes))
+                          (owner (method-hub owner definition))
+                          (t (file-hub (package-name-of definition)
+                                       (definition-file definition))))))
           (let ((node (add-node-near graph hub 1.5
                                      :label (definition-label definition)
                                      :kind (definition-kind definition)
@@ -153,10 +228,17 @@
                                      :line (definition-line definition)
                                      :column (definition-column definition))))
             (setf (gethash definition nodes) node)
-            (add-edge graph hub node :syntax))))
-      (dolist (definition (project-definitions project))
+            (add-edge graph hub node (if owner :method :syntax)))))
+      (dolist (definition definitions)
         (dolist (used (definition-local-uses definition))
-          (add-edge graph (gethash definition nodes) (gethash used nodes) :semantic)))
+          ;; That a method has the name of its function in it is not a use.
+          (let* ((owner (gethash definition owners)) (group (gethash used owners))
+                 ;; A name with nothing but methods leads to one of them. Go to all.
+                 (used (if (consp group) (gethash group hubs) (gethash used nodes))))
+            (unless (and owner
+                         (eq used (gethash owner (if (consp owner) hubs nodes)))
+                         (= 1 (mentions definition (definition-name definition))))
+              (add-edge graph (gethash definition nodes) used :semantic)))))
       (add-trail-cubes graph root trail)
       (dolist (dependency (project-dependencies project))
         ;; A dependency we already came through keeps its bright trail cube.
@@ -373,6 +455,7 @@ away pushes as one. That keeps projects with thousands of definitions moving."
   "Natural length and stiffness."
   (ecase kind
     (:syntax (values 1.2 2.0))
+    (:method (values 1.2 1.0))
     (:semantic (values 3.0 0.05))   ; weaker, or shared helpers crush the cloud
     (:boundary (values 5.0 0.2))
     (:trail (values 7.0 1.5))))

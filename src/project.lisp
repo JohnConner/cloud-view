@@ -584,11 +584,115 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
            :builtin)
           (t :missing))))
 
+;;; Local names. A parameter called LIST or START is not a use of the function START.
+
+(defparameter *binding-forms*
+  '((:pairs "LET" "LET*" "PROG" "PROG*" "DO" "DO*" "SYMBOL-MACROLET" "WITH-SLOTS"
+     "WITH-ACCESSORS" "WHEN-LET" "WHEN-LET*" "IF-LET")
+    (:first "DOLIST" "DOTIMES" "DO-SYMBOLS" "DO-EXTERNAL-SYMBOLS" "WITH-OPEN-FILE"
+     "WITH-OUTPUT-TO-STRING" "WITH-INPUT-FROM-STRING" "WITH-OPEN-STREAM")
+    (:lambda-list "LAMBDA" "MULTIPLE-VALUE-BIND" "DESTRUCTURING-BIND")
+    (:functions "FLET" "LABELS" "MACROLET"))
+  "Forms whose second element binds names, by what it looks like.")
+
+(defun local-names (cst)
+  "A function that tells whether a symbol of a name in CST can be a use of something
+outside, and is not only a local variable or function. It takes standard binding forms
+into account, and doesn't know those of other macros."
+  (let ((bound (make-hash-table :test 'equal))     ; name -> T, or :FUNCTION
+        (called (make-hash-table :test 'equal)))   ; names of functions, classes or quoted
+    (labels ((name-of (cst) (and (ref-p (cst-form cst)) (ref-name (cst-form cst))))
+             (unquote-p (cst)
+               ;; Code for the macro itself, in a backquoted form
+               (and (consp (cst-form cst))
+                    (member (first (cst-form cst))
+                            '(eclector.reader:unquote eclector.reader:unquote-splicing))))
+             (bind (cst)
+               (let ((name (name-of cst)))
+                 (cond ((unquote-p cst) (walk cst))
+                       ((null name) (mapc #'bind (cst-children cst)))
+                       ((uiop:string-prefix-p "&" name))
+                       ((not (gethash name bound)) (setf (gethash name bound) t)))))
+             (call (cst) (when (name-of cst) (setf (gethash (name-of cst) called) t)))
+             (walk-all (csts) (mapc #'walk csts))
+             (pairs (csts)
+               (dolist (cst csts)
+                 (cond ((unquote-p cst) (walk cst))
+                       ((cst-children cst)
+                        (bind (first (cst-children cst)))
+                        (when (second (cst-children cst)) (call (second (cst-children cst))))
+                        (walk-all (rest (cst-children cst))))
+                       (t (bind cst)))))
+             (lambda-list (cst)
+               ;; (PARAMETER CLASS), (PARAMETER DEFAULT SUPPLIED-P) or a name
+               (dolist (parameter (cst-children cst))
+                 (let ((parts (cst-children parameter)))
+                   (cond ((or (null parts) (unquote-p parameter)) (bind parameter))
+                         (t (bind (first parts))
+                            (when (second parts) (call (second parts)) (walk (second parts)))
+                            (mapc #'bind (cddr parts)))))))
+             (walk (cst)
+               (let* ((form (cst-form cst)) (children (cst-children cst))
+                      (head (head-name cst)) (second (second children))
+                      (kind (and head
+                                 (car (find-if (lambda (entry)
+                                                 (member head (rest entry) :test #'string=))
+                                               *binding-forms*)))))
+                 (cond
+                   ((or (atom form) (null children)))
+                   ((member (car form) '(quote function))
+                    (map-refs (lambda (ref) (setf (gethash (ref-name ref) called) t)) cst)
+                    (walk-all children))
+                   ((null head) (walk-all children))
+                   (t
+                    (call (first children))
+                    (case (if (and second (unquote-p second)) :unknown kind)
+                      (:pairs (pairs (and second (cst-children second)))
+                       (walk-all (cddr children)))
+                      (:first
+                       (when (and second (cst-children second))
+                         (bind (first (cst-children second)))
+                         (walk-all (rest (cst-children second))))
+                       (walk-all (cddr children)))
+                      (:lambda-list (when second (lambda-list second))
+                       (walk-all (cddr children)))
+                      (:functions
+                       (dolist (one (and second (cst-children second)))
+                         (when (cst-children one)
+                           (let ((name (name-of (first (cst-children one)))))
+                             (when name (setf (gethash name bound) :function)))
+                           (when (second (cst-children one))
+                             (lambda-list (second (cst-children one))))
+                           (walk-all (cddr (cst-children one)))))
+                       (walk-all (cddr children)))
+                      (t
+                       (cond
+                         ((string= head "LOOP")
+                          (loop for (word next) on (rest children)
+                                when (and next (member (name-of word) '("FOR" "AS" "WITH" "INTO")
+                                                       :test #'equal))
+                                  do (bind next)
+                                else do (walk word)))
+                         ((and (defining-head-p head)
+                               (member (kind-of-form head) '(:function :macro :method :generic)))
+                          (let ((parameters (find-if (lambda (child) (listp (cst-form child)))
+                                                     (cddr children))))
+                            (when parameters (lambda-list parameters))
+                            (walk-all (remove parameters (cddr children)))))
+                         (t (walk-all (rest children)))))))))))
+      (walk cst))
+    (lambda (name)
+      (case (gethash name bound)
+        ((nil) t)
+        (:function nil)
+        (t (gethash name called))))))
+
 (defun link-project (name packages definitions declared &optional live-p)
   "Fill in what each definition uses. Returns the project's dependencies."
   (let ((resolver (make-project-resolver packages definitions live-p))
         (dependencies (make-hash-table :test 'equal))
-        (order '()) (done 0) (total (length definitions)))
+        (order '()) (done 0) (total (length definitions))
+        (outside-p nil)) ; function from LOCAL-NAMES for the definition at hand
     (flet ((dependency (system)
              (or (gethash system dependencies)
                  (progn (push system order)
@@ -598,9 +702,20 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
       (mapc #'dependency declared)
       (dolist (definition definitions)
         (when (zerop (mod (incf done) 100)) (note-progress :link done total))
+        (setf outside-p nil)
         (map-refs
          (lambda (ref)
            (let ((target (resolve resolver ref (definition-package definition))))
+             ;; Only a variable is used by binding it.
+             (when (and target
+                        (not (and (definition-p target)
+                                  (or (eq :variable (definition-kind target))
+                                      (uiop:string-prefix-p "*" (ref-name ref)))))
+                        (not (funcall (or outside-p
+                                          (setf outside-p
+                                                (local-names (definition-cst definition))))
+                                      (ref-name ref))))
+               (setf target nil))
              (typecase target
                (definition
                 (unless (eq target definition)

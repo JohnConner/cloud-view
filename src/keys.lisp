@@ -48,6 +48,7 @@
   accept            ; called with the final text
   change            ; called with the text after every edit, or NIL
   cancel            ; called on C-g, or NIL
+  pick              ; called with a node that the user clicks instead, or NIL
   keys)             ; extra keys: alist of key -> function
 
 (defun update-matches (app)
@@ -133,6 +134,12 @@
     (setf (app-minibuffer app) nil)
     (handler-case (funcall (minibuffer-accept mini)
                            (or (and index (nth index (minibuffer-matches mini))) text))
+      (error (condition) (say app "~A" condition)))))
+
+(defun pick-node (app node)
+  "The user clicked NODE while a prompt asks for one."
+  (let ((mini (shiftf (app-minibuffer app) nil)))
+    (handler-case (funcall (minibuffer-pick mini) node)
       (error (condition) (say app "~A" condition)))))
 
 (defun accept-match (app index)
@@ -294,10 +301,14 @@
 (setf *command-group* "Moving within a project")
 
 (defun step-selection (app step test)
-  "Select the next node after the current one that passes TEST, going around."
+  "Select the next node after the current one that passes TEST, going around.
+While some definitions are marked, that is the next one of those."
   (let ((graph (current-graph app)))
     (when graph
-      (let* ((nodes (remove-if-not test (graph-nodes graph)))
+      (let* ((marks (visit-marks (current-visit app)))
+             (nodes (remove-if-not test (if (and marks (not (eq test #'cube-p)))
+                                            (coerce (marks-order marks) 'vector)
+                                            (graph-nodes graph))))
              (count (length nodes))
              (place (position (selected app) nodes)))
         (if (zerop count)
@@ -402,10 +413,6 @@
       (select app node))))
 
 ;;; Commands: showing only a part
-
-(defun definition-of (node)
-  "NODE, or for a piece of a syntax tree the definition that it is in."
-  (or (node-owner node) node))
 
 (defun show-circle (app center steps)
   (let ((visit (current-visit app)))

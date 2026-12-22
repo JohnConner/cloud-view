@@ -124,11 +124,13 @@ An EQL specializer is written \"=...\" and matches any other."
 
 (defun entry-edge (graph profile node)
   "The line that shows time entering at NODE from outside: from the cube of the
-project that called it, or else from its file."
+project that called it, or else from its file or generic function."
   (if (profile-entry profile)
       (call-edge graph profile (profile-entry profile) node)
       (loop for edge across (graph-edges graph)
-              thereis (and (eq node (edge-to edge)) (eq :syntax (edge-kind edge)) edge))))
+              thereis (and (eq node (edge-to edge))
+                            (member (edge-kind edge) '(:syntax :method))
+                            edge))))
 
 (defun trace-paths (find-node traces)
   "TRACES, a list of (COUNT . FRAMES) with the innermost frame first, as a list of

@@ -250,6 +250,7 @@ before it is laid out, and THEN with the visit when it is on screen."
            (when (eq old (current-visit app))
              (keep-opened app (project-designator project) visit since)
              (setf (visit-circle visit) (visit-circle old)
+                   (visit-marks visit) (visit-marks old)
                    (visit-selected visit) (visit-selected old))
              (let ((project (visit-project visit)) (graph (visit-graph visit)))
                (setf (visit-graph visit) (visit-graph old))

@@ -101,6 +101,15 @@ or with nothing selected, shows the whole project again.
 Lines from the selection, or from what the mouse is on, are green toward what it uses
 and pink from what uses it.
 
+Methods hang from their generic function, and using the function counts as using them.
+A name that is only a local variable or function where it stands is not a use. The
+viewer knows this from the standard binding forms, but not from other macros.
+
+`p` shows how the selection reaches another definition or a cube. Type its name or
+click it. The shortest way there is numbered, everything else fades, and `C-n` and
+`C-p` follow it. If there is only a way in the other direction, you get that. `p`
+again hides it.
+
 ## Mouse
 
 Drag to rotate, and drag with the right button to pan. Zooming in with the wheel
@@ -126,6 +135,7 @@ page with all of them, in your web browser.
 | `v` | show the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | show only what is around the selection, or all; widen, narrow |
 | `+`, `-` | show, hide the syntax tree of a definition |
+| `p` | show how the selection reaches another definition, or hide that |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
@@ -270,6 +280,8 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/graph.lisp` builds the cloud and lays it out
 - `src/app.lisp` holds the state and moves between projects
 - `src/circle.lisp` shows a definition with only what is around it
+- `src/marks.lisp` makes some definitions stand out, and `src/path.lisp` finds the way
+  from one to another
 - `src/keys.lisp` has the commands, chords and minibuffer
 - `src/render.lisp`, `src/font.lisp`, `src/viewer.lisp` draw it and handle events
 - `src/emacs.lisp` opens frames, and `src/help.lisp` writes and opens the help page

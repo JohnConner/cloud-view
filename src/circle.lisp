@@ -21,7 +21,7 @@ A cube is where the project ends, so nothing is followed through one."
   (let ((uses (make-hash-table :test 'eq)) (users (make-hash-table :test 'eq))
         (found (make-hash-table :test 'eq)) (nodes (list center)))
     (loop for edge across (graph-edges graph)
-          when (member (edge-kind edge) '(:semantic :boundary))
+          when (use-edge-p edge)
             do (push (edge-to edge) (gethash (edge-from edge) uses))
                (push (edge-from edge) (gethash (edge-to edge) users)))
     (setf (gethash center found) t)
@@ -116,4 +116,5 @@ A cube is where the project ends, so nothing is followed through one."
           (visit-graph visit) graph
           (visit-selected visit) (find-same-node (visit-selected visit) graph))
     (let ((center (and circle (find-same-node (circle-center circle) graph))))
-      (when center (draw-circle-around visit center (circle-steps circle))))))
+      (when center (draw-circle-around visit center (circle-steps circle))))
+    (make-marks-again visit)))

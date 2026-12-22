@@ -912,3 +912,107 @@
         (press app "C-n" "v")
         (is (search "has changed" (second (ast-graph::popup-header (ast-graph::app-popup app)))))
         (is (null (ast-graph::popup-lines (ast-graph::app-popup app))))))))
+
+(test path-between-definitions
+  (let* ((app (app-at (outer))) (visit (first (app-visits app)))
+         (graph (ast-graph::visit-graph visit)))
+    (flet ((marked () (let ((marks (ast-graph::visit-marks visit)))
+                        (and marks (mapcar #'node-label (ast-graph::marks-order marks))))))
+      (press app "p")
+      (is (search "Select the definition" (app-message app)))
+      (ast-graph::select app (node graph "run"))
+      (press app "p" "c" "o" "u" "n" "t" "RET")
+      (is (equal '("run" "helper" "*count*") (marked)))
+      (is (search "run -> helper -> *count*" (app-message app)))
+      (press app "C-n")
+      (is (string= "helper" (node-label (selected app))))
+      (press app "C-p" "p")
+      (is (null (marked)))
+      ;; Clicking the other end, and a path that only goes the other way.
+      (ast-graph::select app (node graph "*count*"))
+      (press app "p")
+      (ast-graph::pick-node app (node graph "run"))
+      (is (equal '("run" "helper" "*count*") (marked)))
+      (is (search "Only the other way" (app-message app)))
+      ;; To a cube, out of a circle that doesn't have it.
+      (press app "p")
+      (ast-graph::select app (node graph "helper"))
+      (press app "f" "p")
+      (ast-graph::pick-node app (node graph "inner"))
+      (is (null (marked)))
+      (is (search "Neither" (app-message app)))
+      (ast-graph::select app (node graph "run"))
+      (press app "p")
+      (ast-graph::pick-node app (node graph "inner"))
+      (is (equal '("run" "inner") (marked)))
+      (is (null (ast-graph::visit-circle visit)))
+      ;; The path is still there after reading again.
+      (press app "g")
+      (is (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
+      (setf visit (first (app-visits app)))
+      (is (equal '("run" "inner") (marked)))
+      (is (eq (node (ast-graph::visit-graph visit) "run")
+              (first (ast-graph::marks-order (ast-graph::visit-marks visit))))))))
+
+(defun call-with-source (function &rest forms)
+  "Call FUNCTION with the project in a file with the source FORMS, which are strings."
+  (uiop:with-temporary-file (:pathname file :stream out :type "lisp")
+    (format out "~{~A~%~}" forms)
+    (finish-output out)
+    (funcall function (load-project (uiop:native-namestring file)))))
+
+(defun project-of (&rest forms)
+  (apply #'call-with-source #'identity forms))
+
+(defun edges-of (graph kind)
+  "The edges of KIND in GRAPH as pairs of labels."
+  (loop for edge across (graph-edges graph)
+        when (eq kind (edge-kind edge))
+          collect (list (node-label (edge-from edge)) (node-label (edge-to edge)))))
+
+(test methods-hang-from-their-generic-function
+  (call-with-source
+   (lambda (project)
+     (let ((graph (build-graph project '())))
+       (is (equal '(("area" "area square") ("area" "area box")
+                    ("print-object" "print-object square t")
+                    ("print-object" "print-object box t"))
+                  (edges-of graph :method)))
+       ;; Only a method that calls the function again uses it.
+       (is (equal '("area box" "print-object square t" "total")
+                  (sort (mapcar #'first (edges-of graph :semantic)) #'string<)))
+       (is (not (member "describe-object" (map 'list #'node-label (graph-nodes graph))
+                        :test #'string=)))
+       (is (equal '("total" "area" "area box")
+                  (mapcar #'node-label
+                          (ast-graph::marks-order
+                           (ast-graph::path-marks (make-visit :project project :graph graph)
+                                                  (node graph "total")
+                                                  (node graph "area box"))))))))
+   "(defmethod area ((s square)) (side s))"
+   "(defgeneric area (shape))"
+   "(defmethod area ((s box)) (* 6 (area (face s))))"
+   "(defmethod print-object ((s square) stream) (area s))"
+   "(defmethod print-object ((s box) stream) s)"
+   "(defmethod describe-object ((s box) stream) s)"
+   "(defun total (shapes) (reduce #'+ shapes :key #'area))"))
+
+(test local-names-are-not-uses
+  (let ((project (project-of
+                  "(defun start ())" "(defclass box () ())" "(defvar *x*)"
+                  "(defun a (start) start)" "(defun b (&key (start 0) end) (list start end))"
+                  "(defun c () (let ((start 1)) start))" "(defun d () (loop for start in x collect start))"
+                  "(defun e () (flet ((start () 1)) (start)))"
+                  "(defmethod f ((start box)) start)" "(defun g (box) box)"
+                  "(defun h () (let ((*x* 1)) (start)))" "(defun i (start) (list start #'start))"
+                  "(defun j (box) (make-instance 'box :in box))" "(defun k () (mapcar 'start x))"
+                  "(defun l (&optional (y (start))) y)" "(defun m (x) (loop for y in (start) collect y))"
+                  "(defun n () (dolist (start x) (print start)))" "(defun o () (my-macro start))"
+                  "(defmacro p (x) `(let ,(start) (let ((,(start) 1)) ,x)))")))
+    (is (equal '(("f" "box") ("h" "*x*" "start") ("i" "start") ("j" "box") ("k" "start")
+                 ("l" "start") ("m" "start") ("o" "start") ("p" "start"))
+               (loop for definition in (project-definitions project)
+                     when (definition-local-uses definition)
+                       collect (cons (subseq (definition-label definition) 0 1)
+                                     (sort (mapcar #'definition-label (definition-local-uses definition))
+                                           #'string<)))))))
