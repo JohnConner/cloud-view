@@ -40,21 +40,27 @@
     (and definition (definition-name definition)
          (eq :variable (definition-kind definition)))))
 
-(defun read-variable (place definition)
-  "What the Lisp in PLACE, :EMACS or a port, has for the variable DEFINITION: a property
-list from LOOK-UP in value-printer.lisp. Signals an error if that Lisp can't be reached."
-  (let ((file (merge-pathnames (format nil "value-~36R.lisp"
+(defun evaluate-to-file (place source package function &rest arguments)
+  "In the Lisp in PLACE, :EMACS or a port, load SOURCE and call FUNCTION of PACKAGE with
+ARGUMENTS and the name of a file for its answer. Returns the answer, read as data.
+Signals an error if that Lisp can't be reached."
+  (let ((file (merge-pathnames (format nil "answer-~36R.lisp"
                                        (random (expt 36 8) (make-random-state t)))
                                (profile-directory))))
     (ensure-directories-exist file)
     (unwind-protect
          (progn
-           (evaluate-in place (remote-call *value-printer* "CLOUD-VIEW-VALUES" "WRITE-VARIABLE"
-                                           (definition-package definition)
-                                           (definition-name definition)
-                                           (uiop:native-namestring file)))
+           (evaluate-in place (apply #'remote-call source package function
+                                     (append arguments
+                                             (list (uiop:native-namestring file)))))
            (read-result file))
       (uiop:delete-file-if-exists file))))
+
+(defun read-variable (place definition)
+  "What the Lisp in PLACE has for the variable DEFINITION: a property list from LOOK-UP
+in value-printer.lisp."
+  (evaluate-to-file place *value-printer* "CLOUD-VIEW-VALUES" "WRITE-VARIABLE"
+                    (definition-package definition) (definition-name definition)))
 
 (defun describe-place (place)
   (if (eq place :emacs) "the Lisp in Emacs" (format nil "the Lisp on port ~D" place)))
@@ -122,6 +128,8 @@ list from LOOK-UP in value-printer.lisp. Signals an error if that Lisp can't be 
                    (when (eql place (app-attached app)) (setf (app-attached app) nil))
                    (when (eq popup (app-popup app)) (setf (app-popup app) nil))
                    (say app "~A" (clip answer 140)))
-                  ((eq popup (app-popup app)) ; not closed in the meantime
-                   (fill-popup popup answer definition place)))))))
+                  (t
+                   (when (eq popup (app-popup app)) ; not closed in the meantime
+                     (fill-popup popup answer definition place))
+                   (check-visit app (current-visit app))))))))
      :name "cloud-view variable")))

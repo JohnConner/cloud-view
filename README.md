@@ -53,6 +53,24 @@ cancels. Projects stay in memory until you leave the viewer, so opening one agai
 is quick. A project whose files have changed since is read again, and `g` reads
 the one on screen again at any time.
 
+## Checking the view against ASDF
+
+The viewer reads `.asd` files without evaluating them, so it can't know what one
+computes. When a file has something in it that the viewer can't be sure about, an
+amber notice says that the view may differ from what ASDF loads, and gives a
+reason. It stays until a Lisp that has evaluated the file has said what is right:
+
+- `C-c e`, or a click on the notice, starts a separate Lisp that only evaluates
+  the `.asd` file and those it depends on. It runs under the account set with
+  `C-c u`. `C-g` stops it.
+- A profile run (`C-c p`) tells the viewer in passing.
+- So does a Lisp that the viewer is attached to, if it has the project already.
+  It is only asked what it knows, and evaluates no `.asd` file for this.
+
+The view then takes over the files, dependencies and features of that Lisp, and the
+top right corner says what changed. The answer is used until the `.asd` file
+changes. The notice is careful, so often the check finds no differences.
+
 ## Values of variables
 
 Control-click a variable (`defparameter`, `defvar`, `defconstant` and the like)
@@ -90,6 +108,7 @@ page with all of them, in your web browser.
 | `+`, `-` | show, hide the syntax tree of a definition |
 | `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
 | `C-c p`, `q` | profile, stop or hide the timings |
+| `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
 | `C-c u` | choose the user account to profile this project under |
 | `C-c r`, `C-c z` | only recent time or all of it, count from zero |
 | `C-x C-s`, `C-c o` | save timings, open saved ones |
@@ -210,15 +229,18 @@ The viewer never evaluates anything it reads. That includes `#.`, `.asd` files,
 `CAST.sexp`, saved timings, and what comes back from another Lisp. It reads
 `defsystem` forms as data, so it can't know what an `.asd` file computes: where a
 file name is computed it shows all the files it could be, and features that the
-`.asd` file adds under some condition are left out.
+`.asd` file adds under some condition are left out. That is what the notice and
+`C-c e` are for.
 
 Code runs only when you ask for it, and never in the viewer's own Lisp:
 
 | When | What runs | Where |
 |---|---|---|
 | `C-c p`, new Lisp | the project, its dependencies, their `.asd` files, and the tests or expression | a new process, under your account or the one set with `C-c u` |
-| `C-c p`, running Lisp | the same | that Lisp, under its account |
+| `C-c e` | the `.asd` files of the project and its dependencies | the same |
+| `C-c p`, running Lisp | what `C-c p` runs in a new Lisp | that Lisp, under its account |
 | Control-click on a variable | `src/value-printer.lisp`, and the program's `print-object` methods | that Lisp, under its account |
+| opening a project while attached | `src/asdf-facts.lisp`, which looks at systems that are defined already | that Lisp, under its account |
 
 When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc`.
 
@@ -232,6 +254,8 @@ When it starts, the viewer loads its own code and libraries, and your `~/.sbclrc
 - `src/emacs.lisp` opens frames, and `src/help.lisp` writes and opens the help page
 - `src/profile.lisp` runs the profiler and reads its samples, and
   `src/profile-runner.lisp` is the part that runs in the other Lisp
+- `src/check.lisp` corrects the view, and `src/asdf-facts.lisp` is the part that asks
+  ASDF in the other Lisp
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that
   runs in the other Lisp
 

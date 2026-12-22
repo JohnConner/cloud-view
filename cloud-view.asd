@@ -18,6 +18,8 @@
                (:file "font")
                (:file "app")
                (:file "keys")
+               (:static-file "asdf-facts.lisp")
+               (:file "check")
                (:static-file "value-printer.lisp")
                (:file "variable")
                (:file "help")

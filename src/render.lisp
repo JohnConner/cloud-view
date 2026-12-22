@@ -590,6 +590,37 @@ and fit the cloud unless zoomed by hand."
       (draw-box (+ x 14) (+ y 36) (* inside done) 10 '(0.25 0.62 1.0))
       (draw-text font (loading-stage loading) (+ x 14) (+ y 54) *dim-text*))))
 
+(defun draw-check (app)
+  "Whether the view is known to be what ASDF would load: a warning while it may not be."
+  (let* ((visit (current-visit app)) (project (and visit (visit-project visit)))
+         (font (app-font app)) (doubts (doubt-text app)))
+    (cond
+      (doubts
+       (let* ((room (max 20 (floor (- (app-width app) 60) (font-advance font))))
+              (lines (list (cond ((app-checking app) "CHECKING THIS VIEW...  C-g stops it")
+                                 (t "THIS VIEW MAY DIFFER FROM WHAT ASDF LOADS.  C-c e checks it"))
+                           (clip (format nil "~A: ~A~@[, and ~D more~]"
+                                         (project-name project) (first doubts)
+                                         (and (rest doubts) (length (rest doubts))))
+                                 (min room 90))))
+              (width (+ 28 (reduce #'max lines :key (lambda (line) (text-width font line)))))
+              (x (max 4 (floor (- (app-width app) width) 2)))
+              (y (+ *bar-height* 36)))
+         (draw-box x y width 48 '(1.0 0.72 0.10) (if (mouse-in-p app x y width 48) 1.0 0.94))
+         (loop for line in lines
+               for top from (+ y 5) by *line-height*
+               do (draw-text font line (+ x 14) top '(0.08 0.06 0.0)))
+         (add-region app x y width 48
+                     (lambda (app)
+                       (unless (or (app-checking app) (app-minibuffer app))
+                         (run-command app (gethash "C-c e" *keymap*)))))))
+      ((and project (project-checked project))
+       (let ((text (clip (format nil "Checked in ~A: ~:[no differences~;~:*~A~]"
+                                 (project-checked project) (project-changes project))
+                         110)))
+         (draw-text font text (- (app-width app) (text-width font text) 12)
+                    (+ *bar-height* 11) '(0.45 0.85 0.55)))))))
+
 (defun draw-popup (app popup)
   "The value of a variable, near where it was clicked."
   (let* ((font (app-font app)) (lines (popup-lines popup))
@@ -637,6 +668,7 @@ and fit the cloud unless zoomed by hand."
     (draw-legend app))
   (draw-toolbar app)
   (draw-trail app)
+  (draw-check app)
   (unless (or (current-graph app) (app-loading app) (app-minibuffer app))
     (let ((text "Press C-x C-f or click Open project to choose what to view"))
       (draw-text (app-font app) text

@@ -12,14 +12,17 @@
   asd            ; the file that describes it
   (features '()) ; that the file adds for the source
   (files '())
-  (dependencies '()))
+  (dependencies '())
+  (doubts '())   ; why this may differ from what ASDF would say, as strings
+  (facts nil))   ; the FACTS that this comes from, or NIL if it was read as data
 
 (defstruct asd
   "What an .asd file says."
   date
   (forms (make-hash-table :test 'equal))  ; system name -> options of its DEFSYSTEM
   (names '())                             ; in order
-  (features '()))                         ; that it pushes on *FEATURES*
+  (features '())                          ; that it pushes on *FEATURES*
+  (doubts '()))
 
 (defvar *asds* (make-hash-table :test 'equal :synchronized t)
   "File name -> ASD.")
@@ -97,25 +100,103 @@
        (equal "*FEATURES*" (designator-name (third form)))
        (second form)))
 
+;;; When in doubt
+;;;
+;;; A form can only be ignored without a doubt if evaluating it could not change what
+;;; the systems consist of.
+
+(defvar *doubts* '() "Reasons found so far why the reading of an .asd file may be wrong.")
+
+(defun doubt (control &rest arguments)
+  (pushnew (apply #'format nil control arguments) *doubts* :test #'string=)
+  nil)
+
+(defparameter *harmless-forms*
+  '("IN-PACKAGE" "DEFPACKAGE" "DEFINE-PACKAGE" "DECLAIM" "DEFUN" "DEFVAR" "DEFPARAMETER"
+    "DEFCONSTANT" "DEFCLASS" "DEFGENERIC" "DEFSTRUCT" "DEFTYPE" "DEFINE-CONDITION"))
+
+(defparameter *harmless-methods*
+  '("PERFORM" "OPERATION-DONE-P" "EXPLAIN" "OUTPUT-FILES" "PRINT-OBJECT"))
+
+(defparameter *settled-features*
+  '("ALLEGRO" "LISPWORKS" "CCL" "CLOZURE" "OPENMCL" "MCL" "DIGITOOL" "CMU" "CMUCL" "SCL" "ECL"
+    "CLISP" "ABCL" "ARMEDBEAR" "CLASP" "MKCL" "GCL" "GENERA" "CORMANLISP" "CORMAN" "LUCID"
+    "XCL" "MEZZANO" "JSCL" "EXCL" "KCL" "AKCL" "IBCL" "POPLOG" "DOTCL" "CL-AMIGA"
+    "LISPWORKS4" "LISPWORKS5" "LISPWORKS6" "CCL-5.1" "OPENMCL-NATIVE-THREADS" "WIN64"
+    "WIN32" "WINDOWS" "MSWINDOWS" "OS-WINDOWS" "DARWIN" "MACOSX" "OS-MACOSX" "MACOS" "BSD"
+    "FREEBSD" "OPENBSD" "NETBSD" "SUNOS" "SOLARIS" "ANDROID" "HAIKU" "LINUX" "UNIX" "OS-UNIX"
+    "SBCL" "X86" "X86-64" "ARM" "ARM64" "PPC" "PPC64" "64-BIT" "32-BIT" "BIG-ENDIAN"
+    "LITTLE-ENDIAN" "ANSI-CL" "COMMON-LISP" "IEEE-FLOATING-POINT" "ASDF" "ASDF2" "ASDF3"
+    "NOT-A-KEYWORD" "ASDF3.1" "ASDF3.2" "ASDF3.3" "ASDF-UNICODE" "NIL" "T" "SB-THREAD" "SB-UNICODE"
+    "PACKAGE-LOCAL-NICKNAMES" "GENCGC" "SB-PACKAGE-LOCKS")
+  "Features that are the same in every SBCL on this machine. Libraries may add others.")
+
+(defun doubt-features (table)
+  (loop for name being the hash-keys of table
+        unless (member name *settled-features* :test #'string=)
+          do (doubt "it depends on the feature ~(~A~)" name)))
+
+(defun computed-p (form)
+  "True if FORM holds a #.(...) or a backquote anywhere."
+  (loop for rest = form then (cdr rest)
+        while (consp rest)
+        thereis (or (member (car rest) '(:read-time-value eclector.reader:quasiquote))
+                    (computed-p (car rest)))))
+
+(defun doubt-options (name options)
+  "Look for what is computed in a DEFSYSTEM form, or done by other code."
+  (loop for key in '(:components :depends-on :defsystem-depends-on :pathname :class
+                     :default-component-class)
+        when (computed-p (option options key))
+          do (doubt "~A computes its ~(~A~)" name (substitute #\Space #\- (symbol-name key))))
+  (unless (typep (option options :pathname) '(or null string pathname))
+    (doubt "~A computes its pathname" name))
+  (when (option options :defsystem-depends-on)
+    (doubt "~A loads an extension of ASDF" name))
+  (let ((class (option options :class)))
+    (unless (or (null class)
+                (member (designator-name class) '("SYSTEM" "PACKAGE-INFERRED-SYSTEM")
+                        :test #'equal))
+      (doubt "~A has a class of its own" name))))
+
+(defun doubt-form (form)
+  "Note a toplevel form that could do anything."
+  (cond ((atom form))
+        ((some (lambda (name) (operator-p form name)) *harmless-forms*)
+         (when (computed-p form) (doubt "it runs code while it is read")))
+        ((and (operator-p form "DEFMETHOD")
+              (member (designator-name (second form)) *harmless-methods* :test #'equal)))
+        (t (doubt "it runs (~(~A~) ...)" (or (designator-name (first form)) "...")))))
+
 (defun read-asd (file)
   (let ((asd (make-asd :date (file-write-date file)))
-        (*source-features* *source-features*))
+        (*source-features* *source-features*)
+        (*asked-features* (make-hash-table :test 'equal))
+        (*doubts* '()))
     (labels ((visit (form)
                (cond ((or (operator-p form "DEFSYSTEM") (operator-p form "DEFSYSTEM*"))
                       (let ((name (data-name (second form))))
-                        (when name
-                          (unless (gethash name (asd-forms asd)) (push name (asd-names asd)))
-                          (setf (gethash name (asd-forms asd)) (cddr form)))))
+                        (cond (name
+                               (unless (gethash name (asd-forms asd)) (push name (asd-names asd)))
+                               (doubt-options name (cddr form))
+                               (setf (gethash name (asd-forms asd)) (cddr form)))
+                              (t (doubt "it computes the name of a system")))))
                      ((operator-p form "REGISTER-SYSTEM-PACKAGES")
-                      (ignore-errors (note-registered-packages form)))
+                      (handler-case (note-registered-packages form)
+                        (error () (doubt-form form))))
                      ((pushed-feature form)
                       (push (pushed-feature form) (asd-features asd))
                       (push (pushed-feature form) *source-features*))
                      ((or (operator-p form "PROGN") (operator-p form "EVAL-WHEN"))
-                      (mapc #'visit (rest form))))))
+                      (mapc #'visit (if (operator-p form "PROGN") (rest form) (cddr form))))
+                     (t (doubt-form form)))))
       ;; What a form adds to the features counts for the forms after it.
-      (read-forms (file-text file) (lambda (cst) (visit (cst-form cst)))))
-    (setf (asd-names asd) (nreverse (asd-names asd)))
+      (let ((skipped (nth-value 1 (read-forms (file-text file)
+                                              (lambda (cst) (visit (cst-form cst)))))))
+        (when (plusp skipped) (doubt "parts of it are not readable"))))
+    (doubt-features *asked-features*)
+    (setf (asd-names asd) (nreverse (asd-names asd))
+          (asd-doubts asd) *doubts*)
     asd))
 
 (defun asd-at (file)
@@ -136,10 +217,21 @@
 
 ;;; Its files
 
+(defun component-feature (expression)
+  "The feature EXPRESSION of a component or dependency, with symbols instead of REFs.
+Unlike after #+, a name without a colon is no feature here."
+  (typecase expression
+    (ref (or (find (ref-name expression) '(:and :or :not) :test #'string=)
+             :not-a-keyword))
+    (cons (cons (component-feature (car expression)) (component-feature (cdr expression))))
+    (t expression)))
+
 (defun feature-holds-p (expression)
   (or (null expression)
-      (handler-case (let ((*features* (append *source-features* *features*)))
-                      (uiop:featurep (ref-to-keyword expression)))
+      (handler-case (let ((*features* (append *source-features* *features*))
+                          (expression (component-feature expression)))
+                      (note-features expression)
+                      (uiop:featurep expression))
         (error () nil))))
 
 (defun file-type-of-class (class)
@@ -185,7 +277,9 @@ giving it, these are all the files that it could be."
             (cond ((null file-type) '())
                   ((not known) (lisp-files-directly-in directory))
                   (t (let ((file (probe-file (place-below directory place file-type))))
-                       (and file (list file))))))))))
+                       (if file
+                           (list file)
+                           (doubt "there is no file ~A.~A" place file-type))))))))))
 
 (defun place-below (directory place type)
   (if place (uiop:subpathname directory place :type type) directory))
@@ -238,13 +332,21 @@ giving it, these are all the files that it could be."
                           when (and (consp pair) (consp (cdr pair)))
                             collect (designator-name (second pair)))))))
 
+(defparameter *contribs*
+  '("SB-POSIX" "SB-BSD-SOCKETS" "SB-INTROSPECT" "SB-CLTL2" "SB-SPROF" "SB-ROTATE-BYTE"
+    "SB-MD5" "SB-CONCURRENCY" "SB-COVER" "SB-GMP" "SB-MPFR" "SB-SIMD" "SB-ACLREPL" "SB-RT"
+    "SB-EXECUTABLE" "SB-CAPSTONE" "SB-GRAPH" "SB-QUEUE" "SB-MANUAL" "SB-SIMPLE-STREAMS")
+  "Packages that come with SBCL but are systems to load.")
+
 (defun package-system (package)
   "The system that a package-inferred system expects PACKAGE to come from."
   (cond ((member package '("COMMON-LISP" "CL" "COMMON-LISP-USER" "CL-USER" "KEYWORD")
                  :test #'string=)
          nil)
         ((gethash package *package-systems*))
-        ((uiop:string-prefix-p "SB-" package) "sbcl")
+        ((member package *contribs* :test #'string=) (string-downcase package))
+        ;; These are always there, so ASDF leaves them out.
+        ((ppcre:scan "^(SB-|UIOP$|UIOP/|ASDF/|SEQUENCE$)" package) nil)
         (t (string-downcase package))))
 
 (defun inferred-system (name asd-file options)
@@ -268,8 +370,13 @@ giving it, these are all the files that it could be."
 (defun find-system-in (asd-file name)
   (let* ((asd (asd-at asd-file))
          (*source-features* (append (asd-features asd) *source-features*))
+         (*asked-features* (make-hash-table :test 'equal))
+         (*doubts* '())
          (system (system-from asd asd-file name)))
-    (when system (setf (system-features system) (asd-features asd)))
+    (when system
+      (doubt-features *asked-features*)
+      (setf (system-features system) (asd-features asd)
+            (system-doubts system) (union (asd-doubts asd) *doubts* :test #'string=)))
     system))
 
 (defun system-from (asd asd-file name)
@@ -286,22 +393,74 @@ giving it, these are all the files that it could be."
        (inferred-system name asd-file (gethash (primary-name name) (asd-forms asd))))
       ;; A macro of the project's own defines the system.
       ((equal name (pathname-name asd-file))
+       (doubt "a macro defines ~A" name)
        (make-system :name name :asd asd-file
                     :files (lisp-files-below (uiop:pathname-directory-pathname asd-file)))))))
 
+;;; Facts: what ASDF in another Lisp says, which is exact. They count until the .asd
+;;; file changes.
+
+(defstruct facts
+  asd date files dependencies
+  features   ; all the features of that Lisp, as keywords
+  place)     ; which Lisp, for people
+
+(defvar *facts* (make-hash-table :test 'equal :synchronized t)
+  "System name -> FACTS.")
+
+(defun strings-p (list)
+  (and (listp list) (null (cdr (last list))) (every #'stringp list)))
+
+(defun note-facts (answer place)
+  "Remember ANSWER, from FACTS in asdf-facts.lisp in the Lisp at PLACE. Its contents
+come from a program that may do anything, so take nothing for granted."
+  (let ((features (ignore-errors (getf answer :features)))
+        (systems (ignore-errors (getf answer :systems))))
+    (when (and (strings-p features) (listp systems))
+      (dolist (system systems)
+        (ignore-errors
+         (destructuring-bind (&key name asd files dependencies) system
+           (when (and (stringp name) (stringp asd) (strings-p files) (strings-p dependencies))
+             (let ((asd (probe-file (uiop:parse-native-namestring asd))))
+               (when asd
+                 (setf (gethash name *facts*)
+                       (make-facts
+                        :asd asd :date (file-write-date asd)
+                        :files (remove nil (mapcar (lambda (file)
+                                                     (probe-file (uiop:parse-native-namestring file)))
+                                                   files))
+                        :dependencies dependencies
+                        :features (mapcar (lambda (name) (intern name :keyword)) features)
+                        :place place)))))))))))
+
+(defun facts-about (name asd-file)
+  "The FACTS for the system NAME, if they are about ASD-FILE as it is now."
+  (let ((facts (gethash name *facts*)))
+    (and facts
+         (equal (facts-asd facts) asd-file)
+         (eql (facts-date facts) (file-write-date asd-file))
+         facts)))
+
+(defvar *estimate* nil "True to leave the facts aside.")
+
 (defun find-system (name)
   "The SYSTEM called NAME, or NIL when there is none that can be read."
-  (let ((file (find-asd-file name)))
-    (and file (ignore-errors (find-system-in file name)))))
+  (let* ((file (find-asd-file name))
+         (facts (and file (not *estimate*) (facts-about name file))))
+    (cond (facts (make-system :name name :asd file :facts facts
+                              :files (facts-files facts)
+                              :dependencies (facts-dependencies facts)))
+          (file (ignore-errors (find-system-in file name))))))
 
 (defun split-dependencies (system)
   "The files of SYSTEM and the other systems it needs.
 Systems that share its primary name, as in package-inferred projects, are part
 of the project and not dependencies. When one of those is made by a macro, there is
-no telling what is in it, so take every file there is."
+no telling what is in it, so take every file there is. The third value has the doubts."
   (let ((primary (primary-name (system-name system)))
         (seen (list (system-name system)))
         (files (system-files system))
+        (doubts (system-doubts system))
         (outside '()))
     (labels ((visit (names)
                (dolist (name names)
@@ -311,12 +470,15 @@ no telling what is in it, so take every file there is."
                                       (find-system name))))
                      (cond (inside
                             (visit (system-dependencies inside))
-                            (setf files (append files (system-files inside))))
+                            (setf files (append files (system-files inside))
+                                  doubts (union doubts (system-doubts inside) :test #'string=)))
                            ((string= primary (primary-name name))
+                            (push (format nil "~A is not in it" name) doubts)
                             (setf files (append files
                                                 (lisp-files-below (uiop:pathname-directory-pathname
                                                                    (system-asd system))))))
                            (t (push name outside))))))))
       (visit (system-dependencies system)))
     (values (remove-duplicates files :test #'equal :from-end t)
-            (nreverse outside))))
+            (nreverse outside)
+            doubts)))

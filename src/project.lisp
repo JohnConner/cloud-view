@@ -37,7 +37,12 @@
   definitions
   dependencies
   (skipped 0) ; toplevel forms the reader could not make sense of
-  live-p)     ; true for SBCL itself, whose packages are those of this Lisp
+  live-p      ; true for SBCL itself, whose packages are those of this Lisp
+  declared    ; names of the systems that its own system says it needs
+  asked       ; features that its source asks for: list of (NAME . T or NIL)
+  (doubts '()) ; why ASDF might see it differently, as strings
+  checked     ; the Lisp whose ASDF says that this is right, for people, or NIL
+  changes)    ; what that Lisp corrected, as text, or NIL
 
 (define-condition project-not-found (error)
   ((designator :initarg :designator :reader project-not-found-designator))
@@ -612,7 +617,7 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
 ;;; Loading
 
 (defun build-project (name designator files declared &key live-p)
-  (let ((scan (make-scan)))
+  (let ((scan (make-scan)) (asked (make-hash-table :test 'equal)))
     (loop with sizes = (mapcar #'file-size files)
           with total = (reduce #'+ sizes)
           for file in files
@@ -620,10 +625,11 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
           for done = 0 then (+ done before)
           for before = size
           do (note-progress :read done total)
-             (handler-case (scan-file file name scan)
+             (handler-case (let ((*asked-features* asked)) (scan-file file name scan))
                (file-error () (incf (scan-skipped scan)))))
     (let* ((definitions (nreverse (scan-definitions scan)))
            (packages (nreverse (scan-packages scan)))
+           (stated declared)
            (declared (or declared (remove name (nreverse (scan-loads scan)) :test #'string=))))
       ;; Definitions in a package that this project doesn't define itself.
       (dolist (used (remove-duplicates (mapcar #'definition-package definitions)
@@ -646,13 +652,75 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
       (make-project :name name :designator designator :files files
                     :packages packages :definitions definitions
                     :dependencies (link-project name packages definitions declared live-p)
-                    :skipped (scan-skipped scan) :live-p live-p))))
+                    :skipped (scan-skipped scan) :live-p live-p :declared stated
+                    :asked (loop for name being the hash-keys of asked using (hash-value truth)
+                                 collect (cons name truth))))))
+
+(defun call-with-system-features (system function)
+  "Call FUNCTION with the features that the source of SYSTEM is read with."
+  (let ((facts (system-facts system)))
+    (if facts
+        (let ((*features* (facts-features facts)) (*source-features* '())) (funcall function))
+        (let ((*source-features* (append (system-features system) *source-features*)))
+          (funcall function)))))
 
 (defun load-system-project (system)
-  (multiple-value-bind (files outside) (split-dependencies system)
-    (let ((name (system-name system))
-          (*source-features* (append (system-features system) *source-features*)))
-      (build-project name name files outside))))
+  (multiple-value-bind (files outside doubts) (split-dependencies system)
+    (let* ((name (system-name system))
+           (facts (system-facts system))
+           (project (call-with-system-features
+                     system (lambda () (build-project name name files outside)))))
+      (cond (facts (setf (project-checked project) (facts-place facts)
+                         (project-changes project) (describe-changes project)))
+            (t (setf (project-doubts project) doubts)))
+      project)))
+
+;;; Comparing what was made out of an .asd file with what ASDF says
+
+(defun differing-features (system asked)
+  "The features in ASKED that are not the same for SYSTEM."
+  (call-with-system-features
+   system
+   (lambda ()
+     (let ((features (append *source-features* *features*)))
+       (loop for (name . truth) in asked
+             unless (eq truth (and (member name features :test #'string=) t))
+               collect name)))))
+
+(defun describe-changes (project)
+  "What is different in PROJECT, read by the facts, from what it would be without them,
+or NIL if nothing is."
+  (let ((estimate (let ((*estimate* t)) (find-system (project-designator project)))))
+    (multiple-value-bind (files declared)
+        (if estimate (let ((*estimate* t)) (split-dependencies estimate)) (values '() '()))
+      (flet ((lost (old new) (set-difference old new :test #'equal))
+             (names (items)
+               (format nil "~{~A~^, ~}~:[~;, ...~]"
+                       (mapcar (lambda (item) (if (pathnamep item) (file-namestring item) item))
+                               (subseq items 0 (min 3 (length items))))
+                       (> (length items) 3))))
+        (let* ((now (project-files project)) (needed (project-declared project))
+               (added (lost now files)) (gone (lost files now))
+               (new (lost needed declared)) (old (lost declared needed))
+               (features (and estimate (differing-features estimate (project-asked project))))
+               (parts (remove nil
+                              (list (and added (format nil "~D file~:P added (~A)"
+                                                       (length added) (names added)))
+                                    (and gone (format nil "~D file~:P left out (~A)"
+                                                      (length gone) (names gone)))
+                                    (and new (format nil "needs ~A" (names new)))
+                                    (and old (format nil "doesn't need ~A" (names old)))
+                                    (and features (format nil "~(~A~) differ~:[~;s~]"
+                                                          (names features)
+                                                          (null (rest features))))))))
+          (and parts (format nil "~{~A~^; ~}" parts)))))))
+
+(defun outdated-by-facts-p (project system)
+  "True if PROJECT must be read again to agree with SYSTEM, which comes from facts."
+  (multiple-value-bind (files declared) (split-dependencies system)
+    (or (set-exclusive-or files (project-files project) :test #'equal)
+        (set-exclusive-or declared (project-declared project) :test #'string=)
+        (differing-features system (project-asked project)))))
 
 (defun asd-in-directory (directory)
   "The system file that describes DIRECTORY, if there is one."

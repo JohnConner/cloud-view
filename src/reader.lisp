@@ -53,9 +53,23 @@
 (defvar *source-features* '()
   "Features that hold in the source being read, besides those of this Lisp.")
 
+(defvar *asked-features* nil
+  "NIL, or a table to note the features in that the source asks for: name -> T or NIL.")
+
+(defun note-features (expression)
+  (when *asked-features*
+    (cond ((consp expression)
+           (loop for rest = (rest expression) then (rest rest)
+                 while (consp rest) do (note-features (first rest))))
+          ((keywordp expression)
+           (setf (gethash (symbol-name expression) *asked-features*)
+                 (and (member expression *features*) t))))))
+
 (defmethod eclector.reader:evaluate-feature-expression ((client source-client) expression)
-  (let ((*features* (append *source-features* *features*)))
-    (uiop:featurep (ref-to-keyword expression))))
+  (let ((*features* (append *source-features* *features*))
+        (expression (ref-to-keyword expression)))
+    (note-features expression)
+    (uiop:featurep expression)))
 
 ;;; Viewing code must not run it.
 (defmethod eclector.reader:evaluate-expression ((client source-client) expression)

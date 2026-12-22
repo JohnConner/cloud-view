@@ -542,6 +542,7 @@
           (app-popup app) nil
           (app-focus app) nil)
     (when (app-loading app) (cancel-loading app))
+    (stop-check app)
     (select app nil)
     (cond ((null (app-job app)) (say app "Quit"))
           (busy (say app "Quit. C-g again stops profiling"))

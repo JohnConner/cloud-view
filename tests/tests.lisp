@@ -732,3 +732,83 @@
        (ast-graph::copy-layout from to)
        (is (equal (map 'list #'node-x (graph-nodes from))
                   (map 'list #'node-x (graph-nodes to))))))))
+
+;;; What ASDF says in another Lisp
+
+(defun shown (app) (visit-project (first (app-visits app))))
+
+(test doubts-about-a-system
+  (flet ((doubts (path) (ast-graph::project-doubts
+                         (load-project (uiop:native-namestring (fixture path))))))
+    (setf (gethash "trap" ast-graph::*facts*) nil)
+    (let ((doubts (doubts "trap/")))
+      (dolist (part '("it runs (setf ...)" "trap computes its components"
+                      "trap loads an extension of ASDF"))
+        (is (member part doubts :test #'string=))))
+    (is (null (doubts "inner/")))
+    (is (null (doubts "outer/")))))
+
+(test checking-in-a-separate-lisp
+  (setf cl-user::*sprung* nil)
+  (remhash "trap" ast-graph::*facts*)
+  (ast-graph::open-asd (fixture "trap/trap-extension.asd"))
+  (let ((app (app-at (load-project (uiop:native-namestring (fixture "trap/"))))))
+    (is (definition (shown app) "featured"))
+    (is (ast-graph::doubt-text app))
+    (press app "C-c" "e")
+    (is (ast-graph::app-checking app))
+    (is (loop repeat 60
+              thereis (wait-until app (lambda () (or (ast-graph::project-checked (shown app))
+                                                     (null (ast-graph::app-checking app)))))))
+    (is (wait-until app (lambda () (ast-graph::project-checked (shown app)))))
+    (is (null (ast-graph::doubt-text app)))
+    (is (search "checked in a separate Lisp" (app-message app)))
+    ;; The file that is there only on Tuesdays, so to speak, is gone, and the viewer
+    ;; itself has still run nothing.
+    (is (null (definition (shown app) "surprise")))
+    (is (definition (shown app) "computed"))
+    (is (search "left out (surprise.lisp" (ast-graph::project-changes (shown app))))
+    (is (null cl-user::*sprung*))))
+
+(test answers-of-another-lisp-are-only-data
+  (let* ((asd (uiop:native-namestring (fixture "inner/inner.asd")))
+         (project (load-project asd))
+         (files (mapcar #'uiop:native-namestring (ast-graph::project-files project))))
+    (unwind-protect
+         (progn
+           (dolist (answer (list nil 7 "x" '(:systems 5) '(:features (1) :systems ())
+                                 '(:features () :systems ((:name "inner")))
+                                 `(:features () :systems ((:name "inner" :asd "/no/such.asd"
+                                                           :files () :dependencies ())))
+                                 `(:features () :systems ((:name "inner" :asd ,asd :files (1)
+                                                           :dependencies ())))
+                                 `(:features () :systems ((:name "inner" :asd ,asd . 5)))))
+             (ast-graph::note-facts answer "a test")
+             (is (null (ast-graph::system-facts (ast-graph::find-system "inner")))))
+           (ast-graph::note-facts
+            `(:features ("SBCL") :systems ((:name "inner" :asd ,asd :files ,files
+                                            :dependencies ("extra"))))
+            "a test")
+           (let ((project (load-project asd)))
+             (is (string= "a test" (ast-graph::project-checked project)))
+             (is (search "needs extra" (ast-graph::project-changes project)))))
+      (remhash "inner" ast-graph::*facts*))))
+
+(test timings-stay-when-the-view-is-corrected
+  (let* ((app (app-at (outer))) (visit (first (app-visits app)))
+         (graph (ast-graph::visit-graph visit))
+         (package (ast-graph::definition-package (definition (shown app) "run"))))
+    (setf (ast-graph::visit-profile visit) (ast-graph::make-profile))
+    (ast-graph::add-samples (ast-graph::visit-profile visit) 1.0
+                            (list (list 10 (list package "HELPER") (list package "RUN"))))
+    (ast-graph::update-counts app visit)
+    (setf (ast-graph::app-popup app) (ast-graph::make-popup))
+    (flet ((share (name)
+             (gethash (node (ast-graph::visit-graph visit) name)
+                      (ast-graph::profile-nodes (ast-graph::visit-profile visit)) 0)))
+      (is (= 1 (share "helper")))
+      (let ((new (outer)))
+        (ast-graph::replace-content app visit new (build-graph new '())))
+      (is (not (eq graph (ast-graph::visit-graph visit))))
+      (is (ast-graph::app-popup app)) ; the value that the user asked for
+      (is (= 1 (share "helper"))))))

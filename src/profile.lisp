@@ -37,6 +37,9 @@ With a SCOPE they are of the time spent beneath that definition."
 (defparameter *profile-runner*
   (asdf:system-relative-pathname "cloud-view" "src/profile-runner.lisp"))
 
+(defparameter *facts-file*
+  (asdf:system-relative-pathname "cloud-view" "src/asdf-facts.lisp"))
+
 ;;; Making sense of the samples
 
 (defun project-node-finder (graph project)
@@ -453,6 +456,7 @@ can be found."
            :user user)
      (etypecase work
        (null '())
+       ((eql :check) (list :check t))
        (integer (list :watch work))
        ((eql :watch) (list :watch t))
        (string (list :expression work)))
@@ -466,9 +470,10 @@ can be found."
                  :asd (and asd (uiop:native-namestring asd))
                  :quicklisp (and setup (uiop:native-namestring setup))
                  :dependencies (nth-value 1 (split-dependencies system))
-                 ;; Another account has a home of its own for these, and
-                 ;; doesn't know where this one keeps its systems.
-                 :registry (and user (system-directories system))
+                 ;; Another account doesn't know where this one keeps its
+                 ;; systems, and a new Lisp not where the user opened one.
+                 :registry (and (eq place :new) (system-directories system))
+                 ;; Another account has a home of its own for these.
                  :cache (if user
                             (format nil "~A/" (substitute #\- #\/ (system-name system)))
                             (uiop:native-namestring
@@ -593,8 +598,10 @@ see what there is."
 the original may be out of reach of the other account."
   (let ((runner (merge-pathnames "profile-runner.lisp" directory))
         (results (uiop:native-namestring (merge-pathnames "results/" directory))))
-    (uiop:copy-file *profile-runner* runner)
-    (sb-posix:chmod (uiop:native-namestring runner) #o644)
+    (dolist (file (list *profile-runner* *facts-file*))
+      (let ((copy (merge-pathnames (file-namestring file) directory)))
+        (uiop:copy-file file copy)
+        (sb-posix:chmod (uiop:native-namestring copy) #o644)))
     ;; Whoever owns the directory can delete what others put there.
     (sb-posix:mkdir results #o700)
     (sb-posix:chmod results #o1733)
@@ -611,7 +618,7 @@ the original may be out of reach of the other account."
 
 (defun run-job (project work place on-start &optional (on-progress #'identity))
   "Profile PROJECT and return the runner's result. WORK is NIL for the test suite,
-a string to evaluate, a number of seconds to watch what the Lisp does by itself, or
+a string to evaluate, :CHECK to only evaluate the .asd file, a number of seconds to watch what the Lisp does by itself, or
 :WATCH to do that until stopped. PLACE is :NEW, :EMACS or a port. Calls ON-START with
 a function that stops the job, and ON-PROGRESS with each result so far."
   (let* ((user (and (eq place :new) (profile-user project)))

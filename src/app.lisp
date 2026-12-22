@@ -35,6 +35,7 @@
   (load-id 0)
   (job nil)              ; the JOB that is being profiled
   (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
+  (checking nil)         ; function that stops the check of an .asd file that is going on
   (attached nil)         ; running Lisp to read variables in: :EMACS or a port
   (results '())          ; functions from other threads, run by the event loop
   (lock (bt:make-lock "cloud-view"))
@@ -180,7 +181,8 @@
         (app-popup app) nil)
   (describe-visit app)
   (inherit-timings app (current-visit app) (second (app-visits app)))
-  (describe-inherited-timings app))
+  (describe-inherited-timings app)
+  (check-visit app (current-visit app)))
 
 (defun return-to (app visit)
   "Go back along the trail to VISIT."
@@ -280,6 +282,8 @@ before it is laid out, and THEN with the visit when it is on screen."
   visit
   stop       ; function that stops the profiled Lisp, once there is one
   stopped    ; true when the user has stopped it
+  place      ; :NEW, :EMACS or a port
+  (checked nil) ; true once its Lisp has said what ASDF knows
   ;; VISIT shows this as soon as there are samples in its project.
   (profile (make-profile :live t)))
 
@@ -309,7 +313,7 @@ before it is laid out, and THEN with the visit when it is on screen."
   "Run WORK in PLACE and show the time it takes on the lines of VISIT, while it runs."
   (stop-job app)
   (let* ((project (visit-project visit)) (name (project-name project))
-         (job (make-job :visit visit)))
+         (job (make-job :visit visit :place place)))
     (setf (app-job app) job
           (profile-work (job-profile job)) (describe-work work)
           (visit-selected visit) nil)  ; or the lines would show only the time beneath it
@@ -368,6 +372,7 @@ before it is laid out, and THEN with the visit when it is on screen."
 
 (defun show-progress (app job result)
   (let ((shown (job-shown-p job)))
+    (take-facts app job result)
     (show-samples app job result)
     (when (and (job-shown-p job) (not shown))
       (say app "~A is running, and the lines follow it. C-g stops it"
@@ -376,6 +381,7 @@ before it is laid out, and THEN with the visit when it is on screen."
 (defun show-end (app job result)
   (let ((name (project-name (visit-project (job-visit job))))
         (failure (getf result :failure)))
+    (take-facts app job result)
     ;; When the Lisp died there are no samples, but we have those from before.
     (show-samples app job result)
     (set-live app job nil)

@@ -9,6 +9,8 @@
 (require :asdf)
 (require :sb-sprof)
 
+(load (merge-pathnames "asdf-facts.lisp" *load-truename*))
+
 (defpackage :cloud-view-runner (:use :cl))
 (in-package :cloud-view-runner)
 
@@ -20,6 +22,7 @@
 (defvar *trace-list* '() "The values of *TRACES*, latest first.")
 (defvar *samples* 0)
 (defvar *seconds* 0)
+(defvar *facts* '() "What ASDF knows about the project.")
 (defvar *thread* nil "The thread of a job started with START.")
 
 (defun describe-frame (name)
@@ -149,24 +152,37 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
     (handler-case (with-open-file (in file) (read-char in nil))
       (error () (error "The account ~A can't read ~A" (job :user) file)))))
 
-(defun load-project ()
+(defun note-facts ()
+  (when (job :system) (setf *facts* (cloud-view-facts::facts (job :system)))))
+
+(defun find-everything ()
+  "Prepare to load the project. Another account needs to be told where things are."
   (when (job :user)
     (check-access)
-    (setf asdf:*central-registry*
-          (append (mapcar #'uiop:ensure-directory-pathname (job :registry))
-                  asdf:*central-registry*)
-          (getf *job* :quicklisp) (and (job :quicklisp) (ignore-errors (probe-file (job :quicklisp)))))
+    (setf (getf *job* :quicklisp) (and (job :quicklisp) (ignore-errors (probe-file (job :quicklisp)))))
     (when (job :cache)
       (setf (getf *job* :cache)
             (uiop:native-namestring (uiop:xdg-cache-home "cloud-view" (uiop:implementation-identifier)
                                                          (job :cache))))))
+  (setf asdf:*central-registry*
+        (append asdf:*central-registry*
+                (mapcar #'uiop:ensure-directory-pathname (job :registry))))
   (when (and (job :quicklisp) (not (find-package :ql)))
     (load (job :quicklisp)))
+  (when (and (job :system) (job :asd) (null (asdf:find-system (job :system) nil)))
+    (asdf:load-asd (job :asd))))
+
+(defun check-project ()
+  "Only evaluate the .asd file, to see what it says."
+  (find-everything)
+  (cloud-view-facts::define (job :system))
+  (note-facts))
+
+(defun load-project ()
+  (find-everything)
   (handler-bind ((error #'continue-if-constant-changed))
     (if (job :system)
         (let ((system (job :system)))
-          (when (and (job :asd) (null (asdf:find-system system nil)))
-            (asdf:load-asd (job :asd)))
           ;; Dependencies are compiled as usual.
           (mapc #'asdf:load-system (job :dependencies))
           (call-with-own-cache
@@ -177,7 +193,9 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
               ;; without debug information.
               (lambda () (asdf:load-system system :force (and (job :attached)
                                                               (list system))))))))
-        (call-with-debug-information (lambda () (mapc #'load (job :files)))))))
+        (call-with-debug-information (lambda () (mapc #'load (job :files))))))
+  (note-facts)
+  (write-result (result) (job :live)))
 
 ;;; Work to sample
 
@@ -224,7 +242,7 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
 
 (defun result (&key failure (runs 0))
   "What to write. Later results have the same traces in the same places, and more."
-  (list :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
+  (list :facts *facts* :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
         :traces (reverse *trace-list*)))
 
 (defun write-result (result file)
@@ -250,15 +268,16 @@ it can close this. That also happens when the viewer itself is gone."
   "Do the job and write its result."
   (setf *job* (with-open-file (in job-file :external-format :utf-8)
                 (with-standard-io-syntax (read in)))
-        *samples* 0 *seconds* 0 *trace-list* '())
+        *samples* 0 *seconds* 0 *trace-list* '() *facts* '())
   (clrhash *traces*)
   (when (job :user) (stop-with-input))
   (let* ((runs 0)
          (failure (handler-case
                       (progn
                         (when sb-sprof::*profiling* (error "This Lisp is being profiled already."))
-                        (load-project)
-                        (setf runs (run-work))
+                        (cond ((job :check) (check-project))
+                              (t (load-project)
+                                 (setf runs (run-work))))
                         nil)
                     (error (condition)
                       (substitute #\Space #\Newline (princ-to-string condition))))))
