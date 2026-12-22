@@ -72,9 +72,15 @@
   (let ((drag (shiftf (app-drag app) nil)))
     (setf (app-mouse-x app) x (app-mouse-y app) y)
     (when (and drag (eql button (first drag)) (not (fourth drag)))
-      (let ((region (region-at app x y)))
+      (let ((region (region-at app x y))
+            (popup (app-popup app)))
+        (when (and popup (not (popup-at-p popup x y))) (setf (app-popup app) nil))
         (cond (region (when (eql button 1) (funcall region app)))
               ((app-minibuffer app))
+              ((and (eql button 1) (control-p (app-modifiers app)))
+               (setf (app-prefix app) '())
+               (show-variable app (node-under-mouse app) x y))
+              (popup) ; this click only closed it
               (t (let ((node (node-under-mouse app)))
                    (setf (app-prefix app) '())
                    (if (eql button 1)
@@ -111,11 +117,14 @@ things pass under the mouse as the view drifts, and following those would run aw
           (app-aim-mouse app) nil)))
 
 (defun handle-wheel (app amount)
-  (if (and (app-minibuffer app) (minibuffer-matches (app-minibuffer app)))
-      (move-match app (- amount))
-      (progn
-        (when (plusp amount) (aim-at-mouse app))
-        (zoom app (expt 0.9 amount)))))
+  (let ((popup (app-popup app)))
+    (cond ((and (app-minibuffer app) (minibuffer-matches (app-minibuffer app)))
+           (move-match app (- amount)))
+          ((and popup (popup-at-p popup (app-mouse-x app) (app-mouse-y app)))
+           (scroll-popup popup (* -3 amount)))
+          (t
+           (when (plusp amount) (aim-at-mouse app))
+           (zoom app (expt 0.9 amount))))))
 
 ;;; Main loop
 
@@ -153,7 +162,10 @@ things pass under the mouse as the view drifts, and following those would run aw
           (:mousewheel (:y y) (handle-wheel app y))
           (:mousemotion (:x x :y y :xrel dx :yrel dy) (handle-motion app x y dx dy))
           (:mousebuttondown (:button button :x x :y y) (handle-button-down app button x y))
-          (:mousebuttonup (:button button :x x :y y) (handle-button-up app button x y))
+          (:mousebuttonup (:button button :x x :y y)
+                          ;; The window may have missed the key going down or up.
+                          (setf (app-modifiers app) (sdl2-ffi.functions:sdl-get-mod-state))
+                          (handle-button-up app button x y))
           (:keydown (:keysym keysym)
                     (handle-key-down app (sdl2:sym-value keysym) (sdl2:mod-value keysym)))
           (:keyup (:keysym keysym)

@@ -1,0 +1,8 @@
+;;; A few lines like those of SBCL.
+(
+ ("src/code/cross-early" :c-headers :not-target)
+ ("src/code/list")
+ #+(or x86-64 arm64) ("src/compiler/{arch}/macros")
+ #+no-such-feature ("src/code/missing")
+ ("src/code/early-pcl"
+  "src/code/gone"))

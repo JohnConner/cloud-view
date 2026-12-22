@@ -36,6 +36,7 @@ The environment variable CLOUD_VIEW_BROWSER, split at spaces, takes its place.")
      (("C-g") "Cancel"))
     ("Mouse"
      (("click") "Open a definition in Emacs, or a cube here. While timings are shown, the first click on a definition shows the time beneath it, and the second opens Emacs")
+     (("C-click") "Show the value that a variable has in the running Lisp that the viewer is attached to. If there is none yet, it asks for one. A click elsewhere closes the value again")
      (("right click") "Select without opening")
      (("drag") "Rotate")
      (("right drag") "Move the view")

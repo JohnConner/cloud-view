@@ -50,8 +50,12 @@
   (declare (ignore expression))
   t)
 
+(defvar *source-features* '()
+  "Features that hold in the source being read, besides those of this Lisp.")
+
 (defmethod eclector.reader:evaluate-feature-expression ((client source-client) expression)
-  (uiop:featurep (ref-to-keyword expression)))
+  (let ((*features* (append *source-features* *features*)))
+    (uiop:featurep (ref-to-keyword expression))))
 
 ;;; Viewing code must not run it.
 (defmethod eclector.reader:evaluate-expression ((client source-client) expression)

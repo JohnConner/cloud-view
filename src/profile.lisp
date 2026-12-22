@@ -47,7 +47,8 @@ a definition of PROJECT, the cube of a dependency, or NIL for anything else."
         (methods (make-hash-table :test 'equal))
         (cache (make-hash-table :test 'equal))
         (resolver (make-project-resolver (project-packages project)
-                                         (project-definitions project))))
+                                         (project-definitions project)
+                                         (project-live-p project))))
     (loop for node across (graph-nodes graph)
           do (cond ((node-dependency node)
                     (setf (gethash (dependency-name (node-dependency node)) cubes) node))
@@ -64,6 +65,9 @@ a definition of PROJECT, the cube of a dependency, or NIL for anything else."
              (find-node (package name kind specializers)
                (or (and (eq kind :method)
                         (gethash (method-definition name specializers) nodes))
+                   (and (project-live-p project)
+                        (gethash (gethash (cons package name) (resolver-definitions resolver))
+                                 nodes))
                    (let ((pkg (gethash package (resolver-packages resolver))))
                      (and pkg
                           (gethash (gethash (cons (pkg-name pkg) name)
@@ -324,16 +328,19 @@ is for, to look at the time that this project spent in a dependency."
     (let ((*print-readably* nil) (*package* (find-package :keyword)))
       (prin1-to-string form))))
 
-(defun runner-call (function &rest arguments)
-  "Text that loads the runner if needed, calls FUNCTION in it, and gives back
-\"ok\" or what went wrong. It never enters a debugger."
+(defun remote-call (file package function &rest arguments)
+  "Text that loads FILE, calls FUNCTION of PACKAGE, and gives back \"ok\" or what
+went wrong. It never enters a debugger."
   (print-form
    `(handler-case
-        (progn
-          #+sbcl (load ,(uiop:native-namestring *profile-runner*))
-          (funcall (intern ,function "CLOUD-VIEW-RUNNER") ,@arguments)
+        (handler-bind ((warning #'muffle-warning)) ; about loading it again
+          (load ,(uiop:native-namestring file))
+          (funcall (intern ,function ,package) ,@arguments)
           "ok")
       (error (condition) (princ-to-string condition)))))
+
+(defun runner-call (function &rest arguments)
+  (apply #'remote-call *profile-runner* "CLOUD-VIEW-RUNNER" function arguments))
 
 (defun evaluate-through-emacs (text)
   "Evaluate TEXT in the Lisp that Emacs is connected to with SLIME or Sly."

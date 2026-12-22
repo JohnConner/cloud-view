@@ -27,12 +27,14 @@
   (modifiers 0)
   minibuffer
   (message "") (help-p nil)
+  (popup nil)            ; the POPUP with a variable's value
   ;; Everything else
   (paused nil) (quit nil)
   (loading nil)          ; name of the project being read, while that runs
   (load-id 0)
   (job nil)              ; the JOB that is being profiled
   (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
+  (attached nil)         ; running Lisp to read variables in: :EMACS or a port
   (results '())          ; functions from other threads, run by the event loop
   (lock (bt:make-lock "cloud-view"))
   (system-names :unknown))
@@ -126,7 +128,8 @@
   (reset-camera app)
   ;; Start close and let the camera pull back, as if coming out of the cube.
   (setf (app-distance app) 3.0
-        (app-hover app) nil)
+        (app-hover app) nil
+        (app-popup app) nil)
   (describe-visit app)
   (inherit-timings app (current-visit app) (second (app-visits app)))
   (describe-inherited-timings app))
@@ -269,6 +272,8 @@ before it is laid out, and THEN with the visit when it is on screen."
                       (run-job project work place
                                (lambda (stop)
                                  (run-in-viewer app (lambda ()
+                                                      (unless (eq place :new)
+                                                        (setf (app-attached app) place))
                                                       (setf (job-stop job) stop)
                                                       (when (job-stopped job) (halt job)))))
                                (lambda (result) (deliver result #'show-progress)))
@@ -465,9 +470,13 @@ one that its timings come from. Signals an error when there is none."
       (return-to app (node-visit node))
       (let* ((dependency (node-dependency node))
              (name (dependency-name dependency)))
+        ;; SYS may have been set since the project was read.
+        (when (string= name "sbcl")
+          (setf (dependency-status dependency) (system-status name)))
         (ecase (dependency-status dependency)
           (:openable (visit-designator app name))
-          (:builtin (say app "~A is part of the Lisp system, with no project source to show" name))
+          (:builtin (say app "~:[~A is part of the Lisp system, with no project source to show~;~*~A~]"
+                         (string= name "sbcl") name (sbcl-source-advice)))
           (:missing (say app "~A is not installed. Try (ql:quickload ~S)" name name))))))
 
 (defun activate (app node)

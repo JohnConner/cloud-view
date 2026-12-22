@@ -421,3 +421,126 @@
                            (ast-graph::command-keys command)))
         "~A has more than one chord besides arrow and page keys"
         (ast-graph::command-name command))))
+
+;;; The source of SBCL
+
+(defun call-with-sys (directory function)
+  "Call FUNCTION while the logical host SYS says that SBCL's source is in DIRECTORY."
+  (let ((before (logical-pathname-translations "SYS")))
+    (unwind-protect
+         (progn
+           (setf (logical-pathname-translations "SYS")
+                 (list (list "SYS:SRC;**;*.*.*"
+                             (merge-pathnames "src/**/*.*" directory))))
+           (funcall function))
+      (setf (logical-pathname-translations "SYS") before))))
+
+(test sbcl-opens-from-sys
+  (call-with-sys
+   (fixture "sbcl/")
+   (lambda ()
+     (is (eq :openable (ast-graph::system-status "sbcl")))
+     (is (eq :builtin (ast-graph::system-status "sb-posix")))
+     (let* ((project (load-project "sbcl"))
+            (user (definition project "user")) (map1 (definition project "map1")))
+       (is (string= "sbcl" (project-name project)))
+       ;; Not what is only for building it, and only this kind of machine.
+       (is (equal '("mapcar" "map1" "*some-table*" "here" "something" "user")
+                  (mapcar #'definition-label (project-definitions project))))
+       (is (eq :variable (ast-graph::definition-kind (definition project "*some-table*"))))
+       (is (eq :generic (ast-graph::definition-kind (definition project "something"))))
+       (is (equal (list map1) (definition-local-uses user)))
+       (is (null (project-dependencies project)))
+       ;; The profiler sees MAPCAR in its home package.
+       (let* ((graph (build-graph project '()))
+              (find-node (ast-graph::project-node-finder graph project)))
+         (is (eq (node graph "mapcar") (funcall find-node '("COMMON-LISP" "MAPCAR")))))
+       (is (null (gethash "SB-IMPL" ast-graph::*package-index*)))))))
+
+(test sbcl-without-source
+  (call-with-sys
+   #p"/no/such/sbcl/"
+   (lambda ()
+     (is (eq :builtin (ast-graph::system-status "sbcl")))
+     (is (search "/no/such/sbcl/" (ast-graph::sbcl-source-advice)))
+     (signals error (load-project "sbcl"))
+     (let* ((app (app-at (outer)))
+            (cube (ast-graph::make-node
+                   :label "sbcl" :kind :dependency
+                   :dependency (ast-graph::make-dependency :name "sbcl" :status :builtin))))
+       (ast-graph::open-cube app cube)
+       (is (search "set-sbcl-source-location" (app-message app)))))))
+
+;;; Values of variables
+
+(load (asdf:system-relative-pathname "cloud-view" "src/value-printer.lisp"))
+
+(defvar *no-value*)
+(declaim (type (or null fixnum) *declared*))
+(defvar *declared* 42)
+(defvar *circular* (let ((list (list 1 2 3))) (setf (cdddr list) list)))
+(defvar *long* (make-list 100000 :initial-element 7))
+(defvar *long-string* (make-string 100000 :initial-element #\a))
+(defclass unprintable () ((size :initform 3) (color)))
+(defmethod print-object ((object unprintable) stream) (error "No"))
+(defvar *unprintable* (make-instance 'unprintable))
+
+(defun looked-up (name key)
+  (getf (uiop:symbol-call :cloud-view-values :look-up "AST-GRAPH/TESTS" name) key))
+
+(test looking-up-values
+  (is (eq :unbound (looked-up "*NO-VALUE*" :status)))
+  (is (eq :no-symbol (looked-up "*NOT-THERE*" :status)))
+  (is (eq :no-package (getf (uiop:symbol-call :cloud-view-values :look-up "NOWHERE" "X") :status)))
+  (is (string= "42" (looked-up "*DECLARED*" :text)))
+  (is (string= "(or null fixnum)" (looked-up "*DECLARED*" :declared)))
+  (is (string= "fixnum" (looked-up "*DECLARED*" :type)))
+  (is (null (looked-up "*CIRCULAR*" :declared)))
+  (is (string= "circular list" (looked-up "*CIRCULAR*" :summary)))
+  (is (string= "#1=(1 2 3 . #1#)" (looked-up "*CIRCULAR*" :text)))
+  (is (string= "list, 100,000 elements" (looked-up "*LONG*" :summary)))
+  (is (> 1000 (length (looked-up "*LONG*" :text))))
+  (is (> 21000 (length (looked-up "*LONG-STRING*" :text))))
+  (is (search "size: 3" (looked-up "*UNPRINTABLE*" :text)))
+  (is (search "color: <unbound>" (looked-up "*UNPRINTABLE*" :text))))
+
+(test asking-another-lisp-for-a-value
+  "The text that is sent to it, evaluated here."
+  (uiop:with-temporary-file (:pathname file)
+    (is (string= "ok" (eval (read-from-string
+                             (ast-graph::remote-call
+                              ast-graph::*value-printer* "CLOUD-VIEW-VALUES" "WRITE-VARIABLE"
+                              "AST-GRAPH/TESTS" "*DECLARED*" (uiop:native-namestring file))))))
+    (is (string= "42" (getf (ast-graph::read-result file) :text)))))
+
+(test popup-of-a-value
+  (let* ((app (app-at (outer)))
+         (graph (ast-graph::visit-graph (first (app-visits app))))
+         (popup (ast-graph::make-popup :title "*count*" :x 10 :y 10 :box '(10 10 100 100))))
+    ;; Only variables have one, and it needs a Lisp to look in.
+    (ast-graph::show-variable app (node graph "run") 0 0)
+    (is (search "not a variable" (app-message app)))
+    (ast-graph::show-variable app (node graph "*count*") 0 0)
+    (is (search "Read variables in" (ast-graph::minibuffer-prompt (app-minibuffer app))))
+    (press app "C-g")
+    (ast-graph::fill-popup popup '(:status :bound :declared "fixnum" :type "fixnum" :text "42")
+                           (definition (outer) "*count*") 4005)
+    (is (equal '("42") (ast-graph::popup-lines popup)))
+    (is (equal '("Declared type: fixnum" "Type of value: fixnum" "Value in the Lisp on port 4005:")
+               (ast-graph::popup-header popup)))
+    (flet ((click (x y)
+             (ast-graph::handle-button-down app 1 x y)
+             (ast-graph::handle-button-up app 1 x y)))
+      (setf (ast-graph::app-popup app) popup)
+      (push (list 10 10 100 100 #'identity) (ast-graph::app-regions app))
+      (click 50 50)
+      (is (eq popup (ast-graph::app-popup app)))
+      (click 500 500)
+      (is (null (ast-graph::app-popup app))))
+    (setf (ast-graph::app-popup app) popup)
+    (press app "C-g")
+    (is (null (ast-graph::app-popup app)))))
+
+(test wrapping-long-lines
+  (is (equal '("abc" "d" "" "ef") (ast-graph::wrap-lines (format nil "abcd~%~%ef~%") 3)))
+  (is (equal '("abc") (ast-graph::wrap-lines "abc" 3))))

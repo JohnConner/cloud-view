@@ -36,7 +36,8 @@
   packages    ; PACKAGE-INFOs with at least one definition or a package form
   definitions
   dependencies
-  (skipped 0)); toplevel forms the reader could not make sense of
+  (skipped 0) ; toplevel forms the reader could not make sense of
+  live-p)     ; true for SBCL itself, whose packages are those of this Lisp
 
 (define-condition project-not-found (error)
   ((designator :initarg :designator :reader project-not-found-designator))
@@ -120,7 +121,7 @@ of the project and not dependencies."
 
 (defun installed-system-names ()
   "Every system name we can find on this machine, for completion."
-  (let ((names '()))
+  (let ((names (and (sbcl-source-directory) (list "sbcl"))))
     (flet ((add (name) (push (string-downcase name) names))
            (ql (package symbol)
              (and (find-package package) (uiop:find-symbol* symbol package nil))))
@@ -189,11 +190,21 @@ of the project and not dependencies."
     (:generic "DEFGENERIC" "DEFINE-METHOD-COMBINATION")
     (:method "DEFMETHOD")
     (:class "DEFCLASS" "DEFSTRUCT" "DEFTYPE" "DEFINE-CONDITION")
-    (:variable "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFINE-CONSTANT" "DEFGLOBAL")))
+    (:variable "DEFVAR" "DEFPARAMETER" "DEFCONSTANT" "DEFINE-CONSTANT" "DEFGLOBAL"
+     "DEFCONSTANT-EQX" "DEFINE-LOAD-TIME-GLOBAL")))
+
+(defun plain-head (head)
+  "HEAD without the ! that SBCL puts before some of its defining macros."
+  (string-left-trim "!" head))
 
 (defun kind-of-form (head)
-  (or (car (find-if (lambda (entry) (member head (rest entry) :test #'string=)) *kinds*))
-      :other))
+  (let ((head (plain-head head)))
+    (or (car (find-if (lambda (entry) (member head (rest entry) :test #'string=)) *kinds*))
+        :other)))
+
+(defun defining-head-p (head)
+  (let ((head (plain-head head)))
+    (and (> (length head) 3) (string= "DEF" head :end2 3))))
 
 (defun defined-name (form)
   "The symbol name being defined, and how to show it."
@@ -309,8 +320,7 @@ of the project and not dependencies."
                                  (not (member head '("PROGN" "EVAL-WHEN" "LOCALLY")
                                               :test #'equal)))
                         (add-toplevel-form cst head))))
-                   ((and head (> (length head) 3) (string= "DEF" head :end2 3)
-                         (consp (cdr form)) (defined-name (second form)))
+                   ((and head (defining-head-p head) (consp (cdr form)) (defined-name (second form)))
                     (multiple-value-bind (name label) (defined-name (second form))
                       (let ((kind (kind-of-form head)))
                         (add cst name
@@ -392,11 +402,87 @@ of the project and not dependencies."
         ((uiop:string-prefix-p "ASDF" name) "asdf")
         ((uiop:string-prefix-p "QL" name) "quicklisp")))
 
+;;; The source of SBCL, which has no system. SBCL keeps where it is in the
+;;; translations of the logical host SYS. Those are always there, but point to the
+;;; machine that SBCL was built on until someone sets them, so look for the files.
+
+(defun sbcl-source-pattern ()
+  "Where SYS says that the source is, as a string, or NIL when it says nothing."
+  (let ((translation (ignore-errors
+                      (translate-logical-pathname "SYS:SRC;CODE;LIST.LISP"))))
+    (and translation
+         (uiop:native-namestring (three-up translation)))))
+
+(defun three-up (file)
+  (uiop:pathname-parent-directory-pathname
+   (uiop:pathname-parent-directory-pathname (uiop:pathname-directory-pathname file))))
+
+(defun sbcl-source-directory ()
+  "The top directory of the SBCL source that SYS leads to, or NIL if it isn't there."
+  (let ((file (ignore-errors (probe-file "SYS:SRC;CODE;LIST.LISP"))))
+    (and file (three-up file))))
+
+(defun sbcl-source-advice ()
+  (format nil "~:[SYS has no translations~;~:*No SBCL source in ~A~]. ~
+               Put (sb-ext:set-sbcl-source-location \"/path/to/sbcl/\") in ~~/.sbclrc"
+          (let ((pattern (sbcl-source-pattern)))
+            (and pattern (clip pattern 60)))))
+
+(defun sbcl-features ()
+  "Features that SBCL was built with but keeps out of *FEATURES*."
+  (let ((symbol (uiop:find-symbol* "+INTERNAL-FEATURES+" "SB-IMPL" nil)))
+    (and symbol (boundp symbol) (symbol-value symbol))))
+
+(defparameter *sbcl-architectures*
+  '("x86-64" "x86" "arm64" "arm" "ppc64" "ppc" "riscv" "loongarch64" "mips" "sparc"))
+
+(defun sbcl-architecture ()
+  (find-if (lambda (name) (member name *features* :test #'string-equal))
+           *sbcl-architectures*))
+
+(defun sbcl-build-order (file)
+  "The source files, without directory and type, that FILE says SBCL is made of."
+  (let ((stems '()))
+    (labels ((walk (form)
+               (cond ((and (stringp form) (uiop:string-prefix-p "src/" form))
+                      (pushnew (ppcre:regex-replace-all "{arch}" form (sbcl-architecture))
+                               stems :test #'string=))
+                     ((not (consp form)))
+                     ;; Those are only for the Lisp that builds SBCL.
+                     ((and (stringp (car form)) (listp (cdr form))
+                           (member :not-target (cdr form))))
+                     (t (loop for rest = form then (cdr rest)
+                              while (consp rest) do (walk (car rest)))))))
+      (mapc (lambda (cst) (walk (cst-form cst))) (read-forms (file-text file))))
+    (nreverse stems)))
+
+(defun sbcl-files (directory)
+  "The files of SBCL for this kind of machine, in the order they are compiled."
+  (let ((order (find-if #'probe-file
+                        (list (merge-pathnames "src/cold/build-order.lisp-expr" directory)
+                              (merge-pathnames "build-order.lisp-expr" directory)))))
+    (or (and order
+             (loop for stem in (sbcl-build-order order)
+                   for file = (probe-file (merge-pathnames (concatenate 'string stem ".lisp")
+                                                           directory))
+                   when file collect file))
+        ;; Without the list, leave out only what is for other machines.
+        (let ((others (remove (sbcl-architecture) *sbcl-architectures* :test #'equal)))
+          (remove-if (lambda (file)
+                       (intersection others (rest (pathname-directory file)) :test #'equal))
+                     (lisp-files-below (merge-pathnames "src/" directory)))))))
+
+(defun load-sbcl-project ()
+  (let ((directory (or (sbcl-source-directory) (error "~A" (sbcl-source-advice))))
+        (*source-features* (sbcl-features)))
+    (build-project "sbcl" "sbcl" (sbcl-files directory) '() :live-p t)))
+
 ;;; Resolving symbols
 
 (defstruct resolver
   (packages (make-hash-table :test 'equal))    ; this project's packages
   (definitions (make-hash-table :test 'equal)) ; (package . name) -> definition
+  live-p                                       ; see LIVE-HOME
   (cache (make-hash-table :test 'equal)))
 
 (defun find-pkg (resolver name)
@@ -445,6 +531,43 @@ package we have no source for, or NIL for standard Common Lisp symbols."
                              (eq :external (nth-value 1 (find-symbol name used))))
                         (return used)))))))))))
 
+(defun live-home (package name)
+  "The home package, in this Lisp, of the symbol NAME as read in PACKAGE.
+SBCL's own packages are too entangled to work out from its source, but they are all here."
+  (let* ((found (find-package (if (string= package "SB-XC") "COMMON-LISP" package)))
+         (home (and found (symbol-package (find-symbol name found)))))
+    (if home (package-name home) package)))
+
+(defun resolve-live (resolver ref package-name)
+  "What RESOLVE does, for the source of SBCL."
+  (unless (eq :uninterned (ref-package ref))
+    (let ((home (live-home (or (ref-package ref) package-name) (ref-name ref))))
+      ;; As in other projects, CAR and LET are not worth a line each time.
+      (unless (string= home "COMMON-LISP")
+        (values (gethash (cons home (ref-name ref)) (resolver-definitions resolver)))))))
+
+(defun resolve-from-source (resolver ref package-name)
+  (let* ((name (ref-name ref))
+         (here (find-pkg resolver package-name))
+         (prefix (ref-package ref))
+         (written (and (stringp prefix)
+                       (or (and here (cdr (assoc prefix (pkg-local-nicknames here)
+                                                 :test #'string=)))
+                           prefix)))
+         (home (cond ((eq prefix :uninterned) nil)
+                     (written
+                      (let ((pkg (find-pkg resolver written)))
+                        (cond (pkg (symbol-home resolver pkg name))
+                              ((common-lisp-name-p written) nil)
+                              (t written))))
+                     (here (symbol-home resolver here name)))))
+    (typecase home
+      (string (live-package-system home))
+      (package-info
+       (if (eq home (gethash (pkg-name home) (resolver-packages resolver)))
+           (gethash (cons (pkg-name home) name) (resolver-definitions resolver))
+           (pkg-system home))))))
+
 (defun resolve (resolver ref package-name)
   "What REF means in the package PACKAGE-NAME.
 Returns a DEFINITION of this project, the name of another system, or NIL."
@@ -453,35 +576,19 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
     (if (not (eq cached :none))
         cached
         (setf (gethash key (resolver-cache resolver))
-              (let* ((name (ref-name ref))
-                     (here (find-pkg resolver package-name))
-                     (prefix (ref-package ref))
-                     (written (and (stringp prefix)
-                                   (or (and here (cdr (assoc prefix (pkg-local-nicknames here)
-                                                             :test #'string=)))
-                                       prefix)))
-                     (home (cond ((eq prefix :uninterned) nil)
-                                 (written
-                                  (let ((pkg (find-pkg resolver written)))
-                                    (cond (pkg (symbol-home resolver pkg name))
-                                          ((common-lisp-name-p written) nil)
-                                          (t written))))
-                                 (here (symbol-home resolver here name)))))
-                (typecase home
-                  (string (live-package-system home))
-                  (package-info
-                   (if (eq home (gethash (pkg-name home) (resolver-packages resolver)))
-                       (gethash (cons (pkg-name home) name) (resolver-definitions resolver))
-                       (pkg-system home)))))))))
+              (if (resolver-live-p resolver)
+                  (resolve-live resolver ref package-name)
+                  (resolve-from-source resolver ref package-name))))))
 
-(defun make-project-resolver (packages definitions)
-  (let ((resolver (make-resolver)))
+(defun make-project-resolver (packages definitions &optional live-p)
+  (let ((resolver (make-resolver :live-p live-p)))
     (dolist (pkg packages)
       (dolist (name (cons (pkg-name pkg) (pkg-nicknames pkg)))
         (setf (gethash name (resolver-packages resolver)) pkg)))
     (flet ((note (definition name &optional replace)
              (let* ((pkg (find-pkg resolver (definition-package definition)))
-                    (key (cons (if pkg (pkg-name pkg) (definition-package definition)) name)))
+                    (home (if pkg (pkg-name pkg) (definition-package definition)))
+                    (key (cons (if live-p (live-home home name) home) name)))
                (when (or replace (not (gethash key (resolver-definitions resolver))))
                  (setf (gethash key (resolver-definitions resolver)) definition)))))
       ;; Names go to real definitions first, so a method never hides its
@@ -501,7 +608,8 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
 
 (defun system-status (name)
   (let ((system (find-system-quietly name)))
-    (cond ((and system (split-dependencies system)) :openable)
+    (cond ((and (string= name "sbcl") (sbcl-source-directory)) :openable)
+          ((and system (split-dependencies system)) :openable)
           ;; A system that only pulls in others is still worth opening.
           ((and system (system-dependencies system)) :openable)
           ((or system (member name '("sbcl" "quicklisp" "asdf" "uiop") :test #'string=)
@@ -509,9 +617,9 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
            :builtin)
           (t :missing))))
 
-(defun link-project (name packages definitions declared)
+(defun link-project (name packages definitions declared &optional live-p)
   "Fill in what each definition uses. Returns the project's dependencies."
-  (let ((resolver (make-project-resolver packages definitions))
+  (let ((resolver (make-project-resolver packages definitions live-p))
         (dependencies (make-hash-table :test 'equal))
         (order '()))
     (flet ((dependency (system)
@@ -540,7 +648,7 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
 
 ;;; Loading
 
-(defun build-project (name designator files declared)
+(defun build-project (name designator files declared &key live-p)
   (let ((scan (make-scan)))
     (dolist (file files)
       (handler-case (scan-file file name scan)
@@ -560,11 +668,12 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
                                      :file (definition-file definition))
                   packages))))
       (mapc #'index-system declared)
-      (mapc #'index-package packages)
+      ;; What the others see of SBCL comes from its live packages.
+      (unless live-p (mapc #'index-package packages))
       (make-project :name name :designator designator :files files
                     :packages packages :definitions definitions
-                    :dependencies (link-project name packages definitions declared)
-                    :skipped (scan-skipped scan)))))
+                    :dependencies (link-project name packages definitions declared live-p)
+                    :skipped (scan-skipped scan) :live-p live-p))))
 
 (defun load-system-project (system)
   (multiple-value-bind (files outside) (split-dependencies system)
@@ -634,6 +743,7 @@ Returns a DEFINITION of this project, the name of another system, or NIL."
              (if path
                  (load-path-project path)
                  (error 'project-not-found :designator string))))
+          ((string-equal string "sbcl") (load-sbcl-project))
           ((find-system-quietly (string-downcase string))
            (load-system-project (find-system-quietly (string-downcase string))))
           (t

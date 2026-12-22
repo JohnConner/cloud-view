@@ -408,6 +408,8 @@
 (defcommand profile-package ("C-c p") (app)
   "Profile: run this project and show CPU time on the lines"
   (let ((visit (current-visit app)))
+    (when (and visit (project-live-p (visit-project visit)))
+      (error "SBCL can't be loaded again to profile it. Profile a project that uses it"))
     (if (null visit)
         (say app "Open a project first")
         (read-from-minibuffer
@@ -512,10 +514,12 @@
 (defcommand keyboard-quit ("C-g") (app)
   "Cancel a prompt, a load or the selection, or stop profiling"
   (let ((busy (or (app-prefix app) (app-minibuffer app) (app-help-p app) (app-loading app)
+                  (app-popup app)
                   (selected app))))
     (setf (app-prefix app) '()
           (app-minibuffer app) nil
           (app-help-p app) nil
+          (app-popup app) nil
           (app-focus app) nil)
     (when (app-loading app) (cancel-loading app))
     (select app nil)

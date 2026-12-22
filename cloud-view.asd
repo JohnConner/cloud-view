@@ -17,6 +17,8 @@
                (:file "font")
                (:file "app")
                (:file "keys")
+               (:static-file "value-printer.lisp")
+               (:file "variable")
                (:file "help")
                (:file "render")
                (:file "viewer"))
