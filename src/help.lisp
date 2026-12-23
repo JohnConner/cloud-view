@@ -41,7 +41,7 @@ The environment variable CLOUD_VIEW_BROWSER, split at spaces, takes its place.")
      (("right click") "Select without opening")
      (("drag") "Rotate, or move the definition, file, package or cube that the drag starts on")
      (("right drag") "Move the view")
-     (("wheel") "Zoom, moving toward what is under the pointer")))
+     (("wheel") "Zoom. What is under the pointer stays there")))
   "Keys that are not commands: (HEADING (KEYS DOCUMENTATION)...)")
 
 (defun escape-html (text)

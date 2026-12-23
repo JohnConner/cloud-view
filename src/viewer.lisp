@@ -56,6 +56,7 @@
 
 (defun handle-button-down (app button x y)
   (setf (app-mouse-x app) x (app-mouse-y app) y
+        (app-pivot app) (find-pivot app)
         (app-drag app)
         (list button x y nil
               ;; A left drag that starts on a node moves that, and any other the camera.
@@ -75,9 +76,9 @@
           (unless (region-at app start-x start-y)
             (case button
               (1 (cond (grip (drag-nodes app grip x y))
-                       (t (incf (app-rot-y app) (* dx 0.5))
-                          (incf (app-rot-x app) (* dy 0.5)))))
-              (t (stop-aiming app)
+                       (t (turn-camera app (* dx 0.5) (* dy 0.5)))))
+              ;; A focused node would go back to the middle.
+              (t (when (app-focus app) (setf (app-focus app) nil (app-auto-fit app) nil))
                (incf (first (app-pan app)) dx)
                (incf (second (app-pan app)) dy)))))))))
 
@@ -104,36 +105,8 @@
                        (activate app node)
                        (select app node)))))))))
 
-(defparameter *aim-pause* 1.0
-  "Seconds without the wheel after which it aims anew, even if the mouse is still.")
-
-(defun aim-at-mouse (app)
-  "Let the view drift until what is under the mouse is in the middle.
-While the wheel keeps turning and the mouse stays put, keep the first aim: other
-things pass under the mouse as the view drifts, and following those would run away."
-  (let ((x (app-mouse-x app)) (y (app-mouse-y app))
-        (now (/ (get-internal-real-time) internal-time-units-per-second)))
-    (when (and (current-graph app)
-               (< -1 x (app-width app)) (< -1 y (app-height app))
-               (not (region-at app x y)))
-      (destructuring-bind (&optional old-x old-y time) (app-aim-mouse app)
-        (cond ((and time (app-aim app)
-                    (< (- now time) *aim-pause*)
-                    (<= (+ (abs (- x old-x)) (abs (- y old-y))) *click-slack*))
-               (setf (third (app-aim-mouse app)) now))
-              (t (setf (app-aim app) (point-at app x y (depth-under-mouse app))
-                       (app-aim-moving app) t
-                       (app-aim-mouse app) (list x y now)
-                       (app-focus app) nil)))))))
-
-(defun stop-aiming (app)
-  "Leave the view where it has drifted to, for the user to move it by hand."
-  (when (app-aim app)
-    (setf (app-aim app) (copy-list (app-center app))
-          (app-aim-moving app) nil
-          (app-aim-mouse app) nil)))
-
-(defun handle-wheel (app amount)
+(defun handle-wheel (app amount &optional (precise amount))
+  "AMOUNT is in whole steps, and PRECISE has the parts of a step that a touchpad sends."
   (let ((popup (app-popup app)))
     (cond ((and (app-minibuffer app) (minibuffer-matches (app-minibuffer app)))
            (move-match app (- amount)))
@@ -143,8 +116,14 @@ things pass under the mouse as the view drifts, and following those would run aw
                 (box-at-p (tracing-box (app-tracing app)) (app-mouse-x app) (app-mouse-y app)))
            (scroll-calls (app-tracing app) (* -3 amount)))
           (t
-           (when (plusp amount) (aim-at-mouse app))
-           (zoom app (expt 0.9 amount))))))
+           (setf (app-focus app) nil)
+           (if (< -1 (app-mouse-x app) (app-width app))
+               (zoom app (expt *zoom-step* precise) (app-mouse-x app) (app-mouse-y app))
+               (zoom app (expt *zoom-step* precise)))))))
+
+(defun precise-amount (amount precise)
+  "PRECISE if it goes with AMOUNT. Versions of SDL before 2.0.18 don't set it."
+  (if (< (abs (- precise amount)) 1.0) precise amount))
 
 ;;; Main loop
 
@@ -203,7 +182,8 @@ things pass under the mouse as the view drifts, and following those would run aw
                           (setf (app-width app) (max 1 width) (app-height app) (max 1 height)))
                         (when (= event sdl2-ffi:+sdl-windowevent-leave+)
                           (setf (app-mouse-x app) -1000)))
-          (:mousewheel (:y y) (handle-wheel app y))
+          (:mousewheel (:y y :precise-y precise)
+                       (handle-wheel app y (precise-amount y precise)))
           (:mousemotion (:x x :y y :xrel dx :yrel dy) (handle-motion app x y dx dy))
           (:mousebuttondown (:button button :x x :y y) (handle-button-down app button x y))
           (:mousebuttonup (:button button :x x :y y)

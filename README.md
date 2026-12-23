@@ -87,7 +87,8 @@ example the one that has `sbcl`:
 
 Then:
 
-1. Drag to rotate, and turn the wheel to zoom toward what you point at.
+1. Drag to rotate, and turn the wheel to zoom. What you point at stays under the
+   pointer.
 2. Click a dot to open that definition in Emacs, or a cube to open that dependency.
 3. Press `?` for the keys, or `C-h r` for the same list in your web browser.
 

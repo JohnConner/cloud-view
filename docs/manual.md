@@ -54,10 +54,12 @@ the one on screen again at any time.
 ## Mouse
 
 Drag to rotate, and drag with the right button to pan. A drag that starts on a node moves
-that node instead: see [Arranging the cloud](#arranging-the-cloud). Zooming in with the wheel
-also moves the view slowly until what you point at is in the middle. Zooming out
-keeps the middle where it is, and `C-l` shows the whole project again. To change
-the speed, set `ast-graph::*aim-speed*`.
+that node instead: see [Arranging the cloud](#arranging-the-cloud). The wheel
+zooms in and out like in a map: each step changes the size of the whole picture by the same
+factor, and what you point at stays under the pointer. `C-v` and `M-v` zoom around the middle
+of the window. Once you have zoomed, dragging turns the cloud around what is in the middle
+of the window, and `C-l` shows the whole project again. To change how much a step zooms, set
+`ast-graph::*zoom-step*`.
 
 ## Arranging the cloud
 

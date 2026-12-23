@@ -84,35 +84,67 @@ all. With few nodes that fills the window better than room for each way to turn 
                                                  (/ (abs (- py y)) 0.72))
                                             *slope*)))))))))
 
-(defparameter *aim-speed* 0.03
-  "How much of the way to the place under the mouse the view drifts in each frame.")
+(defun slope (app)
+  "Tangent of half the vertical angle that the window shows, which zooming in narrows."
+  (/ *slope* (app-magnification app)))
+
+(defparameter *zoom-speed* 0.3 "How much of the zoom that is left is done in each frame.")
+
+(defun magnify (app factor x y)
+  "Enlarge the picture by FACTOR around X, Y in the window.
+The camera stays where it is, so all of the picture grows alike, near or far. Moving the
+camera closer instead enlarges what is near more than the rest, and no single place in the
+window could stay put."
+  (let* ((old (app-magnification app)) (new (max 0.05 (min 400.0 (* factor old))))
+         (factor (/ new old)))
+    (setf (app-magnification app) new)
+    (destructuring-bind (pan-x pan-y) (app-pan app)
+      (flet ((shift (place middle pan)
+               (let ((from (- place middle))) (+ from (* factor (- pan from))))))
+        (setf (app-pan app) (list (shift x (/ (app-width app) 2.0) pan-x)
+                                  (shift y (/ (app-height app) 2.0) pan-y)))))))
+
+(defun advance-zoom (app)
+  "Do the next part of a zoom, so that a turn of the wheel takes a few frames."
+  (let ((left (app-zoom-left app)))
+    (unless (zerop left)
+      (let ((step (if (< (abs left) 0.005) left (* *zoom-speed* left))))
+        (decf (app-zoom-left app) step)
+        (magnify app (exp step) (first (app-zoom-place app)) (second (app-zoom-place app)))))))
 
 (defun follow-camera (app)
-  "Ease the camera towards the focused node or the place the user zoomed in on,
-and fit the cloud unless zoomed by hand."
+  "Ease the camera towards the focused node, or fit the cloud. Once the user has zoomed,
+the camera stays, and only the picture changes."
   (let ((graph (current-graph app)) (focus (app-focus app)))
     (when graph
-      (when focus (setf (app-aim app) nil (app-aim-moving app) nil))
-      (when (app-aim-moving app)
-        (setf (app-pan app)
-              (mapcar (lambda (pan) (* pan (- 1.0 *aim-speed*))) (app-pan app))))
+      (advance-zoom app)
       (multiple-value-bind (middle radius) (cloud-bounds graph)
         (setf (app-radius app) (max 3.0 radius))
-        (when (app-auto-fit app)
-          (let ((fit (* (if focus 0.75 1.9) (app-radius app))))
-            ;; A flat view has no corner to turn into view, and may be wide and low.
-            (when (and (flat-view (current-visit app)) (not focus))
-              (setf (values middle fit) (flat-bounds app graph)))
-            (when (and (visit-busy (current-visit app)) (not focus))
-              (setf (values middle fit) (turned-bounds app graph)))
-            (incf (app-distance app) (* 0.08 (- fit (app-distance app))))))
-        (setf (app-center app)
-              (mapcar (lambda (now goal)
-                        (+ now (* (if (app-aim app) *aim-speed* 0.12) (- goal now))))
-                      (app-center app)
-                      (cond (focus (list (node-x focus) (node-y focus) (node-z focus)))
-                            ((app-aim app))
-                            (t middle))))))))
+        (let ((fit (* 1.9 (app-radius app))))
+          (cond ((app-auto-fit app)
+                 ;; A flat view has no corner to turn into view, and may be wide and low.
+                 (when (and (flat-view (current-visit app)) (not focus))
+                   (setf (values middle fit) (flat-bounds app graph)))
+                 (when (and (visit-busy (current-visit app)) (not focus))
+                   (setf (values middle fit) (turned-bounds app graph)))
+                 (incf (app-distance app) (* 0.08 (- fit (app-distance app))))
+                 (incf (app-magnification app)
+                       (* 0.08 (- (if focus 2.5 1.0) (app-magnification app)))))
+                ((< (app-distance app) (* 1.05 (app-radius app)))
+                 ;; The user zoomed while the camera was still on its way out, or the cloud has
+                 ;; grown. Back off until all is in front of the camera, at the same size.
+                 (let ((distance (+ (app-distance app) (* 0.08 (- fit (app-distance app))))))
+                   (setf (app-magnification app) (* (app-magnification app)
+                                                    (/ distance (app-distance app)))
+                         (app-distance app) distance)))))
+        (when (or focus (app-auto-fit app))
+          (setf (app-center app)
+                (mapcar (lambda (now goal) (+ now (* 0.12 (- goal now))))
+                        (app-center app)
+                        (if focus (list (node-x focus) (node-y focus) (node-z focus)) middle))))
+        ;; What was panned away, or is far off after zooming, has to come to the middle.
+        (when focus
+          (setf (app-pan app) (mapcar (lambda (pan) (* 0.88 pan)) (app-pan app))))))))
 
 (defun make-projector (app)
   "A function from a point to window X and Y and its depth, or NIL if it is behind us."
@@ -122,7 +154,7 @@ and fit the cloud unless zoomed by hand."
            (cb (coerce (cos b) 'single-float)) (sb (coerce (sin b) 'single-float))
            (w (/ (app-width app) 2.0)) (h (/ (app-height app) 2.0))
            (distance (app-distance app))
-           (scale (/ h *slope*)))
+           (scale (/ h (slope app))))
       (destructuring-bind (pan-x pan-y) (app-pan app)
         (lambda (x y z)
           (let* ((x (- x tx)) (y (- y ty)) (z (- z tz))
@@ -144,7 +176,7 @@ and fit the cloud unless zoomed by hand."
       (multiple-value-bind (cb sb) (turn (app-rot-y app))
         (destructuring-bind (pan-x pan-y) (app-pan app)
           (let* ((w (/ (app-width app) 2.0)) (h (/ (app-height app) 2.0))
-                 (size (/ (* depth *slope*) h))
+                 (size (/ (* depth (slope app)) h))
                  (right (* size (- x w pan-x)))
                  (up (* size (- (+ h pan-y) y)))
                  (near (- (app-distance app) depth))
@@ -154,28 +186,42 @@ and fit the cloud unless zoomed by hand."
                           (+ (* ca up) (* sa near))
                           (+ (* sb right) (* cb back))))))))))
 
-(defun depth-under-mouse (app)
-  "How far away the code at the mouse is: the node there, or else the nodes around it."
-  (let* ((project (make-projector app)) (node (node-under-mouse app))
-         (total 0.0) (weights 0.0))
-    (flet ((locate (node) (funcall project (node-x node) (node-y node) (node-z node))))
-      (if node
-          (nth-value 2 (locate node))
-          (loop for node across (graph-nodes (current-graph app))
-                do (multiple-value-bind (x y depth) (locate node)
-                     (when x
-                       (let ((weight (/ (expt (+ 900.0 (expt (- x (app-mouse-x app)) 2)
-                                                 (expt (- y (app-mouse-y app)) 2))
-                                              2))))
-                         (incf total (* weight depth))
-                         (incf weights weight))))
-                finally (return (if (plusp weights)
-                                    (/ total weights)
-                                    (app-distance app))))))))
+(defun depth-near (app x y)
+  "How far away the code at X, Y in the window is: an average, mostly of the nodes nearest
+to there."
+  (let ((project (make-projector app)) (total 0.0) (weights 0.0))
+    (loop for node across (graph-nodes (current-graph app))
+          do (multiple-value-bind (node-x node-y depth)
+                 (funcall project (node-x node) (node-y node) (node-z node))
+               (when node-x
+                 (let ((weight (/ (expt (+ 900.0 (expt (- node-x x) 2) (expt (- node-y y) 2))
+                                        2))))
+                   (incf total (* weight depth))
+                   (incf weights weight)))))
+    (if (plusp weights) (/ total weights) (app-distance app))))
+
+(defun find-pivot (app)
+  "The point to turn the cloud around: its middle, or what is in the middle of the window once
+the user has zoomed, so that this doesn't swing out of sight."
+  (unless (or (app-auto-fit app) (app-focus app) (null (current-graph app)))
+    (let ((x (/ (app-width app) 2.0)) (y (/ (app-height app) 2.0)))
+      (point-at app x y (depth-near app x y)))))
+
+(defun turn-camera (app dx dy)
+  "Turn the cloud by so many degrees around APP-PIVOT, which stays where it is drawn."
+  (let ((pivot (app-pivot app)))
+    (multiple-value-bind (x y depth)
+        (and pivot (apply (make-projector app) pivot))
+      (incf (app-rot-y app) dx)
+      (incf (app-rot-x app) dy)
+      (when x
+        (setf (app-center app)
+              (mapcar (lambda (center pivot now) (+ center (- pivot now)))
+                      (app-center app) pivot (point-at app x y depth)))))))
 
 (defun set-camera (app)
   (let* ((near 0.1)
-         (top (* near *slope*))
+         (top (* near (slope app)))
          (right (* top (/ (float (app-width app)) (app-height app)))))
     (destructuring-bind (pan-x pan-y) (app-pan app)
       ;; Panning shifts the frustum, so it moves everything by whole pixels.
@@ -395,7 +441,7 @@ what is not marked, when something is."
                  (when x
                    (let* ((reach (if (cube-p node)
                                      (max 9.0 (/ (* 1.3 (cube-half app node) (app-height app) 0.5)
-                                                 (* *slope* depth)))
+                                                 (* (slope app) depth)))
                                      (+ 4.0 (* 0.5 (point-size app node)))))
                           (score (/ (sqrt (+ (expt (- x mx) 2) (expt (- y my) 2))) reach)))
                      (when (< score best-score)
@@ -820,14 +866,14 @@ busiest, or else the nearest."
   "Half the side of a cube, in pixels."
   (let ((depth (nth-value 2 (funcall (make-projector app)
                                      (node-x node) (node-y node) (node-z node)))))
-    (/ (* (cube-half app node) (app-height app) 0.5) (* *slope* depth))))
+    (/ (* (cube-half app node) (app-height app) 0.5) (* (slope app) depth))))
 
 (defun draw-ring (app node &optional (color '(1.0 1.0 1.0)) (wider 5))
   (multiple-value-bind (x y depth)
       (funcall (make-projector app) (node-x node) (node-y node) (node-z node))
     (when x
       (let ((radius (if (cube-p node)
-                        (/ (* 1.9 (cube-half app node) (app-height app) 0.5) (* *slope* depth))
+                        (/ (* 1.9 (cube-half app node) (app-height app) 0.5) (* (slope app) depth))
                         (+ wider (* 0.5 (point-size app node))))))
         (gl:line-width 2.0)
         (destructuring-bind (r g b) color (gl:color r g b 0.9))
