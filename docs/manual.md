@@ -24,6 +24,8 @@ overview, the setup and the table of keys, and says where the data and cache dir
 - [Searching many projects](#searching-many-projects)
 - [Profiling](#profiling)
 - [What the tests reach](#what-the-tests-reach)
+- [Attaching to a running Lisp](#attaching-to-a-running-lisp)
+- [Attaching to a saved image](#attaching-to-a-saved-image)
 - [Watching a function in a running Lisp](#watching-a-function-in-a-running-lisp)
 - [Values of variables](#values-of-variables)
 - [Checking the view against ASDF](#checking-the-view-against-asdf)
@@ -240,12 +242,7 @@ then hides them. While timings are shown:
    also type a number, to watch for that many seconds while you use the program,
    or `watch`, to do so until you stop it.
 
-A running Lisp must be SBCL and on this machine. For Emacs, `emacsclient` must
-reach your Emacs (`M-x server-start`). For any other, evaluate this in it first:
-
-    (ql:quickload :swank)
-    (swank:create-server :port 4005 :dont-close t)
-
+[Attaching to a running Lisp](#attaching-to-a-running-lisp) says how to get one ready.
 Profiling there loads the project again, compiled with debug information, so
 `defparameter`s go back to their initial values. Its test suite runs there too.
 Compiled files go to the viewer's cache directory, apart from the usual ones.
@@ -281,6 +278,76 @@ runs. The compiled files stay apart from all others. Classes and variables keep 
 usual colors, because there is nothing in them to run, and macros do unless the
 tests have used one. A function that was inlined into the tests themselves counts as
 missed. If a test fails, what was reached until then is shown, with the error.
+
+## Attaching to a running Lisp
+
+There is no command for this alone. The viewer asks which Lisp to use the first time
+that you do something that needs one, and stays with it. It must be SBCL and on this
+computer.
+
+1. **Get the Lisp ready.** For the one that Emacs has with SLIME or Sly, `emacsclient` must
+   reach your Emacs, so evaluate `(server-start)` there unless your init file does. In any
+   other, start a Swank server, on another port if 4005 is taken:
+
+        (ql:quickload :swank)
+        (swank:create-server :port 4005 :dont-close t)
+
+2. **Load your project in it**, if it isn't there yet, for example with
+   `(ql:quickload "my-project")`.
+3. **Open the project in the viewer**, and do one of these:
+   - Control-click a variable to see its [value](#values-of-variables).
+   - Select a function and press `t` to [watch its calls](#watching-a-function-in-a-running-lisp).
+     `t` again stops that.
+   - Press `C-c p` to [profile](#profiling) it.
+4. **Say which Lisp**: choose the one in Emacs, or type the port, such as `4005`.
+
+To change to another Lisp, press `C-c p` and choose that one.
+
+Control-click is the gentlest first try, because it only reads the value. `t` puts a wrapper
+around the function until you stop. `C-c p` changes the most: it loads the project again, so
+`defparameter`s go back to their initial values, and then runs the test suite unless you
+answer its second question. `watch`, or a number of seconds, only follows what the program
+does by itself, but the project is loaded again for that too.
+
+## Attaching to a saved image
+
+The viewer can't open a file made with `save-lisp-and-die`. Start it, and then attach to it
+by its port like any other running Lisp. A Swank server doesn't survive saving, so one has to
+be started each time. Save from an SBCL in a terminal and not from SLIME, because SBCL can't
+save itself while other threads run, and Swank has some.
+
+**An image that starts at a REPL** needs the same version of `sbcl` that saved it:
+
+    sbcl --core my-image.core
+
+Then start Swank at its prompt. The first line isn't needed if Swank was loaded before saving:
+
+    (ql:quickload :swank)
+    (swank:create-server :port 4005 :dont-close t)
+
+**A program with a start function of its own** has no prompt, so put Swank into it. Load
+your project, Swank and SBCL's profiler, and then save it with a function that starts the
+server before the program:
+
+    (ql:quickload '("my-project" "swank"))
+    (require :sb-sprof)                      ; for C-c p
+
+    (defun main ()
+      (swank:create-server :port 4005 :dont-close t)
+      (my-project:run))                      ; your program's own entry point
+
+    (sb-ext:save-lisp-and-die "my-app" :executable t :toplevel #'main)
+
+- Without `sb-sprof` in it, Control-click and `t` work, but `C-c p` usually doesn't: such a
+  program often can't find what comes with SBCL. For a program that is saved already,
+  starting it with `SBCL_HOME` set to the library directory of the same SBCL helps too. In
+  that SBCL, `(sb-int:sbcl-homedir-pathname)` says where that is.
+- The project's source must be on this computer, to open it in the viewer. `C-c p` loads the
+  project from there, also if the image was made without ASDF. What the project depends on
+  must be in the image, or where its ASDF can find it.
+- **Leave Swank out of anything you release.** Whoever can connect to that port can run any
+  code in the program. Swank listens only on this computer unless told otherwise, but that
+  still lets in every account and program on it.
 
 ## Watching a function in a running Lisp
 

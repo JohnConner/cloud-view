@@ -7,7 +7,11 @@
 ;;; changes there apart from the project itself is put back.
 
 (require :asdf)
-(require :sb-sprof)
+;; A program made with save-lisp-and-die often can't find what comes with SBCL.
+(handler-case (require :sb-sprof)
+  (error ()
+    (error "This Lisp can't load sb-sprof, SBCL's profiler. If it is a saved program, ~
+            evaluate (require :sb-sprof) before saving it")))
 
 (load (merge-pathnames "asdf-facts.lisp" *load-truename*))
 

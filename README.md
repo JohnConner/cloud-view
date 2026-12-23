@@ -188,6 +188,10 @@ nothing in the project could catch.*
 
 ### Looking into a running Lisp
 
+This works with the Lisp in your Emacs and any other SBCL with a Swank server, also a program
+made with `save-lisp-and-die`. The manual says
+[how to attach to one](docs/manual.md#attaching-to-a-running-lisp).
+
 - **Values of variables.** Control-click a variable for its value, its declared type and
   the type of the value.
 - **Tracing** (`t`): the calls of a function as they happen, with arguments, results and
