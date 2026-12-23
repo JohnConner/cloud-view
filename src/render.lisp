@@ -495,17 +495,9 @@ Returns true if there is anything to say about it."
       (draw-text font text (+ x 4) (+ y 3) '(1.0 1.0 1.0))
       (incf x (+ 18 (text-width font text)))
       (loop for (label command) in (cond
-                                     (top (if (visit-busy visit)
-                                              '(("All  h" show-others))
-                                              '(("Busy only  h" show-others))))
+                                     (top '())    ; See DRAW-HIDDEN-NOTICE.
                                      ((current-inside visit)
-                                      (list* '("Back  ^" go-out)
-                                             '("Top level  y" show-project)
-                                             (cond ((plusp (inside-others (current-inside visit)))
-                                                    '(("All  h" show-others)))
-                                                   ((and (visit-profile visit)
-                                                         (inside-all (current-inside visit)))
-                                                    '(("Busy only  h" show-others))))))
+                                      '(("Back  ^" go-out) ("Top level  y" show-project)))
                                      ((circle-key circle)
                                        (list (list (format nil "All  ~A" (circle-key circle))
                                                    'show-whole)))
@@ -519,17 +511,67 @@ Returns true if there is anything to say about it."
                                           (error (condition) (say app "~A" condition)))))))))
     text))
 
+(defun count-top-level (visit)
+  "How many definitions and cubes the top level of VISIT shows, and how many there are."
+  (let ((all (+ (length (project-definitions (visit-project visit)))
+                (count-if #'cube-p (graph-nodes (visit-graph visit))))))
+    (values (if (visit-busy visit)
+                (count-if (lambda (node) (and (null (node-owner node)) (not (hub-p node))))
+                          (graph-nodes (busy-graph (visit-busy visit))))
+                all)
+            all)))
+
 (defun describe-top-level (visit)
-  (let* ((project (visit-project visit)) (busy (visit-busy visit))
-         (all (+ (length (project-definitions project))
-                 (count-if #'cube-p (graph-nodes (visit-graph visit))))))
-    (if busy
-        (let ((shown (count-if (lambda (node)
-                                 (and (null (node-owner node)) (not (hub-p node))))
-                               (graph-nodes (busy-graph busy)))))
-          (format nil "~A: ~D shown, ~D with less than ~,1F% left out" (project-name project)
-                  shown (- all shown) (* 100 *inside-least*)))
-        (format nil "~A: all ~D" (project-name project) all))))
+  (multiple-value-bind (shown all) (count-top-level visit)
+    (format nil "~A: ~:[all ~D~;~D of ~D shown~]" (project-name (visit-project visit))
+            (< shown all) shown all)))
+
+(defun describe-hidden (visit)
+  "Lines about the unused code that isn't on screen, or that is although H can hide it. NIL if
+there is none. The second value is true if it is hidden."
+  (let* ((inside (current-inside visit)) (profile (visit-profile visit))
+         (hidden (cond (inside (inside-others inside))
+                       ((visit-busy visit)
+                        (multiple-value-bind (shown all) (count-top-level visit) (- all shown)))
+                       (t 0))))
+    (cond ((plusp hidden)
+           (values (list "UNUSED CODE IS HIDDEN.  Press h to show it"
+                         (format nil "~D definition~:P ~:[or~;and~] cube~P took less than ~
+                                      ~,1F% of the ~:[time~;memory~]"
+                                 hidden (/= 1 hidden) hidden (* 100 *inside-least*)
+                                 (and profile (eq :memory (profile-measure profile)))))
+                   t))
+          ((and profile
+                (if inside
+                    (inside-all inside)
+                    (and (visit-all visit) (null (visit-circle visit)) (null (visit-marks visit)))))
+           (list "UNUSED CODE IS SHOWN.  Press h to hide it")))))
+
+(defun draw-hidden-notice (app)
+  "Say for as long as code is hidden that it is, and how to show it. A click does that too."
+  (let ((visit (current-visit app)) (font (app-font app)))
+    (when visit
+      (multiple-value-bind (lines hidden) (describe-hidden visit)
+        ;; There are no keys to press in an image.
+        (when (and lines *for-image*)
+          (setf lines (and hidden (list* "Unused code is hidden" (rest lines)))))
+        (when lines
+          (let* ((width (+ 28 (reduce #'max lines :key (lambda (line) (text-width font line)))))
+                 (height (+ 8 (* *line-height* (length lines))))
+                 (x (max 4 (floor (- (app-width app) width) 2)))
+                 (y (- (app-height app) *echo-height* height 8
+                       ;; Above the bar of a playback
+                       (if (current-playback app) 88 0))))
+            (draw-box x y width height (if hidden '(0.42 0.86 1.0) '(0.16 0.18 0.26))
+                      (if (mouse-in-p app x y width height) 1.0 0.94))
+            (loop for line in lines
+                  for top from (+ y 5) by *line-height*
+                  do (draw-text font line (+ x 14) top (if hidden '(0.0 0.05 0.09) *text*)))
+            (unless *for-image*
+              (add-region app x y width height
+                          (lambda (app)
+                            (unless (app-minibuffer app)
+                              (run-command app (gethash "h" *keymap*))))))))))))
 
 (defun hide-marks (app visit)
   "Take the marks in VISIT away, and the flat view that they belong to."
@@ -1202,6 +1244,7 @@ what a click does inside something: :GOES-IN or :EDITS."
     (draw-check app))
   (draw-trail app)
   (draw-marks-bar app (draw-circle-bar app))
+  (draw-hidden-notice app)
   (unless (or (current-graph app) (app-loading app) (app-minibuffer app))
     (let ((text "Press C-x C-f or click Open project to choose what to view"))
       (draw-text (app-font app) text

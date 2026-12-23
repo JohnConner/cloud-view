@@ -526,8 +526,7 @@ passes LOOP-P has more room, because all in a loop is busy and close together."
                          (length (recursion-members recursion))
                          (depth-of recursion))))
           (cond ((plusp (inside-others inside))
-                 (format nil "~D shown, ~D with less than ~,1F% left out" shown
-                         (inside-others inside) (* 100 *inside-least*)))
+                 (format nil "~D of ~D shown" shown (+ shown (inside-others inside))))
                 (quiet (format nil "all ~D, none with ~,1F%" shown (* 100 *inside-least*)))
                 ((and profile (inside-all inside)) (format nil "all ~D" shown)))))
 

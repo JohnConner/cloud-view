@@ -92,14 +92,16 @@ other project, and a click goes on there. Another project opened this way shows 
 the one you came from uses in it: those definitions, and the files that they lead to. `^`
 there goes back to where you were before.
 
-`y` goes back to the top level of the project, from however far inside. `z` with nothing selected shows
-the files of the project, and which leads to which.
+`y` goes back to the top level of the project, from however far inside. `z` with nothing
+selected shows the files of the project, and which leads to which.
 
 While timings are shown:
 
 - Only what took at least 0.5% of the time is there, with the busiest at the top. `h`
   shows everything, and `h` again only the busy code. Where nothing took that long,
   everything is there from the start.
+- A blue notice at the bottom says that unused code is hidden and how much of it, for as long
+  as any is. A click on it does the same as `h`. While all of it is shown, a grey one says so.
 - The top level is the same: once there are timings, the cloud has only the definitions and
   cubes that took time, and their files, spread out to fill the window. `h` there brings the
   rest back, and `q` hides the timings and shows the whole cloud. `C-s` also finds code that is
