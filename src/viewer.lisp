@@ -179,16 +179,24 @@ things pass under the mouse as the view drifts, and following those would run aw
       (when listener (stop-listener listener)))))
 
 (defun run-window (app)
+  (let ((forget-app-id (set-app-id)))
+    (unwind-protect (run-window-events app forget-app-id)
+      (funcall forget-app-id))))
+
+(defun run-window-events (app shown)
+  "Show APP in a window until the user closes it. Calls SHOWN once the window is there."
   (setf *running-app* app)
   (sdl2:with-init (:video)
     (sdl2:with-window (win :title "Cloud View" :w (app-width app) :h (app-height app)
                            :flags '(:opengl :shown :resizable))
       (sdl2:with-gl-context (gl-context win)
+        (set-window-icon win)
         (gl:enable :point-smooth :blend)
         (gl:blend-func :src-alpha :one-minus-src-alpha)
         (setf (app-font app) (make-gl-font *font-size*)
               (app-window app) win)
         (sdl2-ffi.functions:sdl-start-text-input)
+        (funcall shown)
         (sdl2:with-event-loop (:method :poll)
           (:windowevent (:event event :data1 width :data2 height)
                         (when (= event sdl2-ffi:+sdl-windowevent-size-changed+)
@@ -257,4 +265,5 @@ a directory, .asd file or .lisp file. Without one, ask in the window."
                              (if *running-app*
                                  (setf (app-quit *running-app*) t)
                                  (sb-ext:exit :code 143 :abort t))))
-  (view (uiop:getenvp "CLOUD_VIEW_PROJECT")))
+  (let ((argument (uiop:getenvp "CLOUD_VIEW_PROJECT")))
+    (unless (run-option argument) (view argument))))

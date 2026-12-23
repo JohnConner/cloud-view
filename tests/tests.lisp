@@ -487,6 +487,56 @@
                  (sort (loop for name being the hash-values of names collect name)
                        #'string<))))))
 
+(test the-icon
+  (let* ((size 32) (pixels (ast-graph::icon-pixels size)))
+    (flet ((pixel (x y) (coerce (subseq pixels (* 4 (+ x (* y size))) (* 4 (+ x 1 (* y size))))
+                                'list)))
+      (is (zerop (fourth (pixel 0 0))) "Round corners")
+      (is (equal '(255 230 97 255) (pixel 16 13)) "The top of the cube")
+      (is (= 255 (fourth (pixel 16 2))))))
+  (is-true (probe-file ast-graph::*icon-file*)))
+
+(defmacro with-data-home ((directory) &body body)
+  "Run BODY with an empty DIRECTORY as the user's data directory."
+  `(let ((,directory (uiop:ensure-directory-pathname
+                      (merge-pathnames (format nil "cloud-view-home-~36R" (random (expt 36 8)))
+                                       (uiop:temporary-directory))))
+         (before (uiop:getenv "XDG_DATA_HOME")))
+     (unwind-protect
+          (progn (setf (uiop:getenv "XDG_DATA_HOME") (uiop:native-namestring ,directory))
+                 ,@body)
+       (if before (setf (uiop:getenv "XDG_DATA_HOME") before) (sb-posix:unsetenv "XDG_DATA_HOME"))
+       (uiop:delete-directory-tree ,directory :validate t :if-does-not-exist :ignore))))
+
+(test the-desktop-entry
+  (with-data-home (home)
+    (let ((file (ast-graph::desktop-entry-file)))
+      (is-true (uiop:subpathp file home))
+      (is (search "Wrote" (with-output-to-string (*standard-output*)
+                            (is-true (ast-graph::run-option "--install")))))
+      (let ((lines (uiop:read-file-lines file)))
+        (is (member "StartupWMClass=cloud-view" lines :test #'string=))
+        (is (member (format nil "Icon=~A" (uiop:native-namestring ast-graph::*icon-file*)) lines
+                    :test #'string=)))
+      (ast-graph::install-desktop-entry)
+      (with-output-to-string (*standard-output*) (ast-graph::run-option "--uninstall"))
+      (is (null (probe-file file)))
+      ;; Someone else's is left alone.
+      (with-open-file (out file :direction :output) (write-line "[Desktop Entry]" out))
+      (signals error (ast-graph::install-desktop-entry))
+      (is (null (ast-graph::remove-desktop-entry)))
+      (is-true (probe-file file))))
+  (is (null (ast-graph::run-option "alexandria")))
+  (is (null (ast-graph::run-option nil)))
+  (is (string= "\"a b\\\\\"c%%\"" (ast-graph::entry-argument "a b\"c%")))
+  (signals error (ast-graph::entry-string (format nil "a~%Exec=b"))))
+
+(test the-app-id
+  (let ((forget (ast-graph::set-app-id)))
+    (is (string= "cloud-view" (uiop:getenv "SDL_VIDEO_WAYLAND_WMCLASS")))
+    (funcall forget)
+    (is (null (uiop:getenv "SDL_VIDEO_WAYLAND_WMCLASS")))))
+
 (test columns-of-a-flow
   (let* ((nodes (loop for name in '("a" "b" "c" "d")
                       collect (ast-graph::make-node :label name :kind :function)))

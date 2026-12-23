@@ -1,4 +1,4 @@
-# Cloud View
+# <img src="assets/icon.png" width="40" alt=""> Cloud View
 
 **A navigable 3D view of Common Lisp code.** Point it at a project and its packages,
 files and definitions appear as a cloud, with a cube wherever the code crosses into a
@@ -188,6 +188,10 @@ nothing in the project could catch.*
 *Inside one file of Cloud View while it reads a project. The other 70 or so definitions
 took next to no time and are left out.*
 
+![What Cloud View calls in Eclector, from the gold cube to the busy files](docs/pictures/inside-dependency.png)
+
+*One click further, in Eclector: only what that run used there. `^` leads back.*
+
 ![CL-PPCRE with thick orange lines where time was spent](docs/pictures/profile.png)
 
 *`C-c p`: where CL-PPCRE's test suite spends its time.*
@@ -300,6 +304,15 @@ Meta, as in Emacs, so it does not close the window.
 
 All of this is optional.
 
+### An icon in the dock and the applications
+
+    ./cloud-view --install
+
+This puts Cloud View among your applications, and the dock shows its icon while it runs,
+however you started it. Right-click the icon there to pin it. The command writes one file,
+`cloud-view.desktop`, among your own applications. It names the place of this repository, so
+run it again after moving that. `./cloud-view --uninstall` removes the file.
+
 ### Emacs
 
 Frames open with `emacsclient -c -n -a ""`. That uses your running Emacs if it
@@ -404,6 +417,7 @@ set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSE
 | Quicklisp | `ql:*quicklisp-home*` |
 | The viewer itself | ASDF, or the script's own place |
 | Bookmarks, saved timings, layouts, the search list | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
+| The entry among your applications, after `--install` | `(uiop:xdg-data-home "applications/")` |
 | Compiled files, the socket for Emacs | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
 | Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
 | Temporary files | `(uiop:temporary-directory)`, which follows `TMPDIR` |
@@ -475,6 +489,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes
 - `src/image.lisp` saves the view as an image
+- `src/icon.lisp` draws the icon and makes the entry among the applications
 - `src/preview.lisp` shows source
 - `src/trace.lisp` shows calls, and `src/tracer.lisp` is the part that runs in the other Lisp
 - `src/variable.lisp` shows values, and `src/value-printer.lisp` is the part that

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Usage: cloud-view [SYSTEM | PACKAGE | DIRECTORY | FILE]
+#        cloud-view --install | --uninstall    in the desktop's applications, with an icon
 here=$(dirname "$(readlink -f "$0")")
-CLOUD_VIEW_PROJECT="$1" exec sbcl --noinform --disable-debugger --load "$here/ast-cloud.lisp" \
+CLOUD_VIEW_PROJECT="$1" exec "${CLOUD_VIEW_SBCL:-sbcl}" --noinform --disable-debugger --load "$here/ast-cloud.lisp" \
   --eval '(ast-graph:main)' --quit

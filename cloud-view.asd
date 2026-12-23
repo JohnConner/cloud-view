@@ -46,6 +46,7 @@
                (:file "changes")
                (:file "render")
                (:file "image")
+               (:file "icon")
                (:file "viewer"))
   :in-order-to ((test-op (test-op "cloud-view/tests"))))
 
