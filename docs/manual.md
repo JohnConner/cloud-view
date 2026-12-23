@@ -198,8 +198,10 @@ what it calls. When something outside the project calls into it, the time is on
 the line between that definition and its file.
 
 The lines follow the code while it runs, updated about twice a second with the
-totals so far. `C-g` or `q` stops a run and leaves its timings on screen, and `q`
-then hides them. While timings are shown:
+totals so far. `C-g` or `q` stops a run and leaves its timings on screen. After
+that, `q` hides them, and `q` once more shows them again. Within two seconds after a run has
+ended by itself, `q` only says so, in case you meant to stop it. A stop before any of the
+project's code was seen running leaves no timings. While timings are shown:
 
 - Clicking a definition, or moving to it with the keys, scales the lines to the
   time spent beneath it. Clicking it again, or `RET`, opens it in Emacs. Click an

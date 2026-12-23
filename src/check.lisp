@@ -31,11 +31,7 @@
              (inherit-timings app visit (second (member visit (app-visits app)))))
             (t
              ;; The samples stay, but the nodes and edges they were for are gone.
-             (setf (profile-finder old) nil (profile-index old) nil (profile-added old) '()
-                   (profile-scope old) nil (profile-paths old) '()
-                   (profile-nodes old) (make-hash-table :test 'eq)
-                   (profile-edges old) (make-hash-table :test 'eq)
-                   (profile-shown old) (make-hash-table :test 'eq))
+             (forget-nodes old)
              (update-counts app visit))))))
 
 (defun correct-visit (app visit)

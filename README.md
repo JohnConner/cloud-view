@@ -264,7 +264,7 @@ Meta, as in Emacs, so it does not close the window.
 
 | Keys | |
 |---|---|
-| `C-c p`, `q` | profile, stop or hide the timings |
+| `C-c p`, `q` | profile, stop; then `q` hides the timings or shows them again |
 | `C-c m` | switch between CPU time and allocated memory |
 | `C-c r`, `C-c z` | only recent time or all of it, count from zero |
 | `C-x C-s`, `C-c o` | save timings, open saved ones |

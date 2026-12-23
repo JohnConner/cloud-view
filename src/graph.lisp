@@ -36,6 +36,7 @@
   (marks nil)  ; MARKS on some of its nodes, or NIL
   selected   ; a NODE or NIL
   bookmarks  ; what BOOKMARKED-NODES found last
+  (hidden nil) ; the profile that q has hidden, to show it again
   coverage   ; the last COVERAGE of its project, or NIL
   profile)   ; a PROFILE while its timings are shown
 

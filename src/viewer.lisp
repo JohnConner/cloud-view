@@ -39,9 +39,14 @@
   (let ((key (key-name code modifiers)))
     (when key (handle-key app key))))
 
+(defparameter *repeating-keys* "+-<>wn" "What goes on while the key is held.")
+
 (defun handle-text (app text)
   ;; Some systems also send text for keys pressed with Control or Meta.
-  (unless (or (control-p (app-modifiers app)) (meta-p (app-modifiers app)))
+  (unless (or (control-p (app-modifiers app)) (meta-p (app-modifiers app))
+              ;; Most letters go back and forth, so holding one must not run it again.
+              (and (app-repeated app) (null (app-minibuffer app))
+                   (not (find (char text 0) *repeating-keys*))))
     (loop for char across text
           do (handle-key app (if (char= char #\Space) "SPC" (string char))))))
 
@@ -196,7 +201,8 @@ things pass under the mouse as the view drifts, and following those would run aw
                           ;; The window may have missed the key going down or up.
                           (setf (app-modifiers app) (sdl2-ffi.functions:sdl-get-mod-state))
                           (handle-button-up app button x y))
-          (:keydown (:keysym keysym)
+          (:keydown (:keysym keysym :repeat repeat)
+                    (setf (app-repeated app) (plusp repeat))
                     (handle-key-down app (sdl2:sym-value keysym) (sdl2:mod-value keysym)))
           (:keyup (:keysym keysym)
                   (setf (app-modifiers app) (sdl2:mod-value keysym)))

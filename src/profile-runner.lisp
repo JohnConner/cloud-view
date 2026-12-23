@@ -345,6 +345,12 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
     (unwind-protect (funcall function)
       (sb-ext:restrict-compiler-policy 'debug before))))
 
+(defun own-cache ()
+  "The directory for compiled files of the project. It is named after this SBCL, which may
+be of another version than the viewer's and can't load what that has compiled."
+  (uiop:subpathname (uiop:ensure-directory-pathname (job :cache))
+                    (concatenate 'string (lisp-implementation-version) "/")))
+
 (defun call-with-own-cache (system function)
   "Keep compiled files of SYSTEM made in FUNCTION out of the usual cache. All others stay
 where they were. ASDF:INITIALIZE-OUTPUT-TRANSLATIONS might move them: a newer UIOP that was
@@ -354,8 +360,7 @@ every library again, which fails for some."
   ;; This variable is a list of one list of translations, and the first that matches counts.
   (let ((asdf/output-translations:*output-translations*
           (list (cons (list (merge-pathnames "**/*.*" (asdf:system-source-directory system))
-                            (merge-pathnames "**/*.*" (uiop:ensure-directory-pathname
-                                                       (job :cache))))
+                            (merge-pathnames "**/*.*" (own-cache)))
                       (first asdf/output-translations:*output-translations*)))))
     (funcall function)))
 

@@ -412,6 +412,14 @@ is for, to look at the time that this project spent in a dependency."
       (and (profile-comparison profile)
            (gethash node (comparison-nodes (profile-comparison profile))))))
 
+(defun forget-nodes (profile)
+  "Keep only the samples of PROFILE, to show them on another graph or once more."
+  (setf (profile-finder profile) nil (profile-index profile) nil (profile-added profile) '()
+        (profile-scope profile) nil (profile-paths profile) '()
+        (profile-nodes profile) (make-hash-table :test 'eq)
+        (profile-edges profile) (make-hash-table :test 'eq)
+        (profile-shown profile) (make-hash-table :test 'eq)))
+
 (defun remove-profile (visit)
   "Show the plain cloud again."
   (let ((profile (visit-profile visit)) (graph (visit-graph visit)))

@@ -515,10 +515,13 @@ While some definitions are marked, that is the next one of those."
                           :point (length (princ-to-string user)))))
 
 (defcommand quit-profile ("q") (app)
-  "Stop profiling, or hide the timings"
-  (let ((visit (current-visit app)))
+  "Stop profiling, or hide the timings, or show them again"
+  (let ((visit (current-visit app)) (ended (just-ended-p app)))
     (cond ((app-job app) (stop-job app))
-          (visit (remove-profile visit)))))
+          ((null visit))
+          ((and ended (visit-profile visit))
+           (say app "The run had just ended by itself. q hides the timings"))
+          (t (hide-timings app visit)))))
 
 (defcommand recent-timings ("C-c r") (app)
   "Show the CPU time of the last few seconds, or all of it"

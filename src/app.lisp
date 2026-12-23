@@ -35,6 +35,8 @@
   (opened (make-hash-table :test 'equal)) ; designator -> OPENED, for the whole session
   (load-id 0)
   (job nil)              ; the JOB that is being profiled
+  (job-ended nil)        ; when one that has timings ended by itself, until the next q
+  (repeated nil)         ; whether the last key went down again by being held
   (profile-place "new Lisp") (profile-work '()) ; last answers; work by project name
   (checking nil)         ; function that stops the check of an .asd file that is going on
   (attached nil)         ; running Lisp to read variables in: :EMACS or a port
@@ -317,6 +319,34 @@ before it is laid out, and THEN with the visit when it is on screen."
   (bt:make-thread (lambda () (ignore-errors (funcall (job-stop job))))
                   :name "cloud-view stop"))
 
+(defparameter *just-ended* 2 "Seconds in which q may still be meant to stop a run.")
+
+(defun just-ended-p (app)
+  "Whether a run has ended by itself a moment ago. True only once for each."
+  (let ((time (shiftf (app-job-ended app) nil)))
+    (and time (< (- (get-internal-real-time) time)
+                 (* *just-ended* internal-time-units-per-second)))))
+
+(defun hide-timings (app visit)
+  "Hide the timings of VISIT, or show again those that this has hidden."
+  (let ((profile (visit-profile visit)) (hidden (visit-hidden visit))
+        (name (project-name (visit-project visit))))
+    (cond ((and profile (profile-entry profile))
+           (remove-profile visit)
+           (say app "Hid the timings of ~A" name))
+          (profile
+           (setf (profile-playback profile) nil)
+           (remove-profile visit)
+           (setf (visit-hidden visit) profile)
+           (say app "Hid the timings of ~A. q shows them again" name))
+          (hidden
+           (forget-nodes hidden)
+           (setf (visit-hidden visit) nil (visit-profile visit) hidden)
+           (update-counts app visit)
+           (say app "~A: ~,1F s, ~D samples in this code. q hides the timings" name
+                (profile-seconds hidden) (profile-samples hidden)))
+          (t (say app "~A has no timings to show. C-c p profiles it" name)))))
+
 (defun stop-job (app)
   "Stop profiling. The timings so far stay on screen."
   (let ((job (shiftf (app-job app) nil)))
@@ -324,7 +354,8 @@ before it is laid out, and THEN with the visit when it is on screen."
       (setf (job-stopped job) t)
       (when (job-stop job) (halt job))
       (set-live app job nil)
-      (say app "Stopped profiling ~A~:[~;. q hides the timings~]"
+      (say app "Stopped profiling ~A~:[ before any of its code was seen running~;~
+                . q hides the timings~]"
            (project-name (visit-project (job-visit job))) (job-shown-p job)))))
 
 (defun set-live (app job live)
@@ -338,8 +369,9 @@ before it is laid out, and THEN with the visit when it is on screen."
          (job (make-job :visit visit :place place)))
     (setf (app-job app) job
           (profile-work (job-profile job)) (describe-work work)
-          (visit-selected visit) nil)  ; or the lines would show only the time beneath it
-    (say app "Compiling ~A to profile it~@[ as ~A~]... (C-g stops it)" name
+          (visit-selected visit) nil   ; or the lines would show only the time beneath it
+          (visit-hidden visit) nil)
+    (say app "Compiling ~A to profile it~@[ as ~A~]... (q stops it)" name
          (and (eq place :new) (profile-user project)))
     (flet ((deliver (result show)
              (run-in-viewer app (lambda ()
@@ -399,7 +431,7 @@ before it is laid out, and THEN with the visit when it is on screen."
     (take-facts app job result)
     (show-samples app job result)
     (when (and (job-shown-p job) (not shown))
-      (say app "~A is running, and the lines follow it. C-g stops it"
+      (say app "~A is running, and the lines follow it. q stops it"
            (project-name (visit-project (job-visit job)))))))
 
 (defun show-end (app job result)
@@ -414,6 +446,7 @@ before it is laid out, and THEN with the visit when it is on screen."
     (set-live app job nil)
     (setf (app-job app) nil)
     (let ((profile (and (job-shown-p job) (job-profile job))))
+      (when profile (setf (app-job-ended app) (get-internal-real-time)))
       (cond ((and failure (null profile)) (say-failure app result))
             ((null profile)
              (say app "Nothing in ~A ran for long enough to measure. ~
@@ -521,6 +554,7 @@ one that its timings come from. Signals an error when there is none."
              (when (and (visit-profile other) (profile-entry (visit-profile other)))
                (remove-profile other)))
            (remove-profile visit)
+           (setf (visit-hidden visit) nil)
            (say app "Cleared the timings of ~A" name)))))
 
 (defun save-timings (app visit name)
@@ -537,7 +571,7 @@ one that its timings come from. Signals an error when there is none."
      :then (lambda (visit)
              (when (and (app-job app) (eq visit (job-visit (app-job app)))) (stop-job app))
              (remove-profile visit)
-             (setf (visit-selected visit) nil)
+             (setf (visit-selected visit) nil (visit-hidden visit) nil)
              (let ((profile (make-profile :all-traces (getf saved :traces) :all-seconds seconds
                                           :all-memory (getf saved :memory)
                                           :memory-samples (getf saved :memory-samples 0)

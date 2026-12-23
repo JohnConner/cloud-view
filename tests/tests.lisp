@@ -342,6 +342,71 @@
       (press app "q")
       (is (null (ast-graph::visit-profile visit))))))
 
+(test q-stops-and-then-hides
+  (let ((job (ast-graph::make-job)) (samples nil))
+    (multiple-value-bind (app visit) (profiled-app job)
+      (flet ((shown () (let ((profile (ast-graph::visit-profile visit)))
+                         (and profile (ast-graph::profile-samples profile))))
+             (share () (edge-share (ast-graph::visit-graph visit)
+                                   (ast-graph::visit-profile visit) "run" "helper")))
+        (setf samples (shown))
+        (press app "q")
+        (is (null (ast-graph::app-job app)))
+        (is (= 10 samples (shown)) "The first only stops")
+        (is (search "q hides" (app-message app)))
+        ;; What the stopped Lisp still sends changes nothing.
+        (press app "q")
+        (is (null (shown)))
+        (is (search "q shows them again" (app-message app)))
+        (press app "q")
+        (is (eql samples (shown)))
+        (is (near 0.3 (share)))
+        ;; Also when the source has been read again in the meantime.
+        (press app "q")
+        (let ((project (ast-graph::visit-project visit)))
+          (ast-graph::replace-content app visit project (build-graph project '())))
+        (press app "q")
+        (is (eql samples (shown)))
+        (is (near 0.3 (share)))
+        (press app "C-c" "z" "q")
+        (is (null (shown)) "What was cleared doesn't come back")
+        (is (search "no timings" (app-message app)))))))
+
+(test q-just-after-a-run-has-ended
+  (let ((job (ast-graph::make-job)))
+    (multiple-value-bind (app visit) (profiled-app job)
+      (receive app job *traces* #'ast-graph::show-end)
+      (is (null (ast-graph::app-job app)))
+      (press app "q")
+      (is-true (ast-graph::visit-profile visit))
+      (is (search "just ended by itself" (app-message app)))
+      (press app "q")
+      (is (null (ast-graph::visit-profile visit)))))
+  (let ((job (ast-graph::make-job)) (ast-graph::*just-ended* 0))
+    (multiple-value-bind (app visit) (profiled-app job)
+      (receive app job *traces* #'ast-graph::show-end)
+      (press app "q")
+      (is (null (ast-graph::visit-profile visit)) "Later it hides at once")))
+  ;; Before there is anything to show.
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))))
+    (setf (ast-graph::app-job app) (ast-graph::make-job :visit visit))
+    (press app "q")
+    (is (null (ast-graph::app-job app)))
+    (is (search "before any of its code" (app-message app)))))
+
+(test holding-a-key
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (ast-graph::handle-text app "q")
+    (setf (ast-graph::app-repeated app) t)
+    (dotimes (i 3) (ast-graph::handle-text app "q"))
+    (is-true (ast-graph::visit-profile visit) "Held, q only stops the run")
+    ;; Typing repeats as usual.
+    (setf (ast-graph::app-repeated app) nil)
+    (press app "C-s")
+    (setf (ast-graph::app-repeated app) t)
+    (dotimes (i 3) (ast-graph::handle-text app "q"))
+    (is (string= "qqq" (ast-graph::minibuffer-text (app-minibuffer app))))))
+
 (test samples-arrive-while-the-code-runs
   (let* ((counts '())
          (result (ast-graph::run-job (load-project "alexandria") "(median (iota 100))" :new
