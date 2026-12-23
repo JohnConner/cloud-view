@@ -127,7 +127,8 @@ This is not the zoom of the wheel, which enlarges what is there.
 - **Forms** are limited to 4000 at once. Where that isn't enough, the file of the selection
   comes first, and the line at the bottom says how many definitions have theirs. `+` shows
   all of one definition, down to the names in it.
-- From a file, a definition or another partial view, `[` or a button goes to the whole project.
+- From a file, a definition or another partial view, `[` goes back to the whole
+  project, which is also where the buttons are.
 - A project with one file has no level for files.
 - Things can be moved at each level, but only the places at the level of definitions are
   kept. The other levels don't change those.

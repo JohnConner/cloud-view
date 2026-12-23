@@ -553,15 +553,15 @@ what is not marked, when something is."
                (incf x 16)))))))
 
 (defun draw-levels (app)
-  "How much detail is on screen, with buttons for less and more."
+  "How much detail of the whole project is on screen, with buttons for less and more. Other
+views have their own bars there."
   (let ((visit (current-visit app)) (font (app-font app)) (y (+ *bar-height* 88)))
-    (when (and visit (not *for-image*))
-      (let* ((now (and (null (visit-circle visit))
-                       (if (visit-marks visit) 3 (visit-level visit))))
+    (when (and visit (not *for-image*) (null (visit-circle visit)) (null (visit-marks visit)))
+      (let* ((now (visit-level visit))
              (entries (append '(("Less  [" less-detail))
-                              (loop for level from 1 to (max 4 (or now 1))
+                              (loop for level from 1 to (max 4 now)
                                     unless (or (and (= 2 level) (not (has-files-p visit)))
-                                               (< 3 level (max 4 (or now 1))))
+                                               (< 3 level (max 4 now)))
                                       collect (list (detail-name level) level))
                               '(("More  ]" more-detail))))
              (x (- (app-width app) 6
