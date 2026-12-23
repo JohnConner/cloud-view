@@ -4,20 +4,31 @@
 ;;; When someone has said something, Whisper writes it down, in a program of its own on this
 ;;; computer, and phrases.lisp says what it means. The commands are those of control.lisp, so
 ;;; what they can't do can't be said either.
+;;;
+;;; Two words choose who is spoken to, as often as one likes. After "view command" the phrases
+;;; count, and after "Claude" all that is said goes to Claude, see claude.lisp. Before either of
+;;; them, and some time after the last word with Claude, nothing that is said does anything.
 
 (defparameter *sample-rate* 16000 "What Whisper needs, in samples a second.")
 (defparameter *frame-size* 480 "Samples to look at together: 30 ms.")
 (defparameter *speech-factor* 3.0 "How much louder than the background speech is.")
 (defparameter *quietest-speech* 250.0 "Speech is louder than this, of 32767.")
 (defparameter *pause-frames* 22 "How many quiet frames end what was said.")
+(defparameter *long-pause-frames* 45 "The same for Claude. Longer sentences have longer pauses.")
 (defparameter *lead-frames* 10 "How many frames before the first loud one to keep.")
 (defparameter *least-frames* 6 "Shorter noises than this many loud frames are not speech.")
 (defparameter *most-frames* 330 "What takes longer than this, 10 s, is not a command.")
+(defparameter *most-long-frames* 960 "The same for Claude: 29 s. Whisper takes 30 at once.")
+(defparameter *claude-stays* 30 "For how many seconds one can go on talking to Claude.")
 
 (defstruct voice
   thread
   (stop nil)       ; true when it should end
   (state :listening) ; or :HEARING, :THINKING
+  (mode :waiting)  ; for one of the two words, or :COMMANDS or :CLAUDE
+  (claude (make-claude))
+  (last-word 0)    ; when something was last said to Claude, or by it
+  (opened nil)     ; true if saying Claude is what lets it drive the viewer
   (heard nil)      ; the last thing that was understood or not, as text
   (choices nil))   ; (MINIBUFFER . FUNCTIONS) while it waits for a number
 
@@ -29,6 +40,7 @@
   (frames '())       ; the latest first
   (loud 0)           ; how many were loud since the utterance began, or 0 before one
   (quiet 0)          ; how many quiet ones there were since the last loud one
+  (pause *pause-frames*) (most *most-frames*)
   (streak 0))        ; how many loud ones came in a row
 
 (defun loudness (frame)
@@ -58,12 +70,12 @@ and as the second value whether someone speaks."
                (setf (ear-loud ear) (1+ (ear-loud ear)) (ear-quiet ear) 0)
                (incf (ear-quiet ear)))
            (let ((frames (ear-frames ear)))
-             (cond ((> (length frames) *most-frames*)
+             (cond ((> (length frames) (ear-most ear))
                     ;; Too long for a command, or it has become louder here.
                     (setf (ear-background ear) (max (ear-background ear) (/ level 2)))
                     (forget-frames ear)
                     (values nil nil))
-                   ((>= (ear-quiet ear) *pause-frames*)
+                   ((>= (ear-quiet ear) (ear-pause ear))
                     (let ((enough (>= (ear-loud ear) *least-frames*)))
                       (forget-frames ear)
                       (values (and enough (apply #'concatenate '(vector (signed-byte 16))
@@ -160,7 +172,7 @@ one."
       (when (probe-file file) (delete-file file)))))
 
 (defparameter *hint-start*
-  "Zoom in on path-reset. Pan left. Rotate clockwise 30 degrees. Edit file main.lisp. Profile. ")
+  "Claude, what does this function do? View command. Zoom in on path-reset. Pan left. Rotate clockwise 30 degrees. Edit file main.lisp. Profile. ")
 
 (defun speech-hint (app)
   "Some phrases and names on screen, so that Whisper rather writes those."
@@ -197,6 +209,69 @@ one."
 (defparameter *commands-with-names* '("zoom-on" "edit" "profile" "select" "enter")
   "Commands whose argument is something in the project.")
 
+;;; Who is spoken to
+
+(defun split-address (text)
+  "Whom TEXT speaks to, :CLAUDE or :COMMANDS or NIL, and the rest of it."
+  (or (ppcre:register-groups-bind (rest)
+          ;; The name is often written as another word. That one only counts when it stands alone.
+          ("(?is)^\\W*(?:(?:hey|okay|ok|hi)\\W+)?(?:claude|claud|(?:cloud|clod|clawed|clode)(?=\\s*(?:[,.!?:]|$)))(?!\\w)\\W*(.*)$"
+           text)
+        (values (list :claude rest)))
+      (ppcre:register-groups-bind (rest)
+          ("(?is)^\\W*(?:the )?(?:view|few|you|new)\\W+commands?(?!\\w)\\W*(.*)$" text)
+        (values (list :commands rest)))
+      (list nil text)))
+
+(defun speak-to (app voice who)
+  "From now on what is said is for WHO: :CLAUDE, :COMMANDS or, with :WAITING, nobody."
+  (unless (eq who (voice-mode voice))
+    (when (eq :claude who)
+      (unless (claude-program)
+        (show-notice app "CLAUDE CODE IS NOT INSTALLED" '() (claude-setup-lines) *notice-color*)
+        (error "Claude Code is not installed"))
+      (unless (app-control app)
+        (start-control app)
+        (setf (voice-opened voice) t)))
+    (when (eq :claude (voice-mode voice))
+      (stop-claude (voice-claude voice))
+      (when (shiftf (voice-opened voice) nil) (stop-control app)))
+    (setf (voice-mode voice) who))
+  (setf (voice-last-word voice) (get-universal-time)))
+
+(defun hear-text (app voice text)
+  "Do what the spoken TEXT asks for."
+  (destructuring-bind (who rest) (split-address text)
+    (cond ((string= "" (plain-words text)))
+          ((ppcre:scan "^(?:stop|end) (?:listening|voice)$" (plain-words rest)) (turn-voice app nil))
+          (t
+           (when who
+             (speak-to app voice who)
+             (setf (voice-heard voice) nil))
+           (unless (string= "" (plain-words rest))
+             (ecase (voice-mode voice)
+               (:waiting (setf (voice-heard voice) nil))
+               (:commands (obey app voice rest))
+               (:claude (tell-claude app voice rest))))))))
+
+(defun tell-claude (app voice text)
+  (let ((claude (voice-claude voice)))
+    (setf (voice-last-word voice) (get-universal-time)
+          (voice-heard voice) (clip text 60))
+    (cond ((claude-process claude)
+           (if (ppcre:scan "^(?:stop|cancel|never ?mind|stop it|wait stop)$" (plain-words text))
+               (stop-claude claude)
+               (setf (voice-heard voice) "Claude is at work. Say: stop, or: view command")))
+          (t (ask-claude app claude text
+                         (lambda () (setf (voice-last-word voice) (get-universal-time))))))))
+
+(defun leave-claude-in-time (app voice)
+  "Stop sending what is said to Claude if nobody has spoken with it for a while."
+  (when (and (eq :claude (voice-mode voice)) (null (claude-process (voice-claude voice)))
+             (> (- (get-universal-time) (voice-last-word voice)) *claude-stays*))
+    (speak-to app voice :waiting)
+    (setf (voice-heard voice) nil)))
+
 (defun obey (app voice text)
   "Do what the spoken TEXT means, or ask which thing it means."
   (let ((mini (app-minibuffer app)) (choices (voice-choices voice)))
@@ -214,8 +289,6 @@ one."
             ;; Whether code may run is not for a microphone to say, nor is anything else that the
             ;; viewer asks.
             (mini (note "~A  (answer with the keyboard first)" text))
-            ((string= "" (plain-words text)))
-            ((ppcre:scan "^(?:stop|end) (?:listening|voice)$" (plain-words text)) (stop-voice app))
             (t
              (multiple-value-bind (command argument) (understand text)
                (cond ((null command) (note "~A  (not a command)" text))
@@ -252,18 +325,42 @@ one."
     (choose app (format nil "Which one? Say its number, or cancel. ~A: " what) choices)
     (setf (voice-choices voice) (cons (app-minibuffer app) (mapcar #'cdr choices)))))
 
+;;; If several viewers run, only the one where this was turned on last should obey.
+
+(defun microphone-file ()
+  (uiop:parse-native-namestring
+   (format nil "~A/listening" (private-directory (socket-directory)))))
+
+(defun take-microphone ()
+  (with-open-file (out (microphone-file) :direction :output :if-exists :supersede)
+    (format out "~D" (sb-posix:getpid))))
+
+(defun microphone-ours-p ()
+  (equal (format nil "~D" (sb-posix:getpid))
+         (ignore-errors (uiop:read-file-string (microphone-file)))))
+
 ;;; Turning it on and off
 
 (defun listen-to-microphone (app voice model)
   "Hear and obey until VOICE is stopped. This runs in a thread of its own."
+  (take-microphone)
   (let ((device (open-microphone)) (ear (make-ear)))
     (unwind-protect
          (cffi:with-foreign-object (buffer :int16 *frame-size*)
-           (loop until (voice-stop voice)
-                 do (let ((frame (read-frame device buffer)))
+           (loop for turn from 1
+                 until (voice-stop voice)
+                 ;; About once in a second
+                 do (when (zerop (mod turn 40))
+                      (unless (microphone-ours-p) (error "Another viewer listens now"))
+                      (run-in-viewer app (lambda () (leave-claude-in-time app voice))))
+                    (let ((frame (read-frame device buffer)))
                       (if (null frame)
                           (sleep 0.02)
                           (multiple-value-bind (samples speaking) (hear ear frame)
+                            (when speaking (setf (voice-last-word voice) (get-universal-time)))
+                            (let ((long (eq :claude (voice-mode voice))))
+                              (setf (ear-pause ear) (if long *long-pause-frames* *pause-frames*)
+                                    (ear-most ear) (if long *most-long-frames* *most-frames*)))
                             (setf (voice-state voice) (if speaking :hearing :listening))
                             (when samples (answer-speech app voice model samples)))))))
       (close-microphone device))))
@@ -273,7 +370,7 @@ one."
   (let ((text (write-down samples model (ask-event-loop app (lambda () (speech-hint app))))))
     (run-in-viewer app (lambda ()
                          (unless (voice-stop voice)
-                           (handler-case (obey app voice text)
+                           (handler-case (hear-text app voice text)
                              (error (condition) (say app "~A" condition))))))))
 
 (defun start-voice (app)
@@ -289,13 +386,31 @@ one."
                                         (setf (app-voice app) nil)
                                         (say app "Not listening any more. ~A" condition)))))))
            :name "cloud-view voice"))
-    (say app "Listening. Say for example: zoom in on, and a name")))
+    voice))
 
 (defun stop-voice (app)
   (let ((voice (shiftf (app-voice app) nil)))
     (when voice
+      (when (eq :claude (voice-mode voice)) (speak-to app voice :waiting))
       (setf (voice-stop voice) t)
       (say app "Not listening any more"))))
+
+;;; It listens from the start, unless the user has turned that off.
+
+(defun voice-settings-file () (merge-pathnames "voice.sexp" (saved-profile-directory)))
+
+(defun voice-ready-p () (and (program-found-p (speech-program)) (speech-model)))
+
+(defun listens-from-start-p ()
+  (and (voice-ready-p)
+       (not (eq :off (ignore-errors (getf (read-result (voice-settings-file)) :listen))))))
+
+(defun turn-voice (app on)
+  "Listen or not, now and in viewers that start later."
+  (write-data-file (voice-settings-file) (list :listen (if on :on :off)))
+  (cond (on (start-voice app)
+            (say app "Listening for \"view command\" and \"Claude\""))
+        (t (stop-voice app))))
 
 (defun end-voice (app)
   "Stop, and wait until the microphone is closed."
@@ -338,7 +453,7 @@ one."
 (setf *command-group* "The view and everything else")
 
 (defcommand toggle-voice ("C-c v") (app)
-  "Listen for spoken commands, or stop that"
-  (cond ((app-voice app) (stop-voice app))
-        ((not (and (program-found-p (speech-program)) (speech-model))) (show-voice-setup app))
-        (t (start-voice app))))
+  "Listen for \"view command\" and \"Claude\", or turn the microphone off"
+  (cond ((app-voice app) (turn-voice app nil))
+        ((voice-ready-p) (turn-voice app t))
+        (t (show-voice-setup app))))

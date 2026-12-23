@@ -155,16 +155,11 @@
 
 (defvar *running-app* nil "The APP whose window opened last.")
 
-(defvar *control* nil "True if other programs may drive the next viewer from the start.")
-
 (defun run-viewer (app)
   (let ((listener (handler-case (start-listener app)
                     (error (condition)
                       (say app "Emacs can't reach this viewer: ~A" condition)
                       nil))))
-    (when *control*
-      (handler-case (start-control app)
-        (error (condition) (say app "Other programs can't drive this viewer: ~A" condition))))
     (unwind-protect (run-window app)
       (setf (app-window app) nil)
       (end-tracing app)
@@ -192,6 +187,7 @@
               (app-window app) win)
         (sdl2-ffi.functions:sdl-start-text-input)
         (funcall shown)
+        (when (listens-from-start-p) (start-voice app))
         (sdl2:with-event-loop (:method :poll)
           (:windowevent (:event event :data1 width :data2 height)
                         (when (= event sdl2-ffi:+sdl-windowevent-size-changed+)
@@ -263,7 +259,4 @@ a directory, .asd file or .lisp file. Without one, ask in the window."
                                  (setf (app-quit *running-app*) t)
                                  (sb-ext:exit :code 143 :abort t))))
   (let ((argument (uiop:getenvp "CLOUD_VIEW_PROJECT")))
-    (setf *control* (equal "1" (uiop:getenvp "CLOUD_VIEW_CONTROL")))
-    ;; Not for viewers that are started from what this one starts.
-    #+sbcl (sb-posix:unsetenv "CLOUD_VIEW_CONTROL")
     (unless (run-option argument) (view argument))))

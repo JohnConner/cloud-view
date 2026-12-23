@@ -1,13 +1,12 @@
 #!/bin/sh
 # Usage: cloud-view [SYSTEM | PACKAGE | DIRECTORY | FILE]
 #        cloud-view --install | --uninstall    in the desktop's applications, with an icon
-#        cloud-view --control [...]    the same, and let other programs of yours drive it
-#        cloud-view --tell COMMAND [ARGUMENT]    drive that viewer. --tell help lists the commands
+#        cloud-view --tell COMMAND [ARGUMENT]    drive a viewer that allows it (C-c d in it).
+#                                                --tell help lists the commands
+#        cloud-view --mcp    the same as a tool for Claude and other MCP clients
 here=$(dirname "$(readlink -f "$0")")
-if [ "$1" = --tell ]; then
+if [ "$1" = --tell ] || [ "$1" = --mcp ]; then
   exec "${CLOUD_VIEW_SBCL:-sbcl}" --script "$here/src/control-client.lisp" "$@"
 fi
-control=
-if [ "$1" = --control ]; then control=1; shift; fi
-CLOUD_VIEW_CONTROL="$control" CLOUD_VIEW_PROJECT="$1" exec "${CLOUD_VIEW_SBCL:-sbcl}" --noinform --disable-debugger --load "$here/ast-cloud.lisp" \
+CLOUD_VIEW_PROJECT="$1" exec "${CLOUD_VIEW_SBCL:-sbcl}" --noinform --disable-debugger --load "$here/ast-cloud.lisp" \
   --eval '(ast-graph:main)' --quit

@@ -1,7 +1,7 @@
 (in-package :ast-graph)
 
 ;;; Letting another program of the user, like Claude Code, see what the viewer shows and drive
-;;; it. This is off until the user turns it on, with --control or C-c d.
+;;; it. This is off until the user turns it on, with C-c d or by saying "Claude".
 ;;;
 ;;; A request is a line with the name of a command and perhaps an argument after a tab. The
 ;;; names are looked up in *REMOTE-COMMANDS*. Nothing in a request is ever evaluated, and there

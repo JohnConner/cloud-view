@@ -2724,7 +2724,8 @@ to another shell."
     (is (< 1.0 (first found) 1.8))))
 
 (test spoken-commands
-  (let* ((app (app-at (outer))) (visit (first (app-visits app))) (voice (ast-graph::make-voice)))
+  (let* ((app (app-at (outer))) (visit (first (app-visits app)))
+         (voice (ast-graph::make-voice :mode :commands)))
     (flet ((hears (text) (ast-graph::obey app voice text))
            (selection () (and (selected app) (node-label (selected app)))))
       (hears "Zoom in on broken syntax.")
@@ -2755,6 +2756,152 @@ to another shell."
       (is (null (ast-graph::app-checking app)))
       (press app "C-g")
       (is (eq visit (first (app-visits app)))))))
+
+;;; Claude
+
+(defmacro with-replaced ((name function) &body body)
+  "Run BODY while NAME does what FUNCTION does."
+  (let ((before (gensym)))
+    `(let ((,before (fdefinition ',name)))
+       (unwind-protect
+            (progn (setf (fdefinition ',name) ,function) ,@body)
+         (setf (fdefinition ',name) ,before)))))
+
+(load (asdf:system-relative-pathname "cloud-view" "src/json.lisp"))
+
+(test who-is-spoken-to
+  (flet ((to (text who rest)
+           (is (equal (list who rest) (ast-graph::split-address text)) "~A" text)))
+    (to " Claude, what does this do?" :claude "what does this do?")
+    (to "Hey Claude." :claude "")
+    (to "Cloud, zoom in on it." :claude "zoom in on it.")
+    (to "Claud what is this" :claude "what is this")
+    (to "View command. Pan left." :commands "Pan left.")
+    (to " view commands" :commands "")
+    (to "View command zoom in on path reset." :commands "zoom in on path reset.")
+    (to "Cloud storage is expensive." nil "Cloud storage is expensive.")
+    (to "I asked Claude about it." nil "I asked Claude about it.")
+    (to "Claudette is here" nil "Claudette is here")
+    (to "Pan left." nil "Pan left.")))
+
+(test switching-by-voice
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice)) (asked '()) (controls '()))
+    (with-replaced (ast-graph::ask-claude (lambda (app claude request then)
+                                            (declare (ignore app claude then))
+                                            (push request asked)))
+      (with-replaced (ast-graph::claude-program (lambda () "claude"))
+        (with-replaced (ast-graph::start-control (lambda (app &optional directory)
+                                                   (declare (ignore app directory))
+                                                   (push :on controls)))
+          (with-replaced (ast-graph::stop-control (lambda (app)
+                                                    (declare (ignore app))
+                                                    (push :off controls)))
+            (flet ((hears (text) (ast-graph::hear-text app voice text))
+                   (selection () (and (selected app) (node-label (selected app)))))
+              ;; Nothing counts before one of the two words.
+              (hears "Zoom in on helper.")
+              (is (null (selection)))
+              (hears "View command. Zoom in on helper.")
+              (is (string= "helper" (selection)))
+              (hears "Zoom in on run.")
+              (is (string= "run" (selection)))
+              (is (null asked))
+              (hears "Claude, what does this function do?")
+              (is (equal '("what does this function do?") asked))
+              (is (equal '(:on) controls))
+              ;; It goes on with Claude, and phrases are no commands then.
+              (hears "Zoom in on helper.")
+              (is (equal "Zoom in on helper." (first asked)))
+              (is (string= "run" (selection)))
+              ;; Back and forth in the same run, and Claude can't drive in between.
+              (hears "View command.")
+              (is (equal '(:off :on) controls))
+              (hears "Zoom in on helper.")
+              (is (string= "helper" (selection)))
+              (is (= 2 (length asked)))
+              (hears "Claude.")
+              (hears "Are you there?")
+              (is (= 3 (length asked)))
+              (is (eq :claude (ast-graph::voice-mode voice)))
+              ;; After a while without a word, what is said goes nowhere.
+              (ast-graph::leave-claude-in-time app voice)
+              (is (eq :claude (ast-graph::voice-mode voice)))
+              (decf (ast-graph::voice-last-word voice) 60)
+              (ast-graph::leave-claude-in-time app voice)
+              (is (eq :waiting (ast-graph::voice-mode voice)))
+              (is (equal '(:off :on :off :on) controls))
+              (hears "This is private.")
+              (is (= 3 (length asked))))))))))
+
+(test claude-gets-only-the-viewer
+  (let ((command (ast-graph::claude-command "claude" "id" t)))
+    (flet ((after (flag) (second (member flag command :test #'equal))))
+      (is (equal "" (after "--tools")))
+      (is (equal "mcp__cloud-view__viewer" (after "--allowedTools")))
+      (is (equal "dontAsk" (after "--permission-mode")))
+      (is-true (member "--restricted" command :test #'equal))
+      (is-true (member "--strict-mcp-config" command :test #'equal))
+      (is (equal "id" (after "--session-id")))
+      (is (equal "--mcp" (aref (json-value (json-value (json-value (parse-json
+                                                                    (after "--mcp-config"))
+                                                                   "mcpServers")
+                                                       "cloud-view")
+                                           "args")
+                               0)))))
+  (is (ppcre:scan "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                  (ast-graph::new-session-id))))
+
+(test claude-runs-and-remembers
+  ;; A stand-in that says what it was asked, and how
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((program (uiop:native-namestring (uiop:subpathname directory "stand-in")))
+           (claude (ast-graph::make-claude)))
+       (with-open-file (out program :direction :output)
+         (format out "#!/bin/sh~%cat~%for last; do :; done; test \"$last\" != bad || exit 1~@
+                      case \"$*\" in *--resume*) echo again;; *) echo new;; esac~%"))
+       (sb-posix:chmod program #o700)
+       (with-replaced (ast-graph::claude-program (lambda () program))
+         (is (string= "$(id) \"new" (ast-graph::run-claude claude "$(id) \"")))
+         (is (string= "and again" (ast-graph::run-claude claude "and ")))
+         (is (null (ast-graph::claude-process claude)))
+         (setf (ast-graph::claude-session claude) "bad")
+         (signals error (ast-graph::run-claude claude "x")))))))
+
+(test json
+  (let ((value (parse-json " {\"a\": [1, -2, \"x\\n\\u0041\\ud83d\\ude00\"], \"b\": {}, \"c\": null}")))
+    (is (equalp (vector 1 -2 (format nil "x~%A~A" (code-char #x1f600))) (json-value value "a")))
+    (is (eq :null (json-value value "c")))
+    (is (equalp value (parse-json (with-output-to-string (out) (write-json value out))))))
+  (dolist (bad '("" "{" "[1," "{\"a\" 1}" "nul" "[1] 2" "\"abc" "#.(quit)"))
+    (signals error (parse-json bad)))
+  (signals error (parse-json (make-string 1000 :initial-element #\[))))
+
+(test mcp-without-a-viewer
+  (let* ((home (uiop:ensure-directory-pathname
+                (merge-pathnames (format nil "cloud-view-none-~36R" (random (expt 36 8)))
+                                 (uiop:temporary-directory))))
+         (lines (uiop:run-program
+                 (list "env" (format nil "XDG_CACHE_HOME=~A" (uiop:native-namestring home))
+                       (ast-graph::lisp-program) "--script"
+                       (uiop:native-namestring (asdf:system-relative-pathname
+                                                "cloud-view" "src/control-client.lisp"))
+                       "--mcp")
+                 :output :lines
+                 :input (make-string-input-stream
+                         (format nil "~{~A~%~}"
+                                 '("{\"id\":1,\"method\":\"initialize\",\"params\":{}}"
+                                   "{\"method\":\"notifications/initialized\"}"
+                                   "{\"id\":2,\"method\":\"tools/list\"}"
+                                   "{\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"viewer\",\"arguments\":{\"command\":\"status\"}}}"
+                                   "nonsense")))))
+         (answers (mapcar #'parse-json lines)))
+    (is (= 4 (length answers)))
+    (is (equal "viewer" (json-value (aref (json-value (json-value (second answers) "result") "tools")
+                                          0)
+                                    "name")))
+    (is (eq :true (json-value (json-value (third answers) "result") "isError")))
+    (is-true (json-value (fourth answers) "error"))))
 
 (test speech-is-written-down
   ;; A stand-in for Whisper that says what it was given

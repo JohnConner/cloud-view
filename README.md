@@ -42,8 +42,9 @@ Some features need more, and the rest works without it:
 - Running code under another account (`C-c u`) needs `sudo` and the package `acl`. It was tried
   with the usual `sudo` 1.9 and with `sudo-rs` 0.2, which newer versions of Ubuntu have.
 - Spoken commands (`C-c v`) need a microphone, and `whisper-cli` with a speech model. Ubuntu 26.04
-  has the first as the package `whisper.cpp`. The viewer shows the commands that get both. Its
-  part was tried with version 1.8.3 in mind, but not yet with real speech.
+  has the first as the package `whisper.cpp`. The viewer shows the commands that get both.
+- Speaking to Claude needs Claude Code, as `claude` in your `PATH`, signed in. Version 2.1.347 has
+  the options that the viewer uses. It counts towards your Claude plan.
 - Opening the `sbcl` cube needs the source of your version of SBCL.
 
 No directory is written into the program. It asks the running SBCL and the desktop's
@@ -60,8 +61,8 @@ settings, as [Directories](#directories) explains.
   - [Measuring performance](#measuring-performance)
   - [Looking into a running Lisp](#looking-into-a-running-lisp)
   - [Finding and keeping things](#finding-and-keeping-things)
-  - [Letting Claude drive](#letting-claude-drive)
   - [Speaking to it](#speaking-to-it)
+  - [Letting Claude drive](#letting-claude-drive)
   - [Safety](#safety)
 - [Keys](#keys)
 - [Setup](#setup)
@@ -258,12 +259,28 @@ made with `save-lisp-and-die`. The manual says
 - **Bookmarks with notes** (`b`), and a list of those of all projects (`j`).
 - **Images** (`i`): saves the view as a PNG file.
 
+### Speaking to it
+
+The viewer listens from the start, once the speech program is there. Two words choose who you speak
+to, and you can switch between them as often as you like:
+
+- **"View command"**, and then set phrases: "pan left", "rotate clockwise thirty degrees", "zoom in on
+  path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests".
+  Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
+  numbered list comes up, and you say the number.
+- **"Claude"**, and then anything: "Claude, what does this function do, and who calls it?" Claude Code
+  looks at the viewer, drives it, and answers in a box.
+
+Whisper writes down what you say, on your own computer. What you say to Claude is sent to Claude as
+text, and so is what it looks at in the viewer. Before either word, nothing that is said does
+anything. A notice shows who is listening, and `C-c v` turns the microphone off and on. The
+[manual](docs/manual.md#speaking-to-it) lists all phrases.
+
 ### Letting Claude drive
 
-Claude Code, or any other program that runs under your account, can see what a viewer shows and
-drive it, if you start it with `--control` or press `C-c d` in it:
+Saying "Claude" lets it drive the viewer until you switch back. For Claude Code in a terminal, or any
+other program that runs under your account, press `C-c d`:
 
-    ./cloud-view --control my-system
     ./cloud-view --tell status
     ./cloud-view --tell zoom-on function path-reset
     ./cloud-view --tell source
@@ -275,20 +292,6 @@ drive it, if you start it with `--control` or press `C-c d` in it:
 - **You keep the say.** A violet notice shows while this is on, with the last command. Another
   program can't press keys, have an expression evaluated, or answer when the viewer asks whether
   code may run. The [manual](docs/manual.md#letting-another-program-drive) has all of it.
-
-### Speaking to it
-
-`C-c v` listens for set phrases until you press it again. Whisper writes down what you say, on your
-own computer, and the sound goes nowhere else.
-
-- "Pan left", "rotate clockwise thirty degrees", "zoom in", "zoom out"
-- "Zoom in on path reset": any package, file, function, macro or variable, by its name. If several
-  fit, or none quite does, a numbered list comes up, and you say the number.
-- "Edit file main", "get me a memory and CPU profile on file reader", "run the tests"
-
-A green notice shows as long as the microphone is on, with what was heard. The question before code
-runs has to be answered with the keyboard. The [manual](docs/manual.md#speaking-to-it) lists all
-phrases.
 
 ### Safety
 
@@ -378,7 +381,7 @@ page keys the same as `C-v` and `M-v`.
 |---|---|
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
 | `i` | save the view as a PNG image |
-| `C-c v` | listen for spoken commands, or stop that |
+| `C-c v` | listen for "view command" and "Claude", or turn the microphone off |
 | `C-c d` | let other programs of yours, like Claude Code, see and drive the viewer, or stop that |
 | `M-x` | run a command by name |
 | `C-g` | cancel |
@@ -491,7 +494,7 @@ set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSE
 | SBCL and its source | the running SBCL, see [above](#the-source-of-sbcl) |
 | Quicklisp | `ql:*quicklisp-home*` |
 | The viewer itself | ASDF, or the script's own place |
-| Bookmarks, saved timings, layouts, the search list, projects that may run as you, the speech model | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
+| Bookmarks, saved timings, layouts, the search list, projects that may run as you, the speech model, whether to listen | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
 | The entry among your applications, after `--install` | `(uiop:xdg-data-home "applications/")` |
 | Compiled files, the sockets for Emacs and for programs that drive the viewer | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
 | Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
@@ -579,6 +582,8 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
   what `--tell` runs
 - `src/voice.lisp` listens and has Whisper write down what was said, and `src/phrases.lisp` knows
   what that means
+- `src/claude.lisp` runs Claude Code for a spoken request. `src/mcp-server.lisp`, with
+  `src/json.lisp`, is the tool that it gets, and what `--mcp` runs
 - `src/icon.lisp` draws the icon and makes the entry among the applications
 - `src/preview.lisp` shows source
 - `src/trace.lisp` shows calls, and `src/tracer.lisp` is the part that runs in the other Lisp

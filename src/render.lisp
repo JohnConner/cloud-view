@@ -726,14 +726,27 @@ and that the microphone is on. A click stops it."
                     "OTHER PROGRAMS CAN DRIVE THIS.  C-c d stops it"
                     (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46))))
     (when voice
-      (draw-corner-notice
-       app '(0.45 0.93 0.72) "C-c v" height
-       (format nil "~A  C-c v stops it" (ecase (voice-state voice)
-                                          (:listening "LISTENING.")
-                                          (:hearing "LISTENING. Go on...")
-                                          (:thinking "WRITING DOWN...")))
-       (format nil "~:[Say for example: zoom in on, and a name~;Heard: ~:*~A~]"
-               (voice-heard voice))))))
+      (apply #'draw-corner-notice app
+             (ecase (voice-mode voice)
+               (:waiting '(0.62 0.70 0.68)) (:commands '(0.45 0.93 0.72)) (:claude '(1.0 0.62 0.45)))
+             "C-c v" height (describe-voice voice)))))
+
+(defun describe-voice (voice)
+  "The lines of the notice about the microphone."
+  (let ((heard (voice-heard voice)) (state (voice-state voice)))
+    (list (format nil "~A  C-c v turns it off"
+                  (cond ((eq :thinking state) "WRITING DOWN WHAT YOU SAID...")
+                        ((and (eq :claude (voice-mode voice)) (claude-process (voice-claude voice)))
+                         "CLAUDE IS AT WORK.")
+                        (t (ecase (voice-mode voice)
+                             (:waiting "THE MICROPHONE IS ON.")
+                             (:commands "LISTENING FOR COMMANDS.")
+                             (:claude "WHAT YOU SAY GOES TO CLAUDE.")))))
+          (cond (heard (format nil "Heard: ~A" heard))
+                (t (ecase (voice-mode voice)
+                     (:waiting "Say: view command, or: Claude")
+                     (:commands "Say for example: zoom in on, and a name")
+                     (:claude "Say what it should do, or: view command")))))))
 
 (defun draw-corner-notice (app color chord above &rest lines)
   "Draw LINES at the lower right, so many pixels ABOVE the usual place. A click does what CHORD

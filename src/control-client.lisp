@@ -31,13 +31,20 @@
            (loop for answer = (read-line stream nil) while answer collect answer))
       (sb-bsd-sockets:socket-close socket))))
 
-(let ((answer (send-request (request-line (rest (member "--tell" sb-ext:*posix-argv*
-                                                        :test #'string=)))))
-      (out (sb-sys:make-fd-stream 1 :output t :buffering :full :external-format :utf-8)))
-  (cond ((null answer)
-         (format *error-output* "No viewer lets itself be driven. Start one with ~
-                                 cloud-view --control, or press C-c d in it~%")
-         (sb-ext:exit :code 2 :abort t))
-        (t (format out "~{~A~%~}" (rest answer))
-           (finish-output out)
-           (sb-ext:exit :code (if (string= "ok" (first answer)) 0 1) :abort t))))
+(defun tell (words)
+  (let ((answer (send-request (request-line words)))
+        (out (sb-sys:make-fd-stream 1 :output t :buffering :full :external-format :utf-8)))
+    (cond ((null answer)
+           (format *error-output* "No viewer lets itself be driven. Press C-c d in ~
+                                   one, or say Claude to it~%")
+           (sb-ext:exit :code 2 :abort t))
+          (t (format out "~{~A~%~}" (rest answer))
+             (finish-output out)
+             (sb-ext:exit :code (if (string= "ok" (first answer)) 0 1) :abort t)))))
+
+;; SBCL leaves out --script and this file. Then come --tell or --mcp, and what the user gave.
+(let ((words (rest sb-ext:*posix-argv*)))
+  (cond ((equal "--mcp" (first words))
+         (load (merge-pathnames "mcp-server.lisp" *load-truename*))
+         (funcall (intern "SERVE")))
+        (t (tell (rest words)))))

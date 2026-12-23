@@ -77,8 +77,9 @@ their own, such as [packages](#packages), explain them at the top.
 - **Violet**, at the lower right: other programs can drive the viewer. It has the last thing that
   one did, and a click stops it. See
   [Letting another program drive](#letting-another-program-drive).
-- **Green**, at the lower right: the microphone is on. It has what was heard last, and a click
-  turns it off. See [Speaking to it](#speaking-to-it).
+- **Gray, green or orange**, at the lower right: the microphone is on. Gray waits for one of two
+  words, green takes commands, and with orange what you say goes to Claude. It has what was heard
+  last, and a click turns it off. See [Speaking to it](#speaking-to-it).
 - **Blue**, at the bottom: code that took next to no time is hidden, and `h` shows it. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
 
@@ -698,9 +699,10 @@ exists is never written over.
 ## Letting another program drive
 
 Another program under your account, like Claude Code, can see what the viewer shows and drive it.
-That is off until you turn it on, with `cloud-view --control` or with `C-c d`, and `C-c d` or
-closing the viewer ends it. As long as it is on, a violet notice says so. If several viewers have
-it on, the one where you turned it on last is driven.
+That is off until you turn it on with `C-c d`, and `C-c d` or closing the viewer ends it. Saying
+"Claude" turns it on too, until you are done [speaking](#speaking-to-it) to Claude. As long as it is
+on, a violet notice says so. If several viewers have it on, the one where you turned it on last is
+driven.
 
 The other program runs `cloud-view --tell` with a command and perhaps an argument. It prints the
 answer, and ends with 0 if that went well, with 1 if not, and with 2 if no viewer lets itself be
@@ -751,9 +753,24 @@ computer if that program sends it somewhere, as Claude Code does with what it re
 
 ## Speaking to it
 
-`C-c v` turns the microphone on, and `C-c v` again, or saying "stop listening", turns it off. While
-it is on, a green notice says so, and has what was heard last. You don't have to press anything
-before you speak. What is not one of these phrases does nothing.
+Once the [speech program](#setting-up-speech) is there, the viewer listens from the start. `C-c v`, or
+saying "stop listening", turns the microphone off, also for the next time, and `C-c v` turns it on
+again. A notice at the lower right shows as long as it is on, with what was heard last. If several
+viewers run, only the last one listens.
+
+Two words choose who you speak to. Say them alone, or go on in the same breath:
+
+| Say | What follows | The notice |
+|---|---|---|
+| "View command" | is one of the phrases below, as many as you like | green |
+| "Claude" | goes to Claude, whatever it is | orange |
+| neither yet | does nothing | gray |
+
+You can switch as often as you like while the viewer runs.
+
+### View command
+
+What is not one of these phrases does nothing.
 
 | Say | |
 |---|---|
@@ -778,19 +795,42 @@ before you speak. What is not one of these phrases does nothing.
 outer", "parameter count". If several things have the name, or if nothing quite does but something
 sounds like it, a numbered list comes up. Say the number, or "cancel".
 
-**What can't be said.** The phrases lead to the same fixed commands that
+### Claude
+
+"Claude, what does this function do?" "Show me what calls it." "Which file takes the most time, and
+why?" The viewer runs Claude Code for this, which looks at the window, drives it, and answers in a
+box. It remembers what was said before, as long as the viewer runs. While it works, say "stop", or
+press `C-g`, to end that. "View command" ends it too.
+
+Claude listens on for half a minute after the last word, and then the notice turns gray, so that what
+you say to others isn't sent. Say "Claude" to go on.
+
+Claude Code runs under your account and with your login, but it gets nothing except the viewer's
+[fixed commands](#letting-another-program-drive): it can't run programs or read or change files on its
+own, and your settings, hooks and other tools for it are left out. So code that it reads there can't
+talk it into much. What you say to it is sent to Claude as text, and so are the code, names and
+pictures that it asks the viewer for. The sound is not. It counts towards your Claude plan.
+
+### What can't be said
+
+The phrases lead to the same fixed commands that
 [another program](#letting-another-program-drive) has, with the same limits. A microphone hears
 everyone in the room, and a video too, so whether code may run is only answered with the keyboard
 or the mouse. That question comes each time, also for a project that you trust, unless it has an
 account of its own.
 
-**Setting it up.** This needs the program `whisper-cli` and one of its models. If they are missing,
+### Setting up speech
+
+This needs the program `whisper-cli` and one of its models. If they are missing,
 `C-c v` shows the commands that get them, and copies them if you like. The models go into `speech/`
 in the viewer's data directory. The largest one there whose name is like `ggml-*.bin` is used, so you
 can try a larger one, which hears better and takes longer. `CLOUD_VIEW_SPEECH` in the environment
 names another program in place of `whisper-cli`.
 
+For Claude, the viewer needs Claude Code as `claude`, signed in. If it isn't there, saying "Claude"
+shows how to get it. `CLOUD_VIEW_CLAUDE` names another program for that.
+
 **What happens to the sound.** The viewer listens for a noise that is clearly louder than the
 background, up to the next pause. That goes into a file in the private part of the viewer's cache
-directory, Whisper writes down the words, and the file is deleted. Nothing is sent anywhere. For
-anything more open than these phrases, ask Claude and let it drive.
+directory, Whisper writes down the words, and the file is deleted. The sound is sent
+nowhere.
