@@ -69,7 +69,11 @@ all. With few nodes that fills the window better than room for each way to turn 
                                      (+ (* sa y) (* ca z1))))))
     (flet ((middle (key)
              (/ (+ (reduce #'min places :key key) (reduce #'max places :key key)) 2.0)))
-      (let ((x (middle #'first)) (y (middle #'second)) (z (middle #'third))
+      (let ((x (middle #'first)) (z (middle #'third))
+            ;; A little lower in the window, because there is a bar with buttons above.
+            (y (+ (middle #'second)
+                  (* 0.09 (- (reduce #'max places :key #'second)
+                             (reduce #'min places :key #'second)))))
             (wide (/ (float (app-width app) 1.0) (app-height app))))
         (values
          ;; Back from the turned directions
@@ -257,13 +261,15 @@ the user has zoomed, so that this doesn't swing out of sight."
 (defun draw-edges (graph lit profile circle marks)
   "Edges of the node LIT are drawn brighter, and those from its users in another color.
 With a PROFILE, see DRAW-TIMINGS."
-  (let* ((edges (graph-edges graph))
+  (let* ((edges (graph-edges graph)) (weights (and (busy-p circle) (busy-weights circle)))
          (fade (* (if (or profile marks) 0.35 1.0)
                   (min 1.0 (sqrt (/ 500.0 (max 1 (length edges))))))))
+    (when weights (draw-sums weights edges lit profile fade))
     (gl:line-width 1.2)
     (gl:begin :lines)
     (loop for edge across edges
           unless (or (eq :trail (edge-kind edge))
+                     (and weights (gethash edge weights))
                      (and profile (gethash edge (profile-shown profile))))
             do (let ((bright (and lit (or (eq (edge-from edge) lit) (eq (edge-to edge) lit)))))
                  (ecase (edge-kind edge)
@@ -290,6 +296,28 @@ With a PROFILE, see DRAW-TIMINGS."
             do (destructuring-bind (r g b) (kind-color :trail) (gl:color r g b 0.85))
                (draw-edge-line edge))
     (gl:end)))
+
+(defun draw-sums (weights edges lit profile fade)
+  "The lines in EDGES that stand for many uses, as WEIGHTS says: thicker for more of them."
+  (loop for edge across edges
+        for weight = (gethash edge weights)
+        when (and weight (not (and profile (gethash edge (profile-shown profile)))))
+          do (let ((from-lit (eq lit (edge-from edge))) (to-lit (eq lit (edge-to edge)))
+                   (boundary (eq :boundary (edge-kind edge))))
+               (destructuring-bind (r g b) (cond (boundary *boundary-color*)
+                                                 (to-lit *used-by-color*)
+                                                 (t *uses-color*))
+                 (gl:color r g b (cond ((and lit (or from-lit to-lit)) 0.95)
+                                       ;; Many lines would hide what they are between.
+                                       (t (* fade (max 0.12 (min 0.6 (/ 25.0 (length edges)))))))))
+               (gl:line-width (sum-width weight))
+               (gl:begin :lines)
+               (draw-edge-line edge)
+               (gl:end))))
+
+(defun sum-width (weight)
+  "The thickness of a line that stands for WEIGHT uses."
+  (min 7.0 (+ 1.0 (* 0.9 (log (max 1 weight) 2.0)))))
 
 (defun heat-style (heat)
   "Red, green, blue, opacity and thickness of a line, for a HEAT from 0 to 1."
@@ -353,7 +381,7 @@ those in CIRCLE or BUSY, if there is one."
      (mark-size (current-visit app) node)
      (case (node-kind node)
        (:project 18.0) (:package 13.0) (:file 9.0)
-       ((:list :atom) 5.5)
+       ((:list :atom) (if (> (visit-level (current-visit app)) 3) 4.0 5.5))
        (:form 5.0)
        (t 7.5))))
 
@@ -524,6 +552,34 @@ what is not marked, when something is."
                (draw-text font ">" x (+ y 3) *dim-text*)
                (incf x 16)))))))
 
+(defun draw-levels (app)
+  "How much detail is on screen, with buttons for less and more."
+  (let ((visit (current-visit app)) (font (app-font app)) (y (+ *bar-height* 88)))
+    (when (and visit (not *for-image*))
+      (let* ((now (and (null (visit-circle visit))
+                       (if (visit-marks visit) 3 (visit-level visit))))
+             (entries (append '(("Less  [" less-detail))
+                              (loop for level from 1 to (max 4 (or now 1))
+                                    unless (or (and (= 2 level) (not (has-files-p visit)))
+                                               (< 3 level (max 4 (or now 1))))
+                                      collect (list (detail-name level) level))
+                              '(("More  ]" more-detail))))
+             (x (- (app-width app) 6
+                   (loop for (label) in entries sum (+ 24 (text-width font label))))))
+        (loop for (label action) in entries
+              do (let ((action action))
+                   (setf x (draw-button app label x y 24
+                                        (lambda (app)
+                                          (unless (app-minibuffer app)
+                                            (handler-case (if (integerp action)
+                                                              (show-level app action)
+                                                              (funcall action app))
+                                              (error (condition) (say app "~A" condition)))))
+                                        :color (if (eql action now) '(1.0 1.0 1.0) *text*)
+                                        :fill (if (eql action now)
+                                                  '(0.24 0.40 0.74)
+                                                  '(0.16 0.18 0.26))))))))))
+
 (defun draw-behind (x y width)
   "Dim what is behind a line of text, so that it can be read."
   (draw-box (- x 4) y (+ width 8) 24 '(0.04 0.04 0.07) 0.8))
@@ -533,7 +589,8 @@ what is not marked, when something is."
 Returns true if there is anything to say about it."
   (let* ((visit (current-visit app)) (circle (and visit (visit-circle visit)))
          (font (app-font app)) (y (+ *bar-height* 88))
-         (top (and visit (null circle) (visit-profile visit) (null (visit-marks visit))))
+         (top (and visit (null circle) (null (visit-marks visit))
+                   (or (visit-profile visit) (/= 3 (visit-level visit)))))
          (text (if top
                    (describe-top-level visit)
                    (and circle
@@ -567,7 +624,12 @@ Returns true if there is anything to say about it."
     text))
 
 (defun count-top-level (visit)
-  "How many definitions and cubes the top level of VISIT shows, and how many there are."
+  "How many definitions and cubes the top level of VISIT shows, or packages or files at the
+levels that have only those, and how many there are."
+  (when (and (visit-busy visit) (busy-weights (visit-busy visit)))
+    (let* ((busy (visit-busy visit))
+           (shown (count :project (graph-nodes (busy-graph busy)) :key #'node-kind :test-not #'eq)))
+      (return-from count-top-level (values shown (+ shown (busy-others busy))))))
   (let ((all (+ (length (project-definitions (visit-project visit)))
                 (count-if #'cube-p (graph-nodes (visit-graph visit))))))
     (values (if (visit-busy visit)
@@ -577,6 +639,20 @@ Returns true if there is anything to say about it."
             all)))
 
 (defun describe-top-level (visit)
+  (when (and (> (visit-level visit) 3) (visit-busy visit) (busy-all (visit-busy visit)))
+    (return-from describe-top-level
+      (format nil "~A: ~D form~:P in ~D definition~:P" (project-name (visit-project visit))
+              (count-if #'node-owner (graph-nodes (busy-graph (visit-busy visit))))
+              (length (project-definitions (visit-project visit))))))
+  (when (and (visit-busy visit) (busy-weights (visit-busy visit)) (busy-all (visit-busy visit)))
+    (return-from describe-top-level
+      (flet ((number (test) (count-if test (graph-nodes (busy-graph (visit-busy visit))))))
+        (let ((files (number (lambda (node) (eq :file (node-kind node))))))
+          (format nil "~A: ~D package~:P, ~@[~D file~:P, ~]~D dependenc~:@P"
+                  (project-name (visit-project visit))
+                  (number (lambda (node) (eq :package (node-kind node))))
+                  (and (plusp files) files)
+                  (number (lambda (node) (eq :dependency (node-kind node)))))))))
   (multiple-value-bind (shown all) (count-top-level visit)
     (format nil "~A: ~:[all ~D~;~D of ~D shown~]" (project-name (visit-project visit))
             (< shown all) shown all)))
@@ -591,9 +667,13 @@ there is none. The second value is true if it is hidden."
                        (t 0))))
     (cond ((plusp hidden)
            (values (list "UNUSED CODE IS HIDDEN.  Press h to show it"
-                         (format nil "~D definition~:P ~:[or~;and~] cube~P took less than ~
+                         (format nil "~D ~A~2:*~P~* ~:[or~;and~] cube~P took less than ~
                                       ~,1F% of the ~:[time~;memory~]"
-                                 hidden (/= 1 hidden) hidden (* 100 *inside-least*)
+                                 hidden
+                                 (cond (inside "definition")
+                                       (t (case (visit-level visit)
+                                            (1 "package") (2 "file") (t "definition"))))
+                                 (/= 1 hidden) hidden (* 100 *inside-least*)
                                  (and profile (eq :memory (profile-measure profile)))))
                    t))
           ((and profile
@@ -836,15 +916,19 @@ busiest, or else the nearest."
                     (top (if (cube-p node) (+ y offset 4) (- y (/ height 2))))
                     (lefts (cond ((cube-p node) (list (- x (/ width 2))))
                                  ;; Busy code may have its name on the other side.
-                                 ((eql rank 1.5) (list (+ x 9) (- x width 9)))
+                                 ((or (eql rank 1.5) (hub-p node)) (list (+ x 9) (- x width 9)))
                                  (t (list (+ x 9)))))
                     (left (if (plusp rank)
                               (label-place lefts top width height used)
                               (first lefts))))
                ;; Inside something, busy code should not go without a name, so try higher and
                ;; lower. Where names are close together, that would name the wrong node.
-               (when (and (null left) (eql rank 1.5) (current-inside (current-visit app))
-                          (not (inside-all (current-inside (current-visit app)))))
+               (when (and (null left)
+                          (if (current-inside (current-visit app))
+                              (and (eql rank 1.5)
+                                   (not (inside-all (current-inside (current-visit app)))))
+                              (and (hub-p node) (< (visit-level (current-visit app)) 3)
+                                   (visit-busy (current-visit app)))))
                  (loop for aside in '(-0.9 0.9 -1.3 1.3)
                        for there = (+ top (* aside height))
                        until left
@@ -1004,7 +1088,10 @@ their own: a list of rows, each a list of (COLOR LABEL)."
                     (cond ((or in out)
                            (append (and (or uses out) (list (list *uses-color* "what it uses")))
                                    (and in (list (list *used-by-color* "what uses it")))))
-                          (uses (list (list *uses-color* "one uses the other")))))))))
+                          (uses (list (list *uses-color* "one uses the other"))))
+                    (and (visit-busy visit) (busy-weights (visit-busy visit))
+                         (or uses boundary)
+                         (list (list *dim-text* "thicker: in more places"))))))))
 
 (defun outline-shown-p (app)
   "True if there is a cube on screen that can't be opened."
@@ -1017,7 +1104,7 @@ their own: a list of rows, each a list of (COLOR LABEL)."
   (let* ((font (app-font app))
          (entries '((:function "function") (:macro "macro") (:generic "generic")
                     (:method "method") (:class "class, struct, type") (:variable "variable")
-                    (:other "other definition") (:form "toplevel form")
+                    (:other "other definition") (:form "form")
                     (:dependency "dependency") (:trail "where you came from")))
          (y (- (app-height app) 34 (* 18 (length entries)))))
     (loop for (kind label) in entries
@@ -1360,6 +1447,7 @@ their own: a list of rows, each a list of (COLOR LABEL)."
     (draw-legend app))
   (unless *for-image*
     (draw-toolbar app)
+    (draw-levels app)
     (draw-check app))
   (draw-trail app)
   (draw-marks-bar app (draw-circle-bar app))

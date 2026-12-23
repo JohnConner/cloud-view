@@ -591,6 +591,208 @@
         (press app "q") (frame)
         (is (equal busy (shown-labels app)))))))
 
+;;; Levels of detail
+
+(defun level-lines (visit)
+  "The lines on screen that stand for uses: (FROM TO COUNT)."
+  (sort (loop for edge being the hash-keys of (ast-graph::busy-weights (ast-graph::visit-busy visit))
+                using (hash-value count)
+              collect (list (node-label (edge-from edge)) (node-label (edge-to edge)) count))
+        #'string< :key #'prin1-to-string))
+
+(defun call-with-layers (function)
+  "Call FUNCTION with a project of three packages in four files."
+  (call-with-systems
+   (lambda (directory) (declare (ignore directory)) (funcall function (load-project "layers")))
+   '("layers.asd" "(defsystem \"layers\" :depends-on (\"alexandria\") :components"
+     " ((:file \"low\") (:file \"more\") (:file \"methods\") (:file \"top\")))")
+   '("low.lisp" "(defpackage :l-low (:use :cl) (:nicknames :low) (:export #:one #:size))"
+     "(defpackage :l-empty (:use :l-low))"
+     "(in-package :l-low)" "(defun one () 1)" "(defgeneric size (x))"
+     "(defun main () (one))")
+   '("more.lisp" "(in-package :low)" "(defun two () (list (one) (one)))"
+     "(defun three () (let ((x (one))) (if x (print (two)) 1)))")
+   '("methods.lisp" "(in-package :l-low)" "(defmethod size ((x list)) (length x))")
+   '("top.lisp" "(defpackage :l-top (:use :cl :l-low))" "(in-package :l-top)"
+     "(defun top () (alexandria:flatten (list (one) (size '()))))")))
+
+(test levels-of-detail
+  (call-with-layers
+   (lambda (project)
+     (let* ((app (app-at project)) (visit (first (app-visits app)))
+            (graph (ast-graph::visit-graph visit)) (all (shown-labels app))
+            (places (map 'list #'ast-graph::node-position (graph-nodes graph))))
+       (flet ((said (label) (ast-graph::describe-sums visit (shown-node app label))))
+         (ast-graph::select app (node graph "two"))
+         (press app "[")
+         (is (equal '("alexandria" "l-empty" "l-low" "l-top" "low.lisp" "methods.lisp" "more.lisp"
+                      "top.lisp")
+                    (shown-labels app)))
+         (is (equal '(("methods.lisp" "low.lisp" 1) ("more.lisp" "low.lisp" 2)
+                      ("top.lisp" "alexandria" 1) ("top.lisp" "low.lisp" 2))
+                    (level-lines visit)))
+         (is (string= "layers: 3 packages, 4 files, 1 dependency"
+                      (ast-graph::describe-top-level visit)))
+         (is (string= "more.lisp" (node-label (selected app))) "The file of what was selected")
+         (is (string= "uses low.lisp 2" (said "more.lisp")))
+         (press app "[")
+         (is (equal '("alexandria" "l-empty" "l-low" "l-top") (shown-labels app)))
+         (is (equal '(("l-empty" "l-low" 0) ("l-top" "alexandria" 1) ("l-top" "l-low" 2))
+                    (level-lines visit)))
+         (is (string= "uses l-low 2, alexandria 1" (said "l-top")))
+         (is (string= "used by l-top 2, l-empty" (said "l-low")))
+         (is (string= "l-low" (node-label (selected app))))
+         (press app "[")
+         (is (search "These are the packages" (app-message app)))
+         (is (= 1 (ast-graph::visit-level visit)))
+         ;; Keys that go from one definition to the next do so for packages.
+         (press app "C-n")
+         (is (string= "l-empty" (node-label (selected app))))
+         (ast-graph::select app (shown-node app "l-low"))
+         ;; Back, to what was selected in the first place
+         (press app "]" "]")
+         (is (equal all (shown-labels app)))
+         (is (string= "two" (node-label (selected app))))
+         (is (null (ast-graph::visit-busy visit)))
+         (is (equal places (map 'list #'ast-graph::node-position (graph-nodes graph)))
+             "All is where it was"))))))
+
+(test forms-as-levels-of-detail
+  (call-with-layers
+   (lambda (project)
+     (let* ((app (app-at project)) (visit (first (app-visits app)))
+            (graph (ast-graph::visit-graph visit)) (count (length (graph-nodes graph)))
+            (places (map 'list #'ast-graph::node-position (graph-nodes graph))))
+       (flet ((forms (label)
+                (loop for node across (graph-nodes (ast-graph::current-graph app))
+                      for owner = (ast-graph::node-owner node)
+                      when (and owner (string= label (node-label owner)))
+                        collect (node-label node))))
+         (press app "]")
+         (is (equal '("(let ...)") (forms "three")) "Without the name and the parameters")
+         (is (equal '("(length ...)") (forms "size list")))
+         (is (equal '() (forms "one")))
+         (press app "]")
+         (is (equal '("(let ...)" "((x ...) ...)" "(if ...)") (forms "three")))
+         (is (= 5 (ast-graph::visit-level visit)))
+         (press app "]" "]")
+         (is (member "(two ...)" (forms "three") :test #'string=))
+         (is (search "That is all there is" (app-message app)))
+         (press app "]")
+         (is (search "nothing more" (app-message app)))
+         (is (= 7 (ast-graph::visit-level visit)))
+         ;; One definition with all that is in it, names too
+         (ast-graph::select app (shown-node app "one"))
+         (press app "+")
+         (is (equal '("defun" "one" "NIL" "1") (forms "one")))
+         (press app "-")
+         (is (equal '() (forms "one")))
+         ;; Not more than there is room for, and first what the user looks at
+         (press app "[" "[" "[" "[")
+         (ast-graph::select app (node graph "top"))
+         (let ((ast-graph::*form-limit* 1))
+           (press app "]")
+           (is (equal '("(flatten ...)") (forms "top")))
+           (is (equal '() (forms "two")))
+           (is (search "There is room for those of 3 of 7 definitions" (app-message app)))
+           (press app "]")
+           (is (search "no room for more" (app-message app)))
+           (press app "["))
+         (is (= count (length (graph-nodes graph))))
+         (is (equal places (map 'list #'ast-graph::node-position (graph-nodes graph)))))))))
+
+(test levels-and-other-views
+  (call-with-layers
+   (lambda (project)
+     (let* ((app (app-at project)) (visit (first (app-visits app)))
+            (graph (ast-graph::visit-graph visit)) (all (length (graph-nodes graph))))
+       (flet ((level () (ast-graph::visit-level visit)) (frame () (ast-graph::refresh-shown app)))
+         ;; What is found shows, and C-g goes back.
+         (press app "[" "[" "C-s" "t" "w" "o") (frame)
+         (is (= 3 (level)))
+         (is (= all (length (shown-labels app))))
+         (press app "C-g") (frame)
+         (is (= 1 (level)))
+         (is (= 4 (length (shown-labels app))))
+         (press app "C-s" "m" "o" "r" "e" "RET") (frame)
+         (is (= 2 (level)) "That is a file")
+         ;; Into a file and back out to the same level
+         (press app "RET")
+         (is-true (ast-graph::current-inside visit))
+         (press app "]")
+         (is (search "y goes there" (app-message app)))
+         (press app "^") (frame)
+         (is (= 8 (length (shown-labels app))))
+         (press app "RET" "[")
+         (is (= 2 (level)) "From inside, that shows the whole project")
+         (is (null (ast-graph::visit-circle visit)))
+         (is (= 8 (length (shown-labels app))))
+         ;; Marks are on definitions, so those have to show.
+         (press app "k" "k") (frame)
+         (is (= 8 (length (shown-labels app))))
+         (ast-graph::show-marks app visit (ast-graph::make-marks :key "x" :title "Some"))
+         (frame)
+         (is (= all (length (shown-labels app))))
+         (press app "[") (frame)
+         (is (null (current-marks app)))
+         (is (= 8 (length (shown-labels app))))
+         ;; The layout that is saved is that of the whole project.
+         (is (= all (length (ast-graph::node-places visit))))
+         ;; Reading the project again changes nothing here.
+         (press app "g")
+         (is (wait-until app (lambda () (not (eq visit (first (app-visits app)))))))
+         (frame)
+         (is (= 8 (length (shown-labels app))))
+         ;; The buttons do the same as the keys, and go to any level.
+         (ast-graph::show-level app 1)
+         (is (= 4 (length (shown-labels app)))))))))
+
+(test levels-with-timings
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let* ((graph (ast-graph::visit-graph visit)) (profile (ast-graph::visit-profile visit))
+           (all (length (graph-nodes graph))))
+      (flet ((frame () (ast-graph::refresh-shown app))
+             (share (label) (gethash (shown-node app label) (ast-graph::profile-nodes profile)))
+             (own (label) (gethash (shown-node app label) (ast-graph::profile-own profile)))
+             (line (from to)
+               (loop for edge being the hash-keys of (ast-graph::profile-edges profile)
+                       using (hash-value share)
+                     when (and (string= from (node-label (edge-from edge)))
+                               (string= to (node-label (edge-to edge))))
+                       return share)))
+        (frame)
+        (press app "[") (frame)
+        (is (equal '("inner" "main.lisp" "outer") (shown-labels app)) "Only what took time")
+        (is (near 1.0 (share "main.lisp")))
+        (is (near 1.0 (share "outer")) "A package has the time of its files")
+        (is (near 0.4 (share "inner")))
+        (is (near 0.6 (own "main.lisp")))
+        (is (near 0.4 (line "main.lisp" "inner")))
+        (is-true (nth-value 1 (ast-graph::describe-hidden visit)))
+        (press app "[") (frame)
+        (is (equal '("inner" "outer") (shown-labels app)))
+        (is (near 0.4 (line "outer" "inner")))
+        ;; More samples, of something else
+        (receive app (ast-graph::app-job app) '((10 ("OUTER" "HELPER"))) #'ast-graph::show-progress)
+        (frame)
+        (is (near 1.0 (share "outer")))
+        (press app "h") (frame)
+        (is (< 2 (length (shown-labels app))) "Also what took no time")
+        (press app "h" "]" "]") (frame)
+        (is (member "helper" (shown-labels app) :test #'string=))
+        (is (null (ast-graph::profile-view profile)) "The timings are those of definitions again")
+        (press app "]") (frame)
+        (is (member "(incf ...)" (shown-labels app) :test #'string=))
+        (is (null (member "(with-thing ...)" (shown-labels app) :test #'string=)))
+        ;; Without timings the level stays.
+        (press app "[" "[" "[")
+        (setf (ast-graph::app-job app) nil)
+        (press app "q") (frame)
+        (is (= 1 (ast-graph::visit-level visit)))
+        (is (null (ast-graph::describe-hidden visit)))
+        (press app "]" "]") (frame)
+        (is (= all (length (shown-labels app))))))))
+
 (test code-that-gets-busy-shows-at-the-top-level
   (let* ((app (app-at (outer))) (visit (first (app-visits app))) (job (ast-graph::make-job)))
     (setf (ast-graph::job-visit job) visit (ast-graph::app-job app) job)

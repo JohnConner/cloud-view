@@ -74,8 +74,7 @@ A cube is where the project ends, so nothing is followed through one."
 
 (defun contract-all (graph)
   "Take away the syntax trees in GRAPH."
-  (loop for owner = (some #'node-owner (graph-nodes graph))
-        while owner do (contract-node graph owner)))
+  (when (some #'node-owner (graph-nodes graph)) (contract-node graph nil)))
 
 (defun draw-circle-around (visit center steps)
   "Show only the circle around CENTER in VISIT."

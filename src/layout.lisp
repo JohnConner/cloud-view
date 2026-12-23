@@ -179,6 +179,7 @@ is true if the user has moved something."
     (when (probe-file file) (delete-file file)))
   (leave-circle visit)
   (clrhash (visit-busy-places visit))
+  (clrhash (visit-level-places visit))
   (let ((graph (visit-graph visit)))
     (contract-all graph)
     (setf (graph-arranged graph) nil

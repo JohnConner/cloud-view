@@ -9,6 +9,7 @@ overview, the setup and the table of keys, and says where the data and cache dir
 - [What you see](#what-you-see): [lines](#the-colors-of-lines), [notices](#notices), [version](#the-version)
 - [Loading](#loading)
 - [Mouse](#mouse)
+- [Levels of detail](#levels-of-detail)
 - [Arranging the cloud](#arranging-the-cloud)
 - [Reading the source](#reading-the-source)
 - [Going into a file or a definition](#going-into-a-file-or-a-definition), and [recursion](#recursion)
@@ -60,6 +61,9 @@ The legend at the lower left lists the lines that are on screen:
 | Orange, from thin and dark to thick and bright | time or memory, while timings are shown |
 | Bright dotted curve | back to where a [loop](#recursion) begins |
 
+Between packages or files, a green or violet line stands for all uses of the one by the
+other, see [Levels of detail](#levels-of-detail).
+
 At the definition that you point at or select, green leads to what it uses and pink to what
 uses it. In the view of [classes](#classes), green means "inherits from". Views with colors of
 their own, such as [packages](#packages), explain them at the top.
@@ -94,6 +98,42 @@ factor, and what you point at stays under the pointer. `C-v` and `M-v` zoom arou
 of the window. Once you have zoomed, dragging turns the cloud around what is in the middle
 of the window. `C-l` fits everything that is shown into the window again. To change how much a step zooms, set
 `ast-graph::*zoom-step*`.
+
+## Levels of detail
+
+`[` shows less detail of a project and `]` shows more. The buttons at the upper right do the
+same, and go straight to a level:
+
+| Level | What is on screen |
+|---|---|
+| Packages | the packages of the project, its dependencies, and which uses which |
+| Files | the files in the packages too, and which file uses which |
+| Definitions | the definitions in the files. A project opens like this |
+| Forms | the outermost forms in each definition, without its name and parameters |
+| Forms, 2 deep | the forms inside those too, and so on with each `]` |
+
+This is not the zoom of the wheel, which enlarges what is there.
+
+- **Lines** between packages or files stand for all uses of the one by the other, and are
+  thicker the more there are. Select one, or point at it, to see which way they go. The line
+  at the bottom then has the numbers, like `uses base 22, readtable 5; used by simple 3`. A
+  package without a number is only named in the package definition.
+- **The selection** goes along: with less detail it is the file or package that it is in, and
+  with more detail it is again what you had selected.
+- **`C-s`** searches all of the project at each level. When it finds a definition, the
+  definitions show.
+- **With timings** each level shows only what took time, and `h` shows the rest. A package or
+  file has the time of all that is in it.
+- **Forms** are limited to 4000 at once. Where that isn't enough, the file of the selection
+  comes first, and the line at the bottom says how many definitions have theirs. `+` shows
+  all of one definition, down to the names in it.
+- From a file, a definition or another partial view, `[` or a button goes to the whole project.
+- A project with one file has no level for files.
+- Things can be moved at each level, but only the places at the level of definitions are
+  kept. The other levels don't change those.
+
+The [view of packages](#packages) with `k` answers another question: it draws the packages in
+layers, and shows circles and where to cut them.
 
 ## Arranging the cloud
 

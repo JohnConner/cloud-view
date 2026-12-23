@@ -28,6 +28,7 @@
   (edges (make-array 0 :adjustable t :fill-pointer 0))
   (heat 1.0)   ; cools to 0 as the layout settles
   (room 1.0)   ; larger where there are few nodes, whose names should fit between them
+  (pull 1.0)   ; how much what uses each other is drawn together
   (arranged nil)) ; true once the user has moved nodes, which then stay where they are
 
 (defstruct visit
@@ -43,6 +44,9 @@
   (busy-places (make-hash-table :test 'eq)) ; where nodes were there last
   (away nil) ; true after the user went from there into something
   (all nil)  ; true to show also what took no time
+  (level 3)  ; how much detail to show of all of GRAPH, see SHOW-LEVEL
+  (level-places (make-hash-table)) ; like BUSY-PLACES, for each other level
+  (chosen nil) ; (NODE . NODE): what was selected before a level that only has the first
   profile)   ; a PROFILE while its timings are shown
 
 (defun cube-p (node)
@@ -227,6 +231,8 @@ has none there goes to (LABEL . PACKAGE), if others are like it."
                                           (member name (pkg-nicknames pkg) :test #'string=)))
                                     (project-packages project))))
                  (if pkg (pkg-name pkg) name))))
+      ;; Also those with nothing in them that would hang from them.
+      (dolist (pkg (project-packages project)) (package-hub (pkg-name pkg)))
       (dolist (definition definitions)
         (let* ((owner (gethash definition owners))
                (hub (cond ((definition-p owner) (gethash owner nodes))
@@ -244,6 +250,8 @@ has none there goes to (LABEL . PACKAGE), if others are like it."
             (setf (gethash definition nodes) node)
             (add-edge graph hub node (if owner :method :syntax)))))
       (dolist (definition definitions)
+        ;; A file may have nothing but methods, which hang from functions elsewhere.
+        (file-hub (package-name-of definition) (definition-file definition))
         (dolist (used (definition-local-uses definition))
           ;; That a method has the name of its function in it is not a use.
           (let* ((owner (gethash definition owners)) (group (gethash used owners))
@@ -285,29 +293,57 @@ has none there goes to (LABEL . PACKAGE), if others are like it."
                (substitute #\Space #\Newline (prin1-to-string form)))))
         40))
 
+(defun cst-label (cst)
+  (let ((children (cst-children cst)))
+    (if children
+        (clip (format nil "(~A ...)" (cst-label (first children))) 48)
+        (atom-label (cst-form cst)))))
+
 (defun expanded-p (graph node)
   (find node (graph-nodes graph) :key #'node-owner))
 
-(defun expand-node (graph node)
-  "Show the syntax tree of the definition NODE."
+(defun body-forms (definition)
+  "The pieces of syntax in DEFINITION, without what says the same as its label."
+  (let* ((cst (definition-cst definition)) (children (cst-children cst))
+         (named (definition-name definition)))
+    (cond ((null named) (rest children))
+          ((member (head-name cst) '("DEFUN" "DEFMACRO" "DEFMETHOD" "DEFGENERIC")
+                   :test #'equal)
+           ;; Not the parameters either, which come after the qualifiers of a method.
+           (rest (member-if #'listp (nthcdr 2 children) :key #'cst-form)))
+          (t (nthcdr 2 children)))))
+
+(defun count-forms (definition depth)
+  "How many lists there are in DEFINITION, up to DEPTH deep. The second value is true if there
+are more further down."
+  (let ((count 0) (more nil))
+    (labels ((walk (cst left)
+               (when (cst-children cst)
+                 (cond ((zerop left) (setf more t))
+                       (t (incf count)
+                          (dolist (child (cst-children cst)) (walk child (1- left))))))))
+      (dolist (form (body-forms definition)) (walk form depth)))
+    (values count more)))
+
+(defun expand-node (graph node &key depth text)
+  "Show the syntax tree of the definition NODE. With a DEPTH that is only the lists in it, that
+many inside each other. TEXT is that of its file, if the caller has it."
   (let* ((definition (node-definition node))
          (symbol-table (make-hash-table :test 'equal))
-         (text (file-text (definition-file definition)))
+         (text (or text (file-text (definition-file definition))))
          (budget *syntax-tree-limit*))
-    (labels ((walk (cst parent)
-               (when (plusp budget)
+    (labels ((walk (cst parent left)
+               (when (and (plusp budget)
+                          (or (null left) (and (plusp left) (cst-children cst))))
                  (decf budget)
                  (let* ((form (cst-form cst))
                         (children (cst-children cst))
-                        (color (cond (children '(0.2 0.6 1.0))      ; Lists = Blue
+                        (color (cond (depth (kind-color :form))
+                                     (children '(0.2 0.6 1.0))      ; Lists = Blue
                                      ((ref-p form) '(0.2 0.9 0.4))  ; Symbols = Green
                                      (t '(1.0 0.5 0.2))))           ; Literals = Orange
                         (current (add-node-near graph parent 0.8
-                                                :label (if children
-                                                           (format nil "(~A ...)"
-                                                                   (atom-label
-                                                                    (cst-form (first children))))
-                                                           (atom-label form))
+                                                :label (cst-label cst)
                                                 :kind (if children :list :atom)
                                                 :charge 0.6
                                                 :color color :definition definition
@@ -322,9 +358,11 @@ has none there goes to (LABEL . PACKAGE), if others are like it."
                            (add-edge graph first-use current :semantic)
                            (setf (gethash (ref-name form) symbol-table) current))))
                    (dolist (child children)
-                     (walk child current))))))
-      (dolist (child (cst-children (definition-cst definition)))
-        (walk child node)))
+                     (walk child current (and left (1- left))))))))
+      (dolist (child (if depth
+                         (body-forms definition)
+                         (cst-children (definition-cst definition))))
+        (walk child node depth)))
     (setf (graph-heat graph) 1.0)))
 
 (defun set-node-position-in-file (node text offset)
@@ -332,8 +370,8 @@ has none there goes to (LABEL . PACKAGE), if others are like it."
     (setf (node-line node) line (node-column node) column)))
 
 (defun contract-node (graph node)
-  "Take away the syntax tree of the definition NODE."
-  (flet ((owned-p (other) (eq node (node-owner other))))
+  "Take away the syntax tree of the definition NODE, or those of all if it is NIL."
+  (flet ((owned-p (other) (if node (eq node (node-owner other)) (node-owner other))))
     (let ((kept-edges (remove-if (lambda (edge)
                                    (when (or (owned-p (edge-from edge)) (owned-p (edge-to edge)))
                                      (decf (node-degree (edge-from edge)))
@@ -486,7 +524,10 @@ away pushes as one. That keeps projects with thousands of definitions moving."
     (when (> heat 0.01)
       ;; Reset forces + apply gentle gravity toward origin (0,0,0)
       (loop for node across nodes
-            for pull = (if (cube-p node) -0.12 -0.08)
+            for pull = (cond ((not (cube-p node)) -0.08)
+                             ;; Among few nodes cubes would push each other far away.
+                             ((< (graph-pull graph) 1.0) -0.45)
+                             (t -0.12))
             do (setf (node-fx node) (* pull (node-x node))
                      (node-fy node) (* pull (node-y node))
                      (node-fz node) (* pull (node-z node))))
@@ -503,6 +544,9 @@ away pushes as one. That keeps projects with thousands of definitions moving."
                         (target-len (if (member (edge-kind edge) '(:syntax :method))
                                         (* target-len (graph-room graph))
                                         target-len))
+                        (stiffness (if (member (edge-kind edge) '(:semantic :boundary))
+                                       (* stiffness (graph-pull graph))
+                                       stiffness))
                         (dist (max 0.01 (sqrt (+ (* dx dx) (* dy dy) (* dz dz)))))
                         (force (/ (* stiffness (- dist target-len)) dist))
                         (wa (/ force (max 1.0 (* 0.15 (node-degree a)))))

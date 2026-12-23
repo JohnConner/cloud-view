@@ -720,7 +720,7 @@ the user was inside something or timings are on screen."
              (say app "Back in ~@[~A of ~]~A" (and outer (node-label (inside-center outer)))
                   (project-name (visit-project (current-visit app))))))
           ((visit-circle visit) (show-whole app))
-          (t (say app "This is the ~:[whole project~;top level~]" (visit-busy visit))))))
+          (t (say app "This is the ~:[whole project~;top level~]" (and (visit-busy visit) (only-measured-p visit)))))))
 
 (defcommand show-project ("y") (app)
   "Show the top level of the project again, from however far inside"

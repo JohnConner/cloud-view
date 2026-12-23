@@ -276,7 +276,8 @@ before it is laid out, and THEN with the visit when it is on screen."
              (let ((project (visit-project visit)) (graph (visit-graph visit)))
                (leave-busy old)
                (setf (visit-graph visit) (visit-graph old)
-                     (visit-all visit) (visit-all old))
+                     (visit-all visit) (visit-all old)
+                     (visit-level visit) (visit-level old))
                (change-graph visit project graph))
              ;; The code that is running is not this code any more.
              (when (and (app-job app) (eq old (job-visit (app-job app)))) (stop-job app))
@@ -634,7 +635,7 @@ one that its timings come from. Signals an error when there is none."
              (and (node-file node) (node-place node))
              (and (visit-profile visit) (eq :file (node-kind node))
                   (describe-file-time (visit-profile visit) node))
-             (describe-mark visit node)
+             (or (describe-mark visit node) (describe-sums visit node))
              (and (visit-profile visit) (node-definition node)
                   (describe-time (visit-profile visit) (or (node-owner node) node))))))))
 

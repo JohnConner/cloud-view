@@ -322,7 +322,11 @@ While some definitions are marked, that is the next one of those."
                                            ;; Other files are part of the way there.
                                            (lambda (node)
                                              (not (or (cube-p node) (node-owner node))))
-                                           test)
+                                           (if (and (< (visit-level (current-visit app)) 3)
+                                                    (eq test #'definition-node-p)
+                                                    (visit-busy (current-visit app)))
+                                               #'hub-p
+                                               test))
                                        (graph-nodes graph))))
              (count (length nodes))
              (place (position (selected app) nodes)))
@@ -391,7 +395,7 @@ found there shows, even if it took no time."
   (let ((graph (searched-graph app)))
     (if (null graph)
         (say app "Open a project first")
-        (let ((before (selected app))
+        (let ((before (selected app)) (level (visit-level (current-visit app)))
               (place (or (position (selected app) (graph-nodes graph)) 0)))
           (labels ((mini-text () (minibuffer-text (app-minibuffer app)))
                    (look (start step)
@@ -403,7 +407,11 @@ found there shows, even if it took no time."
             (read-from-minibuffer
              app "I-search: " (constantly nil)
              :change (lambda (text) (declare (ignore text)) (look place direction))
-             :cancel (lambda () (select app before) (setf (app-focus app) nil))
+             :cancel (lambda ()
+                       ;; Definitions that were found may have changed that.
+                       (setf (visit-level (current-visit app)) level)
+                       (select app before)
+                       (setf (app-focus app) nil))
              :keys (list (cons "C-s" (lambda () (look (1+ place) 1)))
                          (cons "C-r" (lambda () (look (1- place) -1))))))))))
 
@@ -420,8 +428,10 @@ found there shows, even if it took no time."
   (let* ((selected (selected app))
          (node (and selected (or (node-owner selected) selected))))
     (cond ((not (and node (node-definition node))) (say app "Select a definition first"))
-          ((expanded-p (current-graph app) node) (say app "Already expanded"))
-          (t (expand-node (current-graph app) node)
+          ((and (expanded-p (current-graph app) node) (<= (visit-level (current-visit app)) 3))
+           (say app "Already expanded"))
+          (t (contract-node (current-graph app) node) ; which may show some of its forms
+             (expand-node (current-graph app) node)
              (setf (app-focus app) node)))))
 
 (defcommand contract-definition ("-") (app)
@@ -449,7 +459,7 @@ found there shows, even if it took no time."
   (refresh-busy (current-visit app))
   (reset-view app)
   (say app "~:[Showing the whole project~;The top level: only what took time. h shows everything~]"
-       (visit-busy (current-visit app))))
+       (let ((visit (current-visit app))) (and (visit-busy visit) (only-measured-p visit)))))
 
 (defcommand focus-definition ("f") (app)
   "Show only what the selection uses and is used by, or all"

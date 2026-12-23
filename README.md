@@ -124,6 +124,9 @@ explained under [Safety](#safety).*
 
 ### Understanding structure
 
+- **Levels of detail** (`[` and `]`, or the buttons at the upper right): only packages and
+  what connects them, then their files, then the definitions, then the forms in those. A
+  line between two files stands for all uses, and is thicker for more of them.
 - **Going into a file or a definition** (a click on a file, or `z`): only what is in it,
   from left to right, and `^` goes back out a level at a time.
 - **What is around a definition** (`f`): only what it uses and what uses it, as many
@@ -136,6 +139,12 @@ explained under [Safety](#safety).*
 - **Syntax trees** (`+`) of single definitions.
 - **Your own layout.** Drag things where you want them, and each project opens again as
   you left it.
+
+![The packages of Eclector with lines between them](docs/pictures/level-packages.png)
+
+![The packages and files of Eclector with lines between them](docs/pictures/level-files.png)
+
+*`[` twice and `[` once: the packages of Eclector, and the files in them.*
 
 ![Only start-output and what is one step away from it](docs/pictures/circle.png)
 
@@ -292,6 +301,7 @@ page keys the same as `C-v` and `M-v`.
 | Keys | |
 |---|---|
 | `z`, `^` | go into the selected file or definition, go back out, also to the project before |
+| `[`, `]` | less detail, more detail: packages, files, definitions, forms |
 | `y` | the top level of the project again, from however far inside |
 | `h` | inside or with timings, show or hide what took no time |
 | `v` | the arguments, docstring and code of the selection |
@@ -493,6 +503,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/recursion.lisp` finds code that calls itself in a profile
 - `src/inside.lisp` goes into a file or a definition
 - `src/busy.lisp` leaves out what took no time at the top level
+- `src/levels.lisp` shows only packages or files, or also the forms in definitions
 - `src/circle.lisp` shows a definition with only what is around it
 - `src/marks.lisp` makes some definitions stand out, and `src/path.lisp` finds the way
   from one to another
