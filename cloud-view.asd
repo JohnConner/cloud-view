@@ -15,6 +15,7 @@
                (:file "graph")
                (:file "emacs")
                (:file "profile")
+               (:file "recursion")
                (:file "compare")
                (:static-file "profile-runner.lisp")
                (:file "font")

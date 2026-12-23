@@ -63,6 +63,20 @@ Local functions and lambdas count as the definition they are in."
                  :test #'equal)
          (describe-frame (second name)))))
 
+(defun add-frame (name frame frames seen &optional doubtful)
+  "FRAMES with FRAME, which describes the call of NAME by the first of FRAMES. A definition
+that calls itself is there twice in a row, also when it does so through code that isn't
+known, and it is there only once when it calls another function that is part of it. SEEN is
+a table of the names so far. DOUBTFUL is true for the two innermost calls in a sample:
+while a call is only just starting, the stack can show its caller twice."
+  (let ((again (gethash name seen)) (same (equal frame (first frames))))
+    ;; Local functions can be there twice because something calls them back.
+    (unless (and (consp name) (member (first name) '(lambda flet labels)))
+      (setf (gethash name seen) t))
+    (cond ((and same (or doubtful (not again) (equal frame (second frames)))) frames)
+          ((and again (not same)) (list* frame frame frames))
+          (t (cons frame frames)))))
+
 (defun symbol-name* (thing) (and (symbolp thing) (symbol-name thing)))
 
 (defun describe-specializer (specializer)
@@ -78,17 +92,19 @@ Local functions and lambdas count as the definition they are in."
       (sb-sprof:map-traces
        (lambda (thread trace)
          (incf *samples*)
-         (let ((frames '()) (noting nil))
-           ;; Outermost first, so FRAMES ends up with the innermost first.
+         (let ((names '()) (frames '()) (seen (make-hash-table :test 'equal)) (noting nil))
+           ;; Outermost first, so NAMES ends up with the innermost first.
            (sb-sprof::map-trace-pc-locs
             (lambda (info pc)
               (declare (ignore pc))
               (when (typep info 'sb-di::compiled-debug-fun)
-                (let ((frame (describe-frame (sb-di:debug-fun-name info))))
-                  (when (equal frame '("CLOUD-VIEW-RUNNER" "NOTE-ALLOCATION")) (setf noting t))
-                  (when (and frame (not (equal frame (first frames))))
-                    (push frame frames)))))
+                (push (sb-di:debug-fun-name info) names)))
             trace)
+           (loop for (name . more) on (nreverse names)
+                 for frame = (describe-frame name)
+                 do (when (equal frame '("CLOUD-VIEW-RUNNER" "NOTE-ALLOCATION")) (setf noting t))
+                    (when frame
+                      (setf frames (add-frame name frame frames seen (null (rest more))))))
            ;; The time that watching the memory takes is not the project's.
            (unless noting
              (let ((trace (or (gethash frames *traces*)
@@ -275,12 +291,11 @@ takes much less."
                                      when (eq new (sb-ext:compare-and-swap
                                                    (svref *shared* 1) new '()))
                                        return (reverse new))
-        do (let ((frames '()))
+        do (let ((frames '()) (seen (make-hash-table :test 'equal)))
              (dolist (name names)
                (let ((frame (describe-frame name)))
-                 (when (and frame (not (equal frame (first frames)))
-                            (string/= (first frame) "CLOUD-VIEW-RUNNER"))
-                   (push frame frames))))
+                 (when (and frame (string/= (first frame) "CLOUD-VIEW-RUNNER"))
+                   (setf frames (add-frame name frame frames seen)))))
              (setf frames (nreverse frames))
              (incf *memory-notes*)
              (incf (car (or (gethash frames *memory*)

@@ -39,7 +39,7 @@
       ;; The bars at the top and the names at the right need some room.
       (when (current-inside (current-visit app))
         (let ((width (- right left)))
-          (incf right (* 0.2 width))
+          (incf right (* 0.27 width))
           ;; A cube is wider than a point.
           (when (cube-p (inside-center (current-inside (current-visit app))))
             (decf left (* 0.08 width)))
@@ -216,7 +216,8 @@ With a PROFILE, see DRAW-TIMINGS."
                              using (hash-value heat)
                            when (or (null circle)
                                     (and (gethash (edge-from edge) (circle-places circle))
-                                         (gethash (edge-to edge) (circle-places circle))))
+                                         (gethash (edge-to edge) (circle-places circle))
+                                         (not (leads-back-p circle edge))))
                              collect (cons heat edge))
                      #'< :key #'car)))
     (loop for (heat . edge) in edges
@@ -529,6 +530,20 @@ changed."
           (profile (gethash node (profile-nodes profile) 0.0))
           (t 0.0))))
 
+(defun recursion-mark (visit node)
+  "What to say beside NODE about code that calls itself, or NIL."
+  (let ((inside (current-inside visit)))
+    (cond ((recursive-p (visit-profile visit) node) "recursive")
+          ((and inside (gethash node (inside-returns inside))) "calls it again"))))
+
+(defun own-percent (app node)
+  "The percentage of the profiled time in the code of NODE itself, or NIL if there is none
+to speak of. Unlike the shares with all that is called, these add up."
+  (let ((profile (visit-profile (current-visit app))))
+    (and profile (not (profile-comparison profile)) (not (cube-p node))
+         (let ((own (round (* 100 (gethash node (profile-own profile) 0.0)))))
+           (and (plusp own) own)))))
+
 (defun label-order (app node rank depth)
   "Among nodes of the same RANK, those with a lower number get their label first: the
 busiest, or else the nearest."
@@ -561,15 +576,17 @@ busiest, or else the nearest."
     (loop for (rank nil node x y) in wanted
           while (< drawn 90)
           do (let* ((number (second (marked-p (current-visit app) node)))
-                    (label (format nil "~@[~D. ~]~:[~;* ~]~A~@[ ~A%~]" number
+                    (label (format nil "~@[~D. ~]~:[~;* ~]~A~@[ (~A)~]~@[ ~A%~]~@[, own ~D%~]" number
                                    (and (null (node-owner node)) (bookmark-of app node))
                                    (inside-label (current-visit app) node)
+                                   (recursion-mark (current-visit app) node)
                                    (let ((share (round (* 100 (node-share app node)))))
                                      (cond ((zerop (node-share app node)) nil)
                                            ((profile-comparison
                                              (visit-profile (current-visit app)))
                                             (format nil "~@D" share))
-                                           (t share)))))
+                                           (t share)))
+                                   (own-percent app node)))
                     (width (text-width font label))
                     (height (font-cell-height font))
                     (offset (if (cube-p node) (* 1.1 (cube-reach app node)) 4))
@@ -631,8 +648,10 @@ busiest, or else the nearest."
   (when (and profile (profile-comparison profile))
     (return-from describe-share (describe-change (profile-comparison profile) node)))
   (and (plusp share)
-       (format nil "~,1F% of the ~A~@[ in ~A~]" (* 100 share) (measure-name profile)
-               (and (profile-scope profile) (node-label (profile-scope profile))))))
+       (format nil "~,1F% of the ~A~@[ in ~A~]~@[, ~,1F% in its own code~]" (* 100 share)
+               (measure-name profile)
+               (and (profile-scope profile) (node-label (profile-scope profile)))
+               (and (not (cube-p node)) (* 100 (gethash node (profile-own profile) 0.0))))))
 
 (defun describe-node (node share profile selected)
   "Lines for the box beside the mouse. SHARE is its part of the time in PROFILE."
@@ -665,6 +684,7 @@ busiest, or else the nearest."
                       (definition-package definition))
               (node-place node)
               (describe-share node share profile)
+              (describe-recursion profile node)
               (if (or (null profile) (eq node selected))
                   "click: edit in Emacs"
                   "click: time beneath it, twice: edit in Emacs")
@@ -734,7 +754,8 @@ busiest, or else the nearest."
                11 (- y 40) (if (profile-live profile) '(1.0 0.80 0.60) *dim-text*))
     (draw-text font (format nil "~:[CPU time~;Memory allocated~] in each call~@[ beneath ~A~]"
                             (eq :memory (profile-measure profile))
-                            (and (profile-scope profile) (node-label (profile-scope profile))))
+                            (and (profile-scope profile)
+                                 (inside-label (current-visit app) (profile-scope profile))))
                11 (- y 20) *text*)
     (loop for part in '(1.0 0.25 0.05)
           for top from y by 18

@@ -310,7 +310,7 @@
   (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
     (let ((graph (ast-graph::visit-graph visit)) (profile (ast-graph::visit-profile visit)))
       (ast-graph::activate app (node graph "main.lisp"))
-      (is (search "of the CPU time: " (app-message app)))
+      (is (search "of the CPU time, 60.0% in its own code: " (app-message app)))
       (is (search "run 80%" (app-message app)))
       (multiple-value-bind (all busiest)
           (ast-graph::time-in-file profile (ast-graph::node-file (node graph "main.lisp")))
@@ -486,6 +486,93 @@
       (is (equal '("a/read.lisp" "b/read.lisp")
                  (sort (loop for name being the hash-values of names collect name)
                        #'string<))))))
+
+(defparameter *looping-traces*
+  ;; RUN and HELPER call each other. One that was called again is there twice.
+  '((3 ("OUTER" "HELPER") ("OUTER" "HELPER") ("OUTER" "RUN") ("OUTER" "RUN")
+     ("OUTER" "HELPER") ("OUTER" "RUN"))
+    (4 ("INNER" "MEASURE") ("OUTER" "RUN") ("OUTER" "RUN") ("OUTER" "HELPER") ("OUTER" "RUN"))
+    (1 ("OUTER" "RUN"))
+    (2 ("OUTER" "HELPER"))))
+
+(test code-that-calls-itself
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))) (job (ast-graph::make-job))
+         (graph (ast-graph::visit-graph visit)) (run (node graph "run"))
+         (helper (node graph "helper")))
+    (setf (ast-graph::job-visit job) visit (ast-graph::app-job app) job)
+    (receive app job *looping-traces* #'ast-graph::show-progress)
+    (let* ((profile (ast-graph::visit-profile visit))
+           (recursion (ast-graph::recursion-of profile helper)))
+      (is (eq run (ast-graph::recursion-head recursion)))
+      (is (equal (list run helper) (ast-graph::recursion-members recursion)))
+      (is (= 2 (ast-graph::recursion-depth recursion)))
+      (is (string= "in the loop of run" (ast-graph::describe-recursion profile helper)))
+      (is (string= "recursive" (ast-graph::recursion-mark visit run)))
+      ;; In the file, one name stands for the loop.
+      (ast-graph::activate app (node graph "main.lisp"))
+      (is (equal '("inner" "main.lisp" "run") (shown-labels app)))
+      (is (near 1.0 (gethash run (ast-graph::profile-nodes profile))))
+      (is (near 0.6 (gethash run (ast-graph::profile-own profile))) "Of the whole loop")
+      (is (= 60 (ast-graph::own-percent app run)))
+      ;; Inside it is all of the loop, and what that calls.
+      (ast-graph::activate app run)
+      (is (equal '("helper" "inner" "run") (shown-labels app)))
+      (is (search "run (calls itself, 2 functions, up to 2 deep)"
+                  (ast-graph::circle-title (ast-graph::visit-circle visit))))
+      (is (string= "calls it again" (ast-graph::recursion-mark visit helper)))
+      (is (near 0.5 (gethash helper (ast-graph::profile-own profile))))
+      (is (null (find-if (lambda (edge) (eq run (edge-to edge)))
+                         (graph-edges (ast-graph::current-graph app))))
+          "Nothing leads back to the left")
+      ;; Going on in the loop would only lead around in it.
+      (ast-graph::select app helper)
+      (press app "z")
+      (is (search "part of the loop" (app-message app)))
+      (is (eq run (ast-graph::inside-center (ast-graph::current-inside visit))))
+      ;; From file to file, the loop shows instead of the files.
+      (press app "y")
+      (ast-graph::select app nil)
+      (press app "z")
+      (is (equal '("inner" "main.lisp" "outer") (shown-labels app)) "It is within one file")
+      (press app "y")
+      (setf (ast-graph::node-file helper) #p"/elsewhere/other.lisp")
+      (ast-graph::select app nil)
+      (press app "z")
+      (is (equal '("inner" "outer" "run") (shown-labels app)))
+      (ast-graph::activate app run)
+      (is (equal '("helper" "inner" "run") (shown-labels app))))))
+
+(test going-in-again-goes-back
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let* ((graph (ast-graph::visit-graph visit)) (file (node graph "main.lisp")))
+      (ast-graph::activate app file)
+      (ast-graph::activate app (node graph "run"))
+      (ast-graph::go-in app file)
+      (is (search "which you came through" (app-message app)))
+      (is (eq file (ast-graph::inside-center (ast-graph::current-inside visit))))
+      (is (= 1 (length (ast-graph::inside-levels (ast-graph::current-inside visit))))))))
+
+(test calling-back-is-not-recursion
+  ;; Without the second call that the runner notes, F is there twice for a lambda of it.
+  (let ((f (ast-graph::make-node :kind :function :label "f"))
+        (g (ast-graph::make-node :kind :function :label "g")))
+    (is (zerop (hash-table-count (ast-graph::find-recursions (list (list 1 f g f)) '()))))
+    (is (= 2 (hash-table-count (ast-graph::find-recursions (list (list 1 f g f))
+                                                           (list (cons f 1))))))
+    (is (= 1 (hash-table-count (ast-graph::find-recursions (list (list 1 f g))
+                                                           (list (cons f 1)))))))
+  (unless (find-package :cloud-view-runner) (load ast-graph::*profile-runner*))
+  (flet ((frames (&rest names)
+           (let ((frames '()) (seen (make-hash-table :test 'equal)))
+             (dolist (name names (mapcar #'second frames))
+               (setf frames (uiop:symbol-call
+                             :cloud-view-runner :add-frame name
+                             (uiop:symbol-call :cloud-view-runner :describe-frame name)
+                             frames seen))))))
+    (is (equal '("OUTER" "OUTER") (frames 'outer 'outer 'outer)))
+    (is (equal '("OUTER") (frames 'outer '(lambda (x) :in outer))) "Its own lambda")
+    (is (equal '("OUTER" "NODE" "OUTER") (frames 'outer 'node '(lambda (x) :in outer))))
+    (is (equal '("OUTER" "OUTER" "NODE" "OUTER") (frames 'outer 'node 'outer)))))
 
 (test the-icon
   (let* ((size 32) (pixels (ast-graph::icon-pixels size)))

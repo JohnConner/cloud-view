@@ -28,11 +28,14 @@ With a SCOPE they are of the time spent beneath that definition."
   ;; What is shown
   (traces '())
   (paths '())                          ; the same as nodes: (COUNT . NODES), outermost first
+  (repeated '())                       ; for PROFILE-RECURSIONS: list of (NODE . COUNT)
+  (recursions-cache nil)               ; for PROFILE-RECURSIONS
   (scope nil)                          ; a definition's NODE, or NIL for the whole project
   (view nil)                           ; function to use instead of COUNT-SAMPLES, or NIL
   (entry nil)                          ; the cube the time comes from, in a dependency
   (edges (make-hash-table :test 'eq))  ; EDGE -> share of the time inside that call
   (nodes (make-hash-table :test 'eq))  ; NODE -> share of the time inside that node
+  (own (make-hash-table :test 'eq))    ; NODE -> the part of that in its own code
   (shown (make-hash-table :test 'eq))  ; EDGE -> heat on screen, which eases to EDGE-HEAT
   (added '())                          ; edges for calls that reading the source didn't show
   (index nil)                          ; for FIND-EDGE
@@ -145,14 +148,18 @@ project that called it, or else from its file or generic function."
 (defun trace-paths (find-node traces)
   "TRACES, a list of (COUNT . FRAMES) with the innermost frame first, as a list of
 (COUNT . NODES) with the outermost node first. Traces without code of the project
-that FIND-NODE is for are left out."
-  (let ((root (list nil 0)))  ; a tree of (NODE COUNT . BRANCHES), to merge equal paths
+that FIND-NODE is for are left out. The second value says in how many samples nodes were
+called again before they returned, as a list of (NODE . COUNT): they are twice in a row in
+TRACES."
+  (let ((repeated (make-hash-table :test 'eq)) (root (list nil 0)))  ; a tree of (NODE COUNT . BRANCHES), to merge equal paths
     (loop for (count . frames) in traces
-          do (let ((path '()))
-               (dolist (frame frames)
-                 (let ((node (funcall find-node frame)))
-                   (when (and node (not (eq node (first path))))
-                     (push node path))))
+          do (let ((path '()) (again '()))
+               (loop for (frame caller) on frames
+                     for node = (funcall find-node frame)
+                     do (when node
+                          (when (and caller (equal frame caller)) (pushnew node again))
+                          (unless (eq node (first path)) (push node path))))
+               (dolist (node again) (incf (gethash node repeated 0) count))
                ;; Time in a dependency counts only when the project called it.
                (let ((branch root))
                  (dolist (node (member-if-not #'cube-p path))
@@ -166,16 +173,17 @@ that FIND-NODE is for are left out."
                      (push (cons (second branch) (reverse above)) paths))
                    (dolist (next (cddr branch)) (walk next above)))))
         (dolist (branch (cddr root)) (walk branch '())))
-      paths)))
+      (values paths (loop for node being the hash-keys of repeated using (hash-value count)
+                          unless (cube-p node) collect (cons node count))))))
 
 (defun count-samples (graph profile paths)
-  "How many samples of PATHS are in each edge and in each node, as two tables, and how
-many there are, all within the scope of PROFILE."
+  "How many samples of PATHS are in each edge and in each node, as two tables, how many
+there are, and how many are in each node's own code, all within the scope of PROFILE."
   (when (profile-view profile)
     (return-from count-samples (funcall (profile-view profile) paths)))
   (let ((edges (make-hash-table :test 'eq)) (nodes (make-hash-table :test 'eq))
         (scope (profile-scope profile))
-        (entries (make-hash-table :test 'eq))
+        (entries (make-hash-table :test 'eq)) (own (make-hash-table :test 'eq))
         (total 0))
     (unless (profile-index profile)
       (setf (profile-index profile) (index-edges graph)))
@@ -184,6 +192,7 @@ many there are, all within the scope of PROFILE."
           when path
             do (let ((seen-edges '()))
                  (incf total count)
+                 (incf (gethash (first (last path)) own 0) count)
                  (unless scope
                    (let ((first (first path)))
                      (multiple-value-bind (entry known) (gethash first entries)
@@ -200,11 +209,11 @@ many there are, all within the scope of PROFILE."
                    (incf (gethash node nodes 0) count))
                  (dolist (edge seen-edges)
                    (incf (gethash edge edges 0) count))))
-    (values edges nodes total)))
+    (values edges nodes total own)))
 
 (defun measure (graph profile)
   "Work out the shares of PROFILE from its paths, for its scope."
-  (multiple-value-bind (edges nodes total)
+  (multiple-value-bind (edges nodes total own)
       (count-samples graph profile (profile-paths profile))
     (when (profile-comparison profile) (measure-comparison graph profile edges nodes))
     (flet ((shares (counts table)
@@ -212,6 +221,7 @@ many there are, all within the scope of PROFILE."
              (loop for key being the hash-keys of counts using (hash-value count)
                    do (setf (gethash key table) (/ (float count 1.0) total)))))
       (shares nodes (profile-nodes profile))
+      (shares own (profile-own profile))
       (shares edges (profile-edges profile)))
     (setf (profile-samples profile) (reduce #'+ (profile-paths profile) :key #'car)
           (profile-highest profile) (loop for share being the hash-values
@@ -225,7 +235,8 @@ many there are, all within the scope of PROFILE."
   (unless (profile-finder profile)
     (setf (profile-finder profile) (project-node-finder graph project)))
   (setf (profile-traces profile) traces
-        (profile-paths profile) (trace-paths (profile-finder profile) traces))
+        (values (profile-paths profile) (profile-repeated profile))
+        (trace-paths (profile-finder profile) traces))
   (let ((comparison (profile-comparison profile)))
     (when comparison
       (unless (comparison-paths comparison)
@@ -360,20 +371,24 @@ own code, as shares."
 
 (defun time-in-file (profile file)
   "How much of the project's time was spent in the definitions of FILE with all they
-called, as a share, and a list of (NODE . SHARE) for each of them, the busiest first."
-  (let ((all 0) (counts (make-hash-table :test 'eq)) (total (max 1 (profile-samples profile))))
+called, as a share, and a list of (NODE . SHARE) for each of them, the busiest first. The
+third value is the share of the time in the code of FILE itself."
+  (let ((all 0) (own 0) (counts (make-hash-table :test 'eq)) (total (max 1 (profile-samples profile))))
     (flet ((share (count) (/ (float count 1.0) total)))
       (loop for (count . path) in (profile-paths profile)
             for here = (remove-if-not (lambda (node)
                                         (and (node-definition node)
                                              (equal file (node-file node))))
                                       (remove-duplicates path))
-            do (when here (incf all count))
+            do (when here
+                 (incf all count)
+                 (when (member (first (last path)) here) (incf own count)))
                (dolist (node here) (incf (gethash node counts 0) count)))
       (values (share all)
               (sort (loop for node being the hash-keys of counts using (hash-value count)
                           collect (cons node (share count)))
-                    #'> :key #'cdr)))))
+                    #'> :key #'cdr)
+              (share own)))))
 
 (defun set-scope (graph profile node)
   "Scale the lines to the time spent beneath the definition NODE. When there was none

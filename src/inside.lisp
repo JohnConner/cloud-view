@@ -17,14 +17,18 @@
   profile                               ; the one it was drawn for
   signature                             ; see PROFILE-SIGNATURE
   (others 0)                            ; how many nodes are left out
-  (names (make-hash-table :test 'eq))   ; see LONGER-NAMES
+  (names (make-hash-table :test 'eq))   ; see LONGER-NAMES and SHORTEN-METHODS
+  (returns (make-hash-table :test 'eq)) ; what calls the center again, in a loop
   inner                                 ; function: whether a node belongs to it
   place                                 ; function: the node that stands for a node, or NIL
+  loop                                  ; the RECURSION that the center belongs to, or NIL
+  (loops '())                           ; see LOOP-SIGNATURE
   (edges (make-hash-table :test 'eq)))  ; node -> list of (NODE . EDGE) for lines from it
 
 (defstruct level
   "What was on screen before going in."
   name       ; of the file or definition, or NIL
+  center     ; its node, or NIL
   again      ; function that draws it in a VISIT, or NIL for the whole project
   camera selected)
 
@@ -43,6 +47,11 @@
        (if (find node (graph-nodes (visit-graph visit)))
            node
            (find-same-node (definition-of node) (visit-graph visit)))))
+
+(defun in-center-p (inside node)
+  "True if NODE is what INSIDE shows, or part of the loop that it shows."
+  (or (eq node (inside-center inside))
+      (and (inside-loop inside) (member node (recursion-members (inside-loop inside))) t)))
 
 (defun in-file-p (node file)
   (and (node-definition node) (null (node-owner node)) (equal (node-file node) (node-file file))))
@@ -84,7 +93,9 @@ in a project that has several files of that name."
 
 (defun prepare-inside (inside graph profile)
   "Find out what belongs to INSIDE, and what stands for the rest."
-  (setf (inside-names inside) (longer-names graph))
+  (setf (inside-names inside) (longer-names graph)
+        (inside-loop inside) (loop-of profile (inside-center inside))
+        (inside-loops inside) (loop-signature profile))
   (let ((center (inside-center inside)) (home (home-files graph)))
     (multiple-value-bind (inner place)
         (ecase (group-of center)
@@ -106,10 +117,46 @@ in a project that has several files of that name."
                        (if (or (cube-p node) (gethash node entries)) node (funcall home node))))))
           (:definition
            (values (constantly t) #'identity)))
+      (when (and profile (not (inside-all inside)) (not (eq :definition (group-of center))))
+        (setf (values inner place) (with-loops center profile inner place)))
       (setf (inside-inner inside) (lambda (node)
                                     (and node (not (eq node center)) (not (cube-p node))
                                          (funcall inner node)))
             (inside-place inside) place))))
+
+(defun with-loops (center profile inner place)
+  "INNER and PLACE from PREPARE-INSIDE, changed so that code in PROFILE that calls itself
+around corners is one node: the definition it recurses on. Going from file to file through
+the same loop again and again says nothing."
+  (flet ((loop-head (node)
+           (let ((recursion (and (not (cube-p node)) (loop-of profile node))))
+             (and recursion
+                  (let ((head (recursion-head recursion)))
+                    (if (eq :file (group-of center))
+                        (cond ((in-file-p head center) head)
+                              ;; The part of a loop that is in this file stays as it is.
+                              ((in-file-p node center) nil)
+                              ((rest (files-of recursion)) head))
+                        ;; What stays within one file shows inside that file.
+                        (and (rest (files-of recursion)) head)))))))
+    (values (lambda (node)
+              (let ((head (loop-head node)))
+                (cond ((null head) (funcall inner node))
+                      ((eq :file (group-of center)) (and (eq node head) (funcall inner node)))
+                      (t (eq node head)))))
+            (lambda (node) (or (loop-head node) (funcall place node))))))
+
+(defun loop-signature (profile)
+  "Something that is not EQUAL any more when PROFILE has other loops."
+  (and profile
+       (sort (loop for node being the hash-keys of (profile-recursions profile)
+                     using (hash-value recursion)
+                   when (and (eq node (recursion-head recursion)) (rest (recursion-members recursion)))
+                     collect (cons (node-id-text node) (length (recursion-members recursion))))
+             #'string< :key #'car)))
+
+(defun node-id-text (node)
+  (format nil "~A ~A:~A" (node-label node) (node-file node) (node-line node)))
 
 (defun group-of (center)
   "The kind of view that shows what is in CENTER."
@@ -162,14 +209,17 @@ in a project that has several files of that name."
   "A function that counts samples like COUNT-SAMPLES, for the lines inside."
   (let ((definition-p (eq :definition (group-of (inside-center inside)))))
     (lambda (paths)
-      (let ((edges (make-hash-table :test 'eq)) (nodes (make-hash-table :test 'eq)) (total 0))
+      (let ((edges (make-hash-table :test 'eq)) (nodes (make-hash-table :test 'eq)) (total 0)
+            (own (make-hash-table :test 'eq)))
         (loop for (count . path) in paths
               do (multiple-value-bind (seen-nodes seen-edges counts)
                      (if definition-p (flow-beneath inside path) (flow-through inside path))
                    (when counts (incf total count))
+                   (let ((last (funcall (inside-place inside) (first (last path)))))
+                     (when (member last seen-nodes) (incf (gethash last own 0) count)))
                    (dolist (node seen-nodes) (incf (gethash node nodes 0) count))
                    (dolist (edge seen-edges) (incf (gethash edge edges 0) count))))
-        (values edges nodes total)))))
+        (values edges nodes total own)))))
 
 (defun flow-through (inside path)
   "The nodes and lines that PATH goes through in a file or a project. Time that comes from
@@ -190,19 +240,24 @@ elsewhere enters at the center."
     (values (and nodes (cons center nodes)) edges t)))
 
 (defun flow-beneath (inside path)
-  "The nodes that the definition calls in PATH, and the lines to them. The third value is
-false if it isn't in PATH."
-  (let* ((center (inside-center inside)) (nodes '()) (edges '()) (path (member center path)))
+  "The nodes that the definition calls in PATH, and the lines to them. If it calls itself
+around corners, that is what the whole loop calls. The third value is false if it isn't in
+PATH."
+  (let* ((nodes '()) (edges '())
+         (path (member-if (lambda (node) (in-center-p inside node)) path)))
+    (when path (push (first path) nodes))
     (loop for (caller callee) on path
-          when (and (eq caller center) callee (not (eq callee center)))
+          when (and callee (not (eq callee caller)) (in-center-p inside caller))
             do (pushnew callee nodes)
-               (pushnew (flow-edge inside center callee) edges))
-    (values (and path (cons center nodes)) edges (and path t))))
+               (pushnew (flow-edge inside caller callee) edges))
+    (when path (pushnew (inside-center inside) nodes))
+    (values nodes edges (and path t))))
 
 (defun measured-flow (inside profile)
-  "What took enough time to be shown inside, as a table from nodes to shares, and a list
-of the lines between them."
-  (let ((count (flow-counter inside)) (shares (make-hash-table :test 'eq)) (lines '()))
+  "What took enough time to be shown inside, as a table from nodes to shares, a list of the
+lines between them, and a table from lines to shares."
+  (let ((count (flow-counter inside)) (shares (make-hash-table :test 'eq)) (lines '())
+        (times (make-hash-table :test 'eq)))
     (dolist (paths (list (profile-paths profile)
                          (and (profile-comparison profile)
                               (comparison-paths (profile-comparison profile)))))
@@ -211,10 +266,14 @@ of the lines between them."
               for share = (/ (float count 1.0) (max 1 total))
               when (> share *inside-least*)
                 do (setf (gethash node shares) (max share (gethash node shares 0.0))))
-        (loop for edge being the hash-keys of edges do (pushnew edge lines))))
+        (loop for edge being the hash-keys of edges using (hash-value count)
+              for share = (/ (float count 1.0) (max 1 total))
+              do (pushnew edge lines)
+                 (setf (gethash edge times) (max share (gethash edge times 0.0))))))
     (values shares (remove-if-not (lambda (edge) (and (gethash (edge-from edge) shares)
                                                       (gethash (edge-to edge) shares)))
-                                  lines))))
+                                  lines)
+            times)))
 
 (defun profile-signature (profile)
   "Something that is not EQUAL any more when PROFILE shows other samples."
@@ -262,12 +321,13 @@ of the lines between them."
       (loop for edge across (graph-edges graph)
             for from = (and (use-edge-p edge)
                             (if (eq group :definition)
-                                (and (eq center (edge-from edge)) center)
+                                (and (in-center-p inside (edge-from edge)) (edge-from edge))
                                 (funcall place (edge-from edge))))
             when (and from (or (eq group :definition) (inner-p from))
                       (or (not (eq group :trail)) (node-definition from)))
               do (let ((to (funcall place (edge-to edge))))
                    (when (and to (not (eq to from)) (not (eq to center)))
+                     (note from)
                      (when (inner-p to) (setf (gethash to used) t))
                      (note to)
                      (setf (gethash (flow-edge inside from to) lines) t))))
@@ -295,9 +355,25 @@ they are."
                                              and do (setf (gethash other found) number)))))
     found))
 
-(defun flow-columns (center nodes lines &optional (outside-p (constantly nil)))
+(defun way-costs (center lines shares)
+  "A table from the nodes that CENTER leads to through LINES to how long the way there is,
+where a line is the shorter the more time is in it. SHARES says how much that is."
+  (let ((costs (make-hash-table :test 'eq)))
+    (setf (gethash center costs) 0.0)
+    (loop for changed = nil
+          do (dolist (line lines)
+               (let ((from (gethash (edge-from line) costs)) (to (gethash (edge-to line) costs)))
+                 (when from
+                   (let ((cost (+ from (/ (max 0.001 (gethash line shares 0.0))))))
+                     (when (or (null to) (< cost (- to 0.001)))
+                       (setf (gethash (edge-to line) costs) cost changed t))))))
+          while changed)
+    costs))
+
+(defun flow-columns (center nodes lines &key (outside-p (constantly nil))
+                                          (shares (make-hash-table :test 'eq)))
   "NODES as a list of columns, each to the right of what leads there. Those that pass
-OUTSIDE-P are in the last one."
+OUTSIDE-P are in the last one. SHARES is a table from lines to the time in them."
   (let ((next (make-hash-table :test 'eq)) (column (make-hash-table :test 'eq))
         (inner (remove-if outside-p nodes)))
     (dolist (line lines)
@@ -305,15 +381,16 @@ OUTSIDE-P are in the last one."
         (push (edge-to line) (gethash (edge-from line) next))))
     (flet ((widest () (loop for number being the hash-values of column maximize number))
            (groups () (components inner (lambda (node) (gethash node next)))))
-      (let ((distances (distances center next)) (group-of (make-hash-table :test 'eq)))
-        ;; Code that calls itself around a corner goes from left to right as well, so
-        ;; leave out what leads back.
+      (let ((distances (distances center next)) (costs (way-costs center lines shares))
+            (group-of (make-hash-table :test 'eq)))
+        ;; Code that calls itself around a corner goes from left to right as well, along
+        ;; the way that took the most time, so leave out what leads back.
         (dolist (group (groups)) (dolist (node group) (setf (gethash node group-of) group)))
         (dolist (node inner)
           (setf (gethash node next)
                 (remove-if (lambda (other)
                              (and (eq (gethash node group-of) (gethash other group-of))
-                                  (<= (gethash other distances 0) (gethash node distances 0))))
+                                  (<= (gethash other costs 0) (gethash node costs 0))))
                            (gethash node next))))
         ;; As far right as the longest way there.
         (loop for (node) in (reverse (groups))
@@ -333,8 +410,42 @@ OUTSIDE-P are in the last one."
                                               :key (lambda (node) (gethash node column)))
               when here collect here)))))
 
-(defun flow-places (columns)
-  "Places as a list of lists like (NODE X Y) for COLUMNS, the first of each at the top."
+(defun leads-back-p (circle edge)
+  "True if CIRCLE shows a loop and EDGE is one of the lines left out by FORWARD-LINES."
+  (let ((inside (circle-about circle)))
+    (and (inside-p inside) (inside-loop inside)
+         (<= (node-x (edge-to edge)) (node-x (edge-from edge))))))
+
+(defun forward-lines (inside lines columns)
+  "Those of LINES that lead to the right in COLUMNS. INSIDE notes which nodes call the
+center again."
+  (flet ((column (node) (position node columns :test #'member)))
+    (dolist (line lines)
+      (when (eq (edge-to line) (inside-center inside))
+        (setf (gethash (edge-from line) (inside-returns inside)) t)))
+    (remove-if-not (lambda (line) (< (column (edge-from line)) (column (edge-to line)))) lines)))
+
+(defun shorten-methods (inside nodes profile)
+  "Leave the specializers out of the names of methods where that is clear, and for what
+the view is about: the center, and what a loop is named after."
+  (let ((methods (remove-if-not (lambda (node)
+                                  (and (node-definition node)
+                                       (eq :method (definition-kind (node-definition node)))))
+                                nodes)))
+    (flet ((short (node) (string-downcase (definition-name (node-definition node)))))
+      (dolist (node methods)
+        (when (or (eq node (inside-center inside))
+                  (and (recursive-p profile node) (loop-of profile node))
+                  (= 1 (count (short node) nodes :test #'string-equal
+                                                 :key (lambda (other)
+                                                        (if (member other methods)
+                                                            (short other)
+                                                            (node-label other))))))
+          (setf (gethash node (inside-names inside)) (short node)))))))
+
+(defun flow-places (columns &optional (step 1/3))
+  "Places as a list of lists like (NODE X Y) for COLUMNS, the first of each at the top. Of
+three columns, each is lower than the one before by STEP rows."
   (let ((parts (loop for column in columns
                      append (loop while column
                                   collect (loop repeat *inside-rows*
@@ -346,7 +457,7 @@ OUTSIDE-P are in the last one."
               for x from 0.0 by gap
               for number from 0
               ;; A long name should not run into the node to its right.
-              for lower = (/ (mod number 3) 3.0)
+              for lower = (float (* step (mod number 3)) 1.0)
               append (let ((y (- (/ (reduce #'+ part :key #'height) 2.0) lower)))
                        (loop for node in part
                              collect (list node x (- y (/ (height node) 2.0)))
@@ -354,11 +465,16 @@ OUTSIDE-P are in the last one."
 
 (defun inside-title (inside shown profile quiet)
   "QUIET is true if nothing took enough time to be shown alone."
-  (format nil "~{~A > ~}~@[~A by ~]~A~@[: ~A~]"
+  (format nil "~{~A > ~}~@[~A by ~]~A~@[ (~A)~]~@[: ~A~]"
           (reverse (remove nil (mapcar #'level-name (inside-levels inside))))
           (and (eq :trail (node-kind (inside-center inside))) "Used")
           (or (gethash (inside-center inside) (inside-names inside))
               (node-label (inside-center inside)))
+          (let ((recursion (inside-loop inside)))
+            (and recursion
+                 (format nil "calls itself, ~D functions~@[, up to ~D deep~]"
+                         (length (recursion-members recursion))
+                         (and (< 1 (recursion-depth recursion)) (recursion-depth recursion)))))
           (cond ((plusp (inside-others inside))
                  (format nil "~D shown, ~D with less than ~,1F% left out" shown
                          (inside-others inside) (* 100 *inside-least*)))
@@ -370,15 +486,16 @@ OUTSIDE-P are in the last one."
 what the project behind the cube CENTER uses here."
   (let* ((graph (visit-graph visit)) (profile (visit-profile visit))
          (inside (make-inside :center center :all all :levels levels))
-         (shares (make-hash-table :test 'eq)) (selected (visit-selected visit)))
+         (shares (make-hash-table :test 'eq)) (times (make-hash-table :test 'eq))
+         (selected (visit-selected visit)))
     ;; Pieces of syntax trees are in the way of telling what is where.
     (leave-circle visit)
     (contract-all graph)
     (prepare-inside inside graph profile)
     (multiple-value-bind (nodes lines) (written-flow inside graph)
       (when profile
-        (multiple-value-bind (measured busy) (measured-flow inside profile)
-          (setf shares measured)
+        (multiple-value-bind (measured busy busy-times) (measured-flow inside profile)
+          (setf shares measured times busy-times)
           (let ((others (set-difference (loop for node being the hash-keys of measured collect node)
                                         nodes)))
             (cond ((or all (< (hash-table-count measured) 2))
@@ -396,13 +513,22 @@ what the project behind the cube CENTER uses here."
       (let ((columns (mapcar (lambda (column)
                                (stable-sort (stable-sort (copy-list column) #'< :key #'node-line)
                                             #'> :key (lambda (node) (gethash node shares 0.0))))
-                             (flow-columns center nodes lines
-                                           (if (eq :definition (group-of center))
-                                               (constantly nil)
-                                               (lambda (node)
-                                                 (not (or (eq node center)
-                                                          (funcall (inside-inner inside) node)))))))))
-        (show-view visit *inside-key* (flow-places columns) lines
+                             (flow-columns
+                              center nodes lines
+                              :shares times
+                              :outside-p
+                              (cond ((inside-loop inside)
+                                     (lambda (node) (not (in-center-p inside node))))
+                                    ((eq :definition (group-of center)) (constantly nil))
+                                    (t (lambda (node)
+                                         (not (or (eq node center)
+                                                  (funcall (inside-inner inside) node))))))))))
+        ;; In a loop, lines that lead back would only cross the others.
+        (when (inside-loop inside) (setf lines (forward-lines inside lines columns)))
+        (shorten-methods inside nodes profile)
+        (show-view visit *inside-key*
+                   ;; The columns of a loop are short, and all in it is busy.
+                   (if (inside-loop inside) (flow-places columns 1) (flow-places columns)) lines
                    :title (inside-title inside (1- (length nodes)) profile
                                         (and profile (< (hash-table-count shares) 2)))
                    :again (lambda (visit)
@@ -423,6 +549,7 @@ what the project behind the cube CENTER uses here."
           (setf (inside-signature inside) signature)
           (when (or (not (eq profile (inside-profile inside)))
                     (not (equal (subseq signature 0 3) (subseq old 0 3)))
+                    (not (equal (loop-signature profile) (inside-loops inside)))
                     (loop for node being the hash-keys
                             of (measured-flow inside profile)
                             thereis (not (find node (graph-nodes (shown-graph visit))))))
@@ -445,7 +572,8 @@ what the project behind the cube CENTER uses here."
 (defun current-level (app visit)
   "What is on screen, to come back to it."
   (let ((inside (current-inside visit)) (circle (visit-circle visit)))
-    (make-level :name (and inside (not (member (node-kind (inside-center inside))
+    (make-level :center (and inside (inside-center inside))
+                :name (and inside (not (member (node-kind (inside-center inside))
                                                '(:trail :project)))
                            (inside-label visit (inside-center inside)))
                 :camera (camera-state app) :selected (visit-selected visit)
@@ -463,11 +591,22 @@ what the project behind the cube CENTER uses here."
   "Show only what is in NODE: a file, a definition, the project, or the cube of the project
 that the user came from."
   (let* ((visit (current-visit app)) (inside (current-inside visit))
-         (node (current-node visit (and node (definition-of node)))))
+         (chosen (current-node visit (and node (definition-of node))))
+         ;; A loop is shown from where it starts, whichever part of it was chosen.
+         (recursion (loop-of (visit-profile visit) chosen))
+         (node (if recursion (recursion-head recursion) chosen))
+         (outer (and inside (find node (inside-levels inside) :key #'level-center))))
     (cond ((not (can-go-in-p node)) (error "Select a file or a definition"))
+          ((and inside (in-center-p inside chosen)
+                (not (eq chosen (inside-center inside))))
+           (say app "~A is part of the loop that is on screen" (node-label chosen)))
           ((and inside (eq node (inside-center inside)))
            (say app "This is ~:[what is in~;used by~] ~A. ^ goes back out"
                 (eq :trail (node-kind node)) (node-label node)))
+          ;; The user came through here, so going on would lead around in circles.
+          (outer
+           (return-to-level app visit outer)
+           (say app "Back in ~A, which you came through" (node-label node)))
           (t
            (let ((level (current-level app visit)))
              (handler-bind ((error (lambda (condition)
@@ -475,7 +614,7 @@ that the user came from."
                                      (return-to-level app visit level))))
                (draw-inside visit node nil (cons level (and inside (inside-levels inside)))))
              (reset-view app)
-             (select app node))))))
+             (select app (or (find chosen (graph-nodes (shown-graph visit))) node)))))))
 
 (defun return-to-level (app visit level)
   (leave-circle visit)

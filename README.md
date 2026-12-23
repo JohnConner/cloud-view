@@ -178,6 +178,10 @@ nothing in the project could catch.*
 - **Going down to the busy code.** Inside a file or a function (`z`), only what took time
   is shown. `h` brings back the rest. It goes on into other projects, which open on just
   the code that yours used.
+- **Own time beside the total.** `tokens.lisp 29%, own 12%` means 29% with all it calls, and
+  12% in its own code.
+- **Recursion as one step.** Functions that call each other in a loop show as the one that
+  they recurse on. A click shows the loop, and what it calls.
 - **Recent time only** (`C-c r`), and **counting from zero** (`C-c z`).
 - **Saving** (`C-x C-s`), **opening** (`C-c o`) and **comparing** (`C-c c`) runs, to see if
   a change helped.
@@ -191,6 +195,11 @@ took next to no time and are left out.*
 ![What Cloud View calls in Eclector, from the gold cube to the busy files](docs/pictures/inside-dependency.png)
 
 *One click further, in Eclector: only what that run used there. `^` leads back.*
+
+![The functions of Eclector's reader that call each other in a loop](docs/pictures/recursion.png)
+
+*Inside `read-maybe-nothing (recursive)`: the loop that reads nested lists, and at the right
+what it calls.*
 
 ![CL-PPCRE with thick orange lines where time was spent](docs/pictures/profile.png)
 
@@ -465,6 +474,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/project.lisp` finds definitions, dependencies, and what uses what
 - `src/graph.lisp` builds the cloud and lays it out
 - `src/app.lisp` holds the state and moves between projects
+- `src/recursion.lisp` finds code that calls itself in a profile
 - `src/inside.lisp` goes into a file or a definition
 - `src/circle.lisp` shows a definition with only what is around it
 - `src/marks.lisp` makes some definitions stand out, and `src/path.lisp` finds the way

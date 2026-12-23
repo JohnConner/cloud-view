@@ -633,11 +633,11 @@ one that its timings come from. Signals an error when there is none."
 (defun describe-file-time (profile node)
   "The time in the file NODE, and which of its definitions it was spent in."
   (unless (profile-comparison profile)
-    (multiple-value-bind (all busiest) (time-in-file profile (node-file node))
+    (multiple-value-bind (all busiest own) (time-in-file profile (node-file node))
       (if (null busiest)
           "nothing measured in this file"
-          (format nil "~,1F% of the ~A: ~{~A ~D%~^, ~}~:[~;, ...~]" (* 100 all)
-                  (measure-name profile)
+          (format nil "~,1F% of the ~A, ~,1F% in its own code: ~{~A ~D%~^, ~}~:[~;, ...~]"
+                  (* 100 all) (measure-name profile) (* 100 own)
                   (loop for (node . share) in busiest
                         repeat 3
                         collect (node-label node) collect (round (* 100 share)))
@@ -652,8 +652,8 @@ one that its timings come from. Signals an error when there is none."
         (if (profile-recent profile)
             "nothing recent"
             "nothing measured, so the lines show the whole project")
-        (format nil "~,1F% of the ~A, ~,1F% in its own code" (* 100 all)
-                (measure-name profile) (* 100 own)))))
+        (format nil "~,1F% of the ~A, ~,1F% in its own code~@[, ~A~]" (* 100 all)
+                (measure-name profile) (* 100 own) (describe-recursion profile node)))))
 
 (defun measure-name (profile)
   (if (eq :memory (profile-measure profile)) "memory" "CPU time"))
@@ -686,7 +686,7 @@ one that its timings come from. Signals an error when there is none."
 (defun goes-in-p (app node)
   "True if a click on NODE goes into it."
   (let* ((visit (current-visit app)) (inside (current-inside visit)))
-    (cond ((and inside (eq node (inside-center inside))) nil)
+    (cond ((and inside (in-center-p inside node)) nil)
           ((eq :file (node-kind node))
            ;; In other drawings of files, the first click says what there is to say.
            (or inside (null (flat-view visit)) (eq node (selected app))))

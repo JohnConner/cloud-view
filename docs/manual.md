@@ -102,11 +102,34 @@ While timings are shown:
   everything is there from the start.
 - In a file, the shares are of the whole time. In a definition, they are of the time
   beneath it.
+- The first number beside a name is the time spent there **with all that it calls**, so
+  these numbers overlap and don't add up to 100%. `own` is the time in that code itself,
+  including what it uses of the Lisp system, and these do add up, apart from what is left
+  out and what other projects took. `own` is missing where it is less than half a percent.
 - A click on a definition, or `RET`, goes into it if it calls something that took time.
   On the definition that you are in, it opens Emacs.
 - During a run, code that gets busy is added.
+- Going into something that you came through already goes back to it.
 
 Without timings, a click on a definition opens it in Emacs as always.
+
+### Recursion
+
+With timings, code that calls itself is marked `(recursive)`. That comes from what ran, not
+from reading the source: a definition was called again before its first call returned.
+
+Often it does so through others, `a` calling `b` and `b` calling `a`, maybe across files.
+Such a loop is shown as one name, that of the function it recurses on, instead of leading
+from file to file and back. A loop within one file is one name inside that file. Its numbers
+are those of the whole loop.
+
+A click on it shows the loop itself: the functions in it from left to right, and in the last
+column what they call outside it. The line at the top says how many functions are in the
+loop and how deep it went, and `(calls it again)` is beside those that close it. The lines
+back to the start are left out. `h` shows the files and functions without loops.
+
+A function that only calls a local function of its own again and again is not marked.
+Timings saved by an earlier version don't have what this needs. Run them again to see it.
 
 ## Showing what is around a definition
 
