@@ -827,8 +827,9 @@ in the viewer's data directory. The largest one there whose name is like `ggml-*
 can try a larger one, which hears better and takes longer. `CLOUD_VIEW_SPEECH` in the environment
 names another program in place of `whisper-cli`.
 
-For Claude, the viewer needs Claude Code as `claude`, signed in. If it isn't there, saying "Claude"
-shows how to get it. `CLOUD_VIEW_CLAUDE` names another program for that.
+For Claude, the viewer needs Claude Code. It takes `claude` from your `PATH` or from where its
+installer puts it. It has to be signed in once, also if you are signed in to Claude's desktop app,
+which keeps its sign-in to itself. If something is missing, saying "Claude" shows the command for it, and copies it if you like. `CLOUD_VIEW_CLAUDE` names another program for that.
 
 **What happens to the sound.** The viewer listens for a noise that is clearly louder than the
 background, up to the next pause. That goes into a file in the private part of the viewer's cache

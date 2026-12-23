@@ -2868,6 +2868,24 @@ to another shell."
          (setf (ast-graph::claude-session claude) "bad")
          (signals error (ast-graph::run-claude claude "x")))))))
 
+(test claude-without-a-sign-in
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((program (uiop:native-namestring (uiop:subpathname directory "stand in")))
+           (app (app-at (outer))))
+       (with-open-file (out program :direction :output)
+         (format out "#!/bin/sh~%cat >/dev/null~%echo 'Not logged in · Please run /login'~%exit 1~%"))
+       (sb-posix:chmod program #o700)
+       (with-replaced (ast-graph::claude-program (lambda () program))
+         (signals ast-graph::not-signed-in (ast-graph::run-claude (ast-graph::make-claude) "x"))
+         (ast-graph::show-claude-setup app)
+         (is (search "NOT SIGNED IN" (ast-graph::popup-title (ast-graph::app-popup app))))
+         (is (string= (format nil "'~A' auth login~%" program)
+                      (ast-graph::claude-setup-commands program))))
+       (with-replaced (ast-graph::claude-program (lambda () nil))
+         (ast-graph::show-claude-setup app)
+         (is (search "NOT INSTALLED" (ast-graph::popup-title (ast-graph::app-popup app)))))))))
+
 (test json
   (let ((value (parse-json " {\"a\": [1, -2, \"x\\n\\u0041\\ud83d\\ude00\"], \"b\": {}, \"c\": null}")))
     (is (equalp (vector 1 -2 (format nil "x~%A~A" (code-char #x1f600))) (json-value value "a")))

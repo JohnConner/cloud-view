@@ -228,7 +228,7 @@ one."
   (unless (eq who (voice-mode voice))
     (when (eq :claude who)
       (unless (claude-program)
-        (show-notice app "CLAUDE CODE IS NOT INSTALLED" '() (claude-setup-lines) *notice-color*)
+        (show-claude-setup app)
         (error "Claude Code is not installed"))
       (unless (app-control app)
         (start-control app)

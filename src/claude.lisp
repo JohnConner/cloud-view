@@ -26,6 +26,9 @@ sentences, unless they ask for more. Say what you found or did, and what you cou
   (process nil)    ; while it works on a request
   (stopped nil))   ; true if the user has stopped that
 
+(define-condition not-signed-in (error) ()
+  (:report "Claude Code is not signed in"))
+
 (defun claude-program ()
   "The program to run, or NIL if there is none."
   (or (uiop:getenvp "CLOUD_VIEW_CLAUDE")
@@ -34,12 +37,37 @@ sentences, unless they ask for more. Say what you found or did, and what you cou
       (let ((file (uiop:subpathname (user-homedir-pathname) ".local/bin/claude")))
         (and (probe-file file) (uiop:native-namestring file)))))
 
-(defun claude-setup-lines ()
-  "How to get Claude Code, for a popup."
-  (append (paragraphs
-           "Open-ended requests are answered by Claude Code, a program that the viewer runs on this computer. It is not here yet."
-           "These commands install it for you alone and start it. Sign in when it asks, then leave it with /exit. After that, say Claude again.")
-          (list "" "curl -fsSL https://claude.ai/install.sh | bash" "claude")))
+(defun claude-setup-commands (program)
+  "What gets and signs in Claude Code, or only signs in PROGRAM."
+  (if program
+      (format nil "~A auth login~%" (shell-quote program))
+      (format nil "curl -fsSL https://claude.ai/install.sh | bash~%~A auth login~%"
+              "~/.local/bin/claude")))
+
+(defun show-claude-setup (app &optional copied)
+  (let* ((program (claude-program)) (commands (claude-setup-commands program)))
+    (show-notice
+     app (cond (copied "COPIED. Paste that into a terminal, then say Claude again")
+               (program "CLAUDE CODE IS NOT SIGNED IN")
+               (t "CLAUDE CODE IS NOT INSTALLED"))
+     '()
+     (append (if program
+                 (paragraphs
+                  "Claude Code is on this computer, but it needs a sign-in of its own, once. The one in Claude's desktop app doesn't count for other programs."
+                  "This command opens a page in your browser for that. The viewer doesn't run it.")
+                 (paragraphs
+                  "Open-ended requests are answered by Claude Code, a program that the viewer runs on this computer."
+                  "These commands install it for you alone and sign you in. The viewer doesn't run them."))
+             (list "")
+             (wrap-lines commands *popup-columns*))
+     *notice-color*)
+    (choose app "Set up Claude: "
+            (list (cons (if program "Copy the command" "Copy the commands")
+                        (lambda ()
+                          (copy-text commands)
+                          (show-claude-setup app t)))
+                  (cons "Close" (lambda () (say app "Nothing was run"))))
+            (if copied 1 0))))
 
 (defun viewer-program ()
   (uiop:native-namestring (asdf:system-relative-pathname "cloud-view" "cloud-view")))
@@ -99,6 +127,7 @@ sentences, unless they ask for more. Say what you found or did, and what you cou
            (let ((answer (string-trim '(#\Space #\Newline)
                                       (uiop:slurp-stream-string (uiop:process-info-output process)))))
              (unless (zerop (uiop:wait-process process))
+               (when (search "run /login" answer) (error 'not-signed-in))
                (error "Claude could not answer: ~A" (if (string= "" answer) "it said nothing"
                                                         answer)))
              (setf (claude-session claude) session)
@@ -128,10 +157,11 @@ sentences, unless they ask for more. Say what you found or did, and what you cou
   (bt:make-thread
    (lambda ()
      (let ((answer (handler-case (run-claude claude request)
+                     (not-signed-in () nil)
                      (error (condition) (princ-to-string condition)))))
        (run-in-viewer app (lambda ()
-                            (if (claude-stopped claude)
-                                (say app "Claude has stopped")
-                                (show-answer app request answer))
+                            (cond ((claude-stopped claude) (say app "Claude has stopped"))
+                                  (answer (show-answer app request answer))
+                                  (t (show-claude-setup app)))
                             (funcall then)))))
    :name "cloud-view Claude"))

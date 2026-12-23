@@ -43,7 +43,7 @@ Some features need more, and the rest works without it:
   with the usual `sudo` 1.9 and with `sudo-rs` 0.2, which newer versions of Ubuntu have.
 - Spoken commands (`C-c v`) need a microphone, and `whisper-cli` with a speech model. Ubuntu 26.04
   has the first as the package `whisper.cpp`. The viewer shows the commands that get both.
-- Speaking to Claude needs Claude Code, as `claude` in your `PATH`, signed in. Version 2.1.347 has
+- Speaking to Claude needs Claude Code, as `claude` in your `PATH` or `~/.local/bin`, signed in once with `claude auth login`. Version 2.1.347 has
   the options that the viewer uses. It counts towards your Claude plan.
 - Opening the `sbcl` cube needs the source of your version of SBCL.
 
