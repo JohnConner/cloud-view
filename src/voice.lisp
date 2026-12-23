@@ -1,9 +1,9 @@
 (in-package :ast-graph)
 
 ;;; Commands that are spoken. While this is on, a thread listens to the microphone through SDL.
-;;; When someone has said something, Whisper writes it down, in a program of its own on this
-;;; computer, see whisper.lisp, and phrases.lisp says what it means. The commands are those of
-;;; control.lisp, so what they can't do can't be said either.
+;;; When someone has said something, Parakeet or else Whisper writes it down, in a program of its
+;;; own on this computer, see parakeet.lisp and whisper.lisp. phrases.lisp says what it means. The
+;;; commands are those of control.lisp, so what they can't do can't be said either.
 ;;;
 ;;; Two words choose who is spoken to, as often as one likes. After "view command" the phrases
 ;;; count, and after "Claude" all that is said goes to Claude, see claude.lisp. Before either of
@@ -41,7 +41,10 @@
   (cut-off 0)      ; when it was last too loud for the microphone
   (cut-off-here 0) ; when it was last too loud because of VOLUME
   (heard nil)      ; the last thing that was understood or not, as text
-  (hint *hint-start*) ; words that may come up
+  (parakeet nil)   ; the PARAKEET that writes down what is said, or NIL if Whisper does it
+  (hint *hint-start*) ; words that may come up, for Whisper
+  (words *command-words*) ; the same for Parakeet
+  (words-of nil)   ; the project that WORDS are for
   (spare nil)      ; the SCRIBE that waits for the next sound
   (trial nil)      ; the SCRIBE that writes down what may be all that was said
   (choices nil))   ; (MINIBUFFER . FUNCTIONS) while it waits for a number
@@ -306,13 +309,28 @@ one."
   "The installed project that sounds like NAME, or NAME itself."
   (or (find (spoken-form name) (system-names app) :key #'spoken-form :test #'string=) name))
 
+(defun heard-as-lisp (name)
+  "NAME with .lisp at its end if it was heard as list, or NIL."
+  (multiple-value-bind (fixed found)
+      (ppcre:regex-replace "(?i)(?:\\.| dot | )list$" (squeeze name) ".lisp")
+    (and found fixed)))
+
+(defun things-heard (app name)
+  "The nodes that the spoken NAME may mean, and as the second value whether that is sure."
+  (let ((visit (visit-on-screen app)) (names (remove nil (list name (heard-as-lisp name)))))
+    (flet ((try (function)
+             (loop for name in names thereis (funcall function name))))
+      (let ((sure (try (lambda (name) (handler-case (things-named app name) (error () '()))))))
+        (if sure
+            (values sure t)
+            (values (try (lambda (name) (similar-names visit name))) nil))))))
+
 (defun obey-command (app voice command argument)
   (if (or (string= "" argument) (not (member command *commands-with-names* :test #'string=)))
       (carry-out-spoken app command (if (string= "open" command)
                                         (spoken-project app argument)
                                         argument))
-      (let* ((sure (handler-case (things-named app argument) (error () '())))
-             (nodes (or sure (similar-names (visit-on-screen app) argument))))
+      (multiple-value-bind (nodes sure) (things-heard app argument)
         (flet ((use (node) (carry-out-spoken app command node)))
           (cond ((null nodes) (error "There is nothing called ~A here" argument))
                 ;; What only sounds alike is worth a question, also if it is the only one.
@@ -352,12 +370,28 @@ one."
   "What the listening thread wants from the event loop now and then."
   (run-in-viewer app (lambda ()
                        (leave-claude-in-time app voice)
-                       (setf (voice-hint voice) (speech-hint app)))))
+                       (if (voice-parakeet voice)
+                           (note-words app voice)
+                           (setf (voice-hint voice) (speech-hint app))))))
+
+(defun note-words (app voice)
+  "Find the words for Parakeet once for each project that is opened, or read again."
+  (let* ((visit (current-visit app)) (project (and visit (visit-project visit))))
+    (unless (eq project (voice-words-of voice))
+      (setf (voice-words voice) (words-for-speech visit)
+            (voice-words-of voice) project))))
 
 (defun listen-to-microphone (app voice model)
   "Hear and obey until VOICE is stopped. This runs in a thread of its own."
   (take-microphone)
+  (when (parakeet-there-p) (setf (voice-parakeet voice) (start-parakeet)))
   (every-second app voice)
+  (unwind-protect (listen-until-stopped app voice model)
+    (forget-trial voice)
+    (when (voice-spare voice) (dismiss (shiftf (voice-spare voice) nil)))
+    (when (voice-parakeet voice) (end-parakeet (voice-parakeet voice)))))
+
+(defun listen-until-stopped (app voice model)
   (let* ((name (voice-microphone voice)) (device (open-chosen-microphone app name))
          (ear (make-ear)))
     (setf (voice-last-sound voice) (get-universal-time))
@@ -379,11 +413,28 @@ one."
                       (cond (frame
                              (measure-sound voice ear frame)
                              (take-frame app voice model ear frame))
-                            (t (keep-spare voice model ear)
+                            (t (keep-ready app voice model ear)
                                (sleep 0.02))))))
-      (forget-trial voice)
-      (when (voice-spare voice) (dismiss (shiftf (voice-spare voice) nil)))
       (when device (close-microphone device)))))
+
+(defun keep-ready (app voice model ear)
+  "See that Parakeet, or a Whisper, can take the next sound."
+  (when (voice-parakeet voice) (replace-parakeet app voice model))
+  (cond ((null (voice-parakeet voice)) (keep-spare voice model ear))
+        ((and (null (voice-trial voice)) (zerop (ear-loud ear)))
+         (tell-parakeet (voice-parakeet voice) (voice-words voice)))))
+
+(defun replace-parakeet (app voice model)
+  "If Parakeet doesn't work any more, go on with Whisper, or give up if that isn't there. What
+Parakeet was at is given to Whisper."
+  (let ((problem (parakeet-trouble (voice-parakeet voice))) (trial (voice-trial voice)))
+    (when problem
+      (end-parakeet (shiftf (voice-parakeet voice) nil))
+      (unless (whisper-there-p) (error "~A" problem))
+      (run-in-viewer app (lambda () (say app "Whisper listens from now on. ~A" problem)))
+      (when (and trial (scribe-parakeet trial) (null (scribe-text trial)))
+        (setf (voice-trial voice) nil)
+        (begin-trial voice model (scribe-samples trial))))))
 
 (defun keep-spare (voice model ear)
   "Have a Whisper wait for the next sound, with the hint for what is on screen now."
@@ -400,6 +451,9 @@ one."
 
 (defun begin-trial (voice model samples)
   "Have SAMPLES written down, in a thread."
+  (when (voice-parakeet voice)
+    (return-from begin-trial
+      (setf (voice-trial voice) (ask-parakeet (voice-parakeet voice) samples))))
   (let ((spare (shiftf (voice-spare voice) nil)))
     (unless (and spare (scribe-ready-p spare) (scribe-takes-p spare samples))
       (when spare (dismiss spare))
@@ -453,9 +507,14 @@ if that may still change."
 
 (defun finish-trial (app voice)
   "Wait for the text of what was said, and do it."
+  (setf (voice-state voice) :thinking)
+  (loop until (or (voice-stop voice)
+                  (and (scribe-done (voice-trial voice))
+                       ;; What has failed with Parakeet is tried once more.
+                       (not (and (voice-parakeet voice) (scribe-problem (voice-trial voice))))))
+        do (sleep 0.01)
+           (when (voice-parakeet voice) (replace-parakeet app voice (speech-model))))
   (let ((trial (voice-trial voice)))
-    (setf (voice-state voice) :thinking)
-    (loop until (or (scribe-done trial) (voice-stop voice)) do (sleep 0.01))
     (unless (voice-stop voice)
       (let ((text (scribe-text trial)))
         (when (scribe-problem trial) (error "~A" (scribe-problem trial)))
@@ -511,7 +570,16 @@ if that may still change."
 (defun save-voice-settings (&rest changes)
   (write-data-file (voice-settings-file) (append changes (voice-settings))))
 
-(defun voice-ready-p () (and (program-found-p (speech-program)) (speech-model)))
+(defun whisper-there-p () (and (program-found-p (speech-program)) (speech-model) t))
+
+(defun voice-ready-p () (or (parakeet-there-p) (whisper-there-p)))
+
+(defun describe-writer (voice)
+  "Which program writes down what is said to VOICE, or would if VOICE is NIL."
+  (cond ((if voice (voice-parakeet voice) (parakeet-there-p))
+         "Parakeet writes down what you say, on this computer.")
+        ((or voice (whisper-there-p)) "Whisper writes down what you say, on this computer.")
+        (t "There is no program that writes down what you say. C-c v tells how to get one.")))
 
 (defun listens-from-start-p ()
   (and (voice-ready-p)
@@ -535,32 +603,71 @@ if that may still change."
 (defparameter *speech-source*
   "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin")
 
+(defparameter *parakeet-library-source*
+  "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/")
+(defparameter *parakeet-library-file* "transcribe-native-0.6.0-linux-x86_64-cpu-vulkan.tar.gz")
+(defparameter *parakeet-library-sum*
+  "6c5825c73f98f7413c66450fabb31e9c3213434f9491356aa78e09ea8964da6d")
+
+(defparameter *parakeet-model-source*
+  "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/main/")
+(defparameter *parakeet-model-file* "parakeet-tdt-0.6b-v2-Q8_0.gguf")
+(defparameter *parakeet-model-sum*
+  "f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa")
+
+(defun parakeet-runs-here-p ()
+  "True if there is a library for this computer among those of *PARAKEET-LIBRARY-SOURCE*."
+  (and (uiop:os-unix-p) (string= "Linux" (software-type)) (string= "X86-64" (machine-type))))
+
+(defun parakeet-setup-commands ()
+  "Commands that get Parakeet. What doesn't have the right checksum gets no name that counts."
+  (format nil "mkdir -p ~A~%cd ~:*~A~%~
+               curl -L -o library.part ~A~A~%~
+               echo '~A  library.part' | sha256sum -c && tar -xzf library.part && rm library.part~%~
+               curl -L -o model.part ~A~A~%~
+               echo '~A  model.part' | sha256sum -c && mv model.part ~A~%~
+               curl -L -o parakeet-LICENSE ~A~A~%curl -L -o parakeet-NOTICE ~A~A~%"
+          (shell-quote (uiop:native-namestring (speech-directory)))
+          *parakeet-library-source* *parakeet-library-file* *parakeet-library-sum*
+          *parakeet-model-source* *parakeet-model-file* *parakeet-model-sum* *parakeet-model-file*
+          *parakeet-model-source* "LICENSE" *parakeet-model-source* "NOTICE"))
+
 (defun voice-setup-commands ()
+  "Commands that get Whisper, without what is there."
   (let ((directory (shell-quote (uiop:native-namestring (speech-directory)))))
     (format nil "~:[sudo apt install whisper.cpp~%~;~]~:[mkdir -p ~A~%curl -L -o ~:*~A~A ~A~%~;~]"
             (program-found-p (speech-program)) (speech-model) directory "ggml-base.en.bin"
             *speech-source*)))
 
 (defun show-voice-setup (app &optional copied)
-  (let ((commands (voice-setup-commands)))
-    (show-notice
-     app (if copied
-             "COPIED. Paste them into a terminal, then press C-c v again"
-             "WHAT SPOKEN COMMANDS NEED")
-     '()
-     (append (paragraphs
-              "Whisper writes down what you say, on this computer. The sound goes nowhere else."
-              "Ubuntu 26.04 has the package whisper.cpp. The file is its model for English, 142 MB."
-              "The viewer doesn't run these commands. Paste them into a terminal.")
-             (list "")
-             (wrap-lines commands *popup-columns*))
-     *notice-color*)
-    (choose app "Set up spoken commands: "
-            (list (cons "Copy the commands" (lambda ()
-                                              (copy-text commands)
-                                              (show-voice-setup app t)))
-                  (cons "Close" (lambda () (say app "Nothing was run"))))
-            (if copied 1 0))))
+  "Show how to get a program that writes down speech. COPIED is what was copied, if anything."
+  (let ((parakeet (and (parakeet-runs-here-p) (parakeet-setup-commands)))
+        (whisper (voice-setup-commands)))
+    (flet ((copy (name commands)
+             (cons (format nil "Copy the commands for ~A" name)
+                   (lambda ()
+                     (copy-text commands)
+                     (show-voice-setup app name)))))
+      (show-notice
+       app (if copied
+               (format nil "COPIED FOR ~:@(~A~). Paste them into a terminal, then press C-c v again"
+                       copied)
+               "WHAT SPOKEN COMMANDS NEED")
+       '()
+       (append (paragraphs
+                "Parakeet or Whisper writes down what you say, on this computer. The sound goes nowhere else."
+                "The viewer doesn't run these commands. Paste them into a terminal.")
+               (when parakeet
+                 (append (list "" "PARAKEET answers faster and knows all names in the project. 750 MB, and 1.2 GB of memory." "")
+                         (wrap-lines parakeet *popup-columns*)))
+               (list "" "WHISPER is smaller. 142 MB, and the package whisper.cpp, which Ubuntu 26.04 has." "")
+               (wrap-lines whisper *popup-columns*))
+       *notice-color*)
+      (choose app "Set up spoken commands: "
+              (append (when parakeet (list (copy "Parakeet" parakeet)))
+                      (list (copy "Whisper" whisper)
+                            (cons "Close" (lambda () (say app "Nothing was run")))))
+              (cond ((null copied) 0) (parakeet 2) (t 1))))))
 
 (setf *command-group* "The view and everything else")
 

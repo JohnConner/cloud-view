@@ -846,20 +846,52 @@ account of its own.
 
 ### Setting up speech
 
-This needs the program `whisper-cli` and one of its models. If they are missing,
-`C-c v` shows the commands that get them, and copies them if you like. The models go into `speech/`
-in the viewer's data directory. The largest one there whose name is like `ggml-*.bin` is used, so you
-can try a larger one, which hears better and takes longer. `CLOUD_VIEW_SPEECH` in the environment
-names another program in place of `whisper-cli`.
+One of two programs writes down what you say. If both are missing, `C-c v` shows the commands that get
+them, and copies those for one of them if you like. The viewer doesn't run them. Both put their files into
+`speech/` in the viewer's data directory, and `C-c i` shows which one is in use.
+
+- **Parakeet** is used if it is there. It needs a directory with the library
+  [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), version 0.6, and a model whose name
+  is like `parakeet-*.gguf`, together 800 MB. The commands get them for Linux on x86-64, and check that
+  the files are the right ones. It takes about 1.2 GB of memory while the viewer listens.
+- **Whisper** is smaller. It needs the program `whisper-cli` and one of its models. The largest one whose
+  name is like `ggml-*.bin` is used, so you can try a larger one, which hears better and takes longer. If
+  Parakeet stops working, Whisper goes on if it is there, and a message says so.
+
+`CLOUD_VIEW_SPEECH` in the environment names another program in place of `whisper-cli`, which is then
+used even if Parakeet is there. To go from Whisper to Parakeet, take the commands from
+[here](#commands-for-parakeet), or remove the model from `speech/` and press `C-c v`.
+
+**What it expects to hear.** Parakeet gets the words of the commands, and the names of all packages, files
+and definitions in the project, up to 3000. The viewer takes them from the source once, when you open the
+project. A name that is like a command but for its ending, such as `zoomed-in`, is left out, so that the
+command wins. Whisper has only room for some names that are on screen.
 
 For Claude, the viewer needs Claude Code. It takes `claude` from your `PATH` or from where its
 installer puts it. It has to be signed in once, also if you are signed in to Claude's desktop app,
 which keeps its sign-in to itself. If something is missing, saying "Claude" shows the command for it, and copies it if you like. `CLOUD_VIEW_CLAUDE` names another program for that.
 
 **What happens to the sound.** The viewer listens for a noise that is clearly louder than the
-background, up to the next pause, and hands that to Whisper, which writes down the words. The sound is sent
+background, up to the next pause, and hands that to the program, which writes down the words. The sound is sent
 nowhere and is never in a file.
 
-**How long it takes.** A Whisper that has read its model already waits for the next sound, which takes
+**How long it takes.** The program has read its model already when it waits for the next sound, which takes
 memory but no time of the processor. It begins to write as soon as you are quiet, before the pause is
-over, and begins again if you go on. The larger the model, the longer it takes.
+over, and begins again if you go on. On the computer that this was made on, Parakeet takes a quarter of a
+second for a command, and a command is done 0.65 s after its last word. With Whisper that is 1.2 s.
+
+#### Commands for Parakeet
+
+The viewer shows these with the right directory for you. Here it is in `$speech`:
+
+```sh
+speech="${XDG_DATA_HOME:-$HOME/.local/share}/cloud-view/speech"
+mkdir -p "$speech"
+cd "$speech"
+curl -L -o library.part https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe-native-0.6.0-linux-x86_64-cpu-vulkan.tar.gz
+echo '6c5825c73f98f7413c66450fabb31e9c3213434f9491356aa78e09ea8964da6d  library.part' | sha256sum -c && tar -xzf library.part && rm library.part
+curl -L -o model.part https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/main/parakeet-tdt-0.6b-v2-Q8_0.gguf
+echo 'f0d0e99cebb6d3b83f1f7069b82b5d3c2e39a54545b0da039cb4bafd9c4e5caa  model.part' | sha256sum -c && mv model.part parakeet-tdt-0.6b-v2-Q8_0.gguf
+curl -L -o parakeet-LICENSE https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/main/LICENSE
+curl -L -o parakeet-NOTICE https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/main/NOTICE
+```

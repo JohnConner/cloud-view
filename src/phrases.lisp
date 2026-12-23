@@ -105,6 +105,23 @@
        (list (phrase "(?:show|hide)(?: me)? " *article* "(?:code|source)(?: code)?") "code" ""))))
   "What can be said, in the order to try it.")
 
+(defparameter *command-words*
+  '("view command" "Claude" "over" "cancel" "stop listening" "pan left" "pan right" "pan up"
+    "pan down" "move to the" "scroll the view" "rotate clockwise" "rotate counterclockwise"
+    "rotate anti clockwise" "turn it" "spin" "degrees" "percent" "zoom" "zoom in" "zoom in on"
+    "zoom out" "zoom back out" "zoom onto" "zoom into" "larger" "smaller" "bigger" "closer"
+    "focus on this" "the selection" "edit" "edit file" "edit that in Emacs" "open up" "open project"
+    "open system" "open library" "get me a" "give me" "show me" "make" "memory and CPU profile"
+    "profile" "profiling" "run the tests" "start the test suite" "test packages" "test coverage"
+    "stop" "end the run" "switch to CPU time" "memory use" "show unused code" "hide unused code"
+    "select" "find" "go to" "where is" "enter" "go into" "look inside" "look into" "go back" "go out"
+    "go forward" "top level" "refresh" "reload" "read it again" "fit" "center" "recenter"
+    "reset the window" "fit the picture" "less detail" "more detail" "package level" "file level"
+    "definition level" "form level" "files" "definitions" "forms" "packages" "classes" "conditions"
+    "impact" "everything" "show the source" "function" "macro" "class" "method" "variable"
+    "parameter" "lisp")
+  "What Parakeet should expect to hear besides names. It has each word of *PHRASES*.")
+
 (defun understand (text)
   "What to do for the spoken TEXT: a name of a command and an argument, or NIL."
   (let ((text (plain-words text)))

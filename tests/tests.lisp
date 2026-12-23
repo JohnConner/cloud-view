@@ -3042,6 +3042,234 @@ to another shell."
     (is (= 48 (length bytes)))
     (is (equalp #(1 0 254 255) (subseq bytes 44)))))
 
+;;; Parakeet
+
+(test words-that-parakeet-should-know
+  (loop for (name said) in '(("*path-reset*" "path reset") ("main.lisp" "main") ("+most+" "most")
+                             ("(setf size)" "setf size") ("a/b-c%" "a b c") ("small.asd" "small"))
+        do (is (string= said (ast-graph::said-name name))))
+  (loop for word in '("zoomed" "zooming" "zooms" "panned" "profiles" "rows" "red")
+        for stem in '("zoom" "zoom" "zoom" "pan" "profil" "row" "red")
+        do (is (string= stem (ast-graph::word-stem word))))
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((file (uiop:subpathname directory "small.lisp")))
+       (with-open-file (out file :direction :output :if-exists :supersede)
+         (format out "~{(defun ~A ())~%~}" '("zoomed-in" "selected" "*path-reset*" "zoomed-rows"
+                                             "path-reset")))
+       (let* ((app (app-at (load-project (uiop:native-namestring file))))
+              (visit (first (app-visits app)))
+              (words (ast-graph::words-for-speech visit)))
+         ;; A command wins over a name that is the same but for its ending.
+         (is (eql 0 (search ast-graph::*command-words* words :test #'equal)))
+         (is (= 1 (count "path reset" words :test #'equal)))
+         (is (member "zoomed rows" words :test #'equal))
+         (is (member "small" words :test #'equal))
+         (dolist (name '("zoomed in" "selected")) (is (not (member name words :test #'equal))))
+         (let ((ast-graph::*most-names* 2))
+           (is (= 2 (- (length (ast-graph::words-for-speech visit))
+                       (length ast-graph::*command-words*)))))
+         ;; Once for each project that is opened, and not each second
+         (let ((voice (ast-graph::make-voice)))
+           (ast-graph::note-words app voice)
+           (let ((words (ast-graph::voice-words voice)))
+             (is (member "path reset" words :test #'equal))
+             (ast-graph::note-words app voice)
+             (is (eq words (ast-graph::voice-words voice)))
+             (push (first (app-visits (app-at (outer)))) (app-visits app))
+             (ast-graph::note-words app voice)
+             (is (member "broken syntax" (ast-graph::voice-words voice) :test #'equal)))))))))
+
+(test command-words-and-phrases-agree
+  (flet ((stems (texts expression)
+           (remove-duplicates
+            (loop for text in texts
+                  append (mapcar #'ast-graph::word-stem
+                                 (ppcre:all-matches-as-strings expression (string-downcase text))))
+            :test #'string=)))
+    (let ((phrases (stems (mapcar #'first ast-graph::*phrases*) "[a-z]{2,}"))
+          (words (stems ast-graph::*command-words* "[a-z]+")))
+      (is (null (set-difference phrases
+                                (append (stems '("by at an my of for counter") "[a-z]+") words)
+                                :test #'string=)))
+      ;; Those that don't come from there
+      (is (null (set-difference words
+                                (append (stems '("view command" "claude" "over" "cancel" "a" "lisp"
+                                                 "stop listening" "counterclockwise") "[a-z]+")
+                                        phrases)
+                                :test #'string=))))))
+
+(test files-heard-as-lists
+  (let* ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))
+    (dolist (name '("main.list" "main dot list" "main list" "file main.list"))
+      (setf (ast-graph::visit-selected (first (app-visits app))) nil)
+      (ast-graph::obey app voice (format nil "Zoom in on ~A." name))
+      (is (equal "main.lisp" (and (selected app) (node-label (selected app)))) "~A" name)))
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((file (uiop:subpathname directory "small.lisp")))
+       (with-open-file (out file :direction :output :if-exists :supersede)
+         (format out "(defun small-list ())"))
+       (let ((app (app-at (load-project (uiop:native-namestring file)))))
+         ;; What was heard comes first if there is such a thing.
+         (is (equal '("small-list")
+                    (mapcar #'node-label (ast-graph::things-heard app "small list")))))))))
+
+(defun call-with-parakeet (write-down function)
+  "Call FUNCTION with a Parakeet that is the real helper, except that the form WRITE-DOWN takes the
+place of the library. It sees SOUND, the bytes, and WORDS, how many it should know."
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((file (uiop:subpathname directory "helper.lisp")))
+       (with-open-file (out file :direction :output)
+         (with-standard-io-syntax
+           (format out "(load ~S)~%(in-package :cloud-view-parakeet)~%~{~A~%~}"
+                   (uiop:native-namestring (asdf:system-relative-pathname
+                                            "cloud-view" "src/parakeet-helper.lisp"))
+                   (list "(defvar *count* 0)"
+                         "(defun open-library (file) (declare (ignore file)))"
+                         "(defun open-model (file threads) (declare (ignore file threads)))"
+                         "(defun take-words (bytes) (setf *count* (count 10 bytes)) \"\")"
+                         (format nil "(defun write-down (sound) (let ((words *count*)) (declare (ignorable words sound)) ~A))"
+                                 write-down)
+                         "(main \"\" \"\" \"1\")"))))
+       (with-replaced (ast-graph::parakeet-command
+                       (lambda ()
+                         (list (ast-graph::lisp-program) "--script" (uiop:native-namestring file))))
+         (let ((parakeet (ast-graph::start-parakeet)))
+           (unwind-protect (funcall function parakeet)
+             (ast-graph::end-parakeet parakeet)
+             (bt:join-thread (ast-graph::parakeet-thread parakeet))
+             (is (not (uiop:process-alive-p (ast-graph::parakeet-process parakeet)))))))))))
+
+(defun finished (scribe)
+  (loop repeat 1000 until (ast-graph::scribe-done scribe) do (sleep 0.01))
+  (is-true (ast-graph::scribe-done scribe))
+  scribe)
+
+(defun samples (count &optional (value 1))
+  (make-array count :element-type '(signed-byte 16) :initial-element value))
+
+(test parakeet-writes-down-speech
+  (call-with-parakeet
+   "(progn (when (= 2000 (length sound)) (sleep 0.5))
+           (when (= 6 (length sound)) (error \"Odd ~A\" (code-char 252)))
+           (format nil \"~D words ~D bytes ~D ~D\" words (length sound) (aref sound 0) (aref sound 1)))"
+   (lambda (parakeet)
+     (flet ((ask (samples) (ast-graph::ask-parakeet parakeet samples)))
+       (is (string= "0 words 200 bytes 254 255"
+                    (ast-graph::scribe-text (finished (ask (samples 100 -2))))))
+       (ast-graph::tell-parakeet parakeet '("path reset" "zoom"))
+       (is (string= "2 words 200 bytes 1 0"
+                    (ast-graph::scribe-text (finished (ask (samples 100))))))
+       ;; What isn't wanted any more doesn't get mixed up with what comes later. The second one
+       ;; is never sent.
+       (let ((first (ask (samples 1000))))
+         (sleep 0.1)
+         (ast-graph::dismiss first)
+         (let ((second (ask (samples 200))) (third (ask (samples 300))))
+           (is (string= "2 words 600 bytes 1 0" (ast-graph::scribe-text (finished third))))
+           (is (null (ast-graph::scribe-done second)))))
+       (let ((dropped (ask (samples 1000))))
+         (sleep 0.1)
+         (let ((other (ask (samples 200))))
+           (ast-graph::dismiss other)
+           (finished dropped)
+           (sleep 0.1)
+           (is (null (ast-graph::scribe-done other)))))
+       (is (null (ast-graph::parakeet-trouble parakeet)))
+       (is (search (format nil "Odd ~A" (code-char 252))
+                   (ast-graph::scribe-problem (finished (ask (samples 3))))))
+       (is-true (ast-graph::parakeet-trouble parakeet))
+       (is-true (ast-graph::scribe-problem (finished (ask (samples 100)))))))))
+
+(test whisper-goes-on-when-parakeet-fails
+  (flet ((after (write-down there)
+           "What is taken for a sound, and what the viewer says or the error."
+           (let ((app (app-at (outer))) (taken nil))
+             (call-with-parakeet
+              write-down
+              (lambda (parakeet)
+                (call-with-stand-in
+                 "cat >/dev/null; echo Pan left."
+                 (lambda ()
+                   (with-replaced (ast-graph::speech-model (lambda () (and there #p"model")))
+                     (with-replaced (ast-graph::take-text (lambda (app voice text)
+                                                            (declare (ignore app voice))
+                                                            (setf taken text)))
+                       (let ((voice (ast-graph::make-voice :parakeet parakeet)))
+                         (handler-case
+                             (progn (ast-graph::begin-trial voice #p"model" (samples 100))
+                                    (ast-graph::finish-trial app voice)
+                                    (ast-graph::run-results app)
+                                    (list taken (app-message app)
+                                          (null (ast-graph::voice-parakeet voice))))
+                           (error (condition) (princ-to-string condition)))))))))))))
+    (is (equal '("Zoom." nil) (destructuring-bind (text message whisper) (after "\"Zoom.\"" t)
+                                (declare (ignore message))
+                                (list text whisper))))
+    ;; It ends in the middle, says nonsense, or takes too long.
+    (dolist (form '("(sb-ext:exit :code 1 :abort t)" "(error \"broken\")" "(sleep 60)"))
+      (let ((ast-graph::*parakeet-patience* 3))
+        (destructuring-bind (text message whisper) (after form t)
+          (is (string= "Pan left." text))
+          (is (search "Whisper listens from now on" message))
+          (is-true whisper))))
+    (is (search "Parakeet has ended" (after "(sb-ext:exit :code 1 :abort t)" nil)))))
+
+(test parakeet-is-chosen-if-it-is-there
+  (call-with-project-copy
+   (lambda (directory)
+     (with-replaced (ast-graph::speech-directory (lambda () directory))
+       (flet ((touch (name)
+                (let ((file (uiop:subpathname directory name)))
+                  (ensure-directories-exist file)
+                  (with-open-file (out file :direction :output) (write-line "" out)))))
+         (is (null (ast-graph::parakeet-there-p)))
+         (touch "some-version/libtranscribe.so")
+         (is (null (ast-graph::parakeet-there-p)))
+         (touch "parakeet-small.gguf")
+         (is-true (ast-graph::parakeet-there-p))
+         (is-true (ast-graph::voice-ready-p))
+         (is (null (ast-graph::speech-model)) "That is no model for Whisper")
+         (is (search "Parakeet" (ast-graph::describe-writer nil)))
+         (is (search "Whisper" (ast-graph::describe-writer (ast-graph::make-voice))))))))
+  ;; The real helper says what is wrong, and doesn't crash.
+  (with-replaced (ast-graph::parakeet-command
+                  (lambda ()
+                    (list (ast-graph::lisp-program) "--script"
+                          (uiop:native-namestring (asdf:system-relative-pathname
+                                                   "cloud-view" "src/parakeet-helper.lisp"))
+                          (nowhere "libtranscribe.so") (nowhere "model") "1")))
+    (let ((parakeet (ast-graph::start-parakeet)))
+      (is (search "could not be loaded"
+                  (ast-graph::scribe-problem
+                   (finished (ast-graph::ask-parakeet parakeet (samples 100)))))))))
+
+(test how-to-get-parakeet
+  (let ((ast-graph::*data-directory* (uiop:ensure-directory-pathname (nowhere "it's; here"))))
+    (let ((commands (ast-graph::parakeet-setup-commands)))
+      (is (search "it'\\''s; here/speech/'" commands))
+      (is (= 2 (length (ppcre:all-matches-as-strings "[0-9a-f]{64}  \\w+\\.part' \\| sha256sum -c &&"
+                                                     commands))))
+      ;; The shell can read them. This doesn't run them.
+      (is (zerop (nth-value 2 (uiop:run-program (list "sh" "-n" "-c" commands)
+                                                :ignore-error-status t))))))
+  (let ((app (app-at (outer))) (copied nil))
+    (with-replaced (ast-graph::copy-text (lambda (text) (setf copied text)))
+      (with-replaced (ast-graph::parakeet-runs-here-p (constantly t))
+        (ast-graph::show-voice-setup app)
+        (is (null copied))
+        (press app "RET")
+        (is (search "parakeet-tdt" copied))
+        (is (search "COPIED FOR PARAKEET" (ast-graph::popup-title (ast-graph::app-popup app))))
+        (press app "RET")
+        (is (search "Nothing was run" (app-message app))))
+      (with-replaced (ast-graph::parakeet-runs-here-p (constantly nil))
+        (ast-graph::show-voice-setup app)
+        (is (not (says-p "PARAKEET" (ast-graph::popup-lines (ast-graph::app-popup app)))))
+        (press app "C-g")))))
+
 (test zoom-like-the-wheel
   (dolist (x '(-1000 300))
     (flet ((after (function)

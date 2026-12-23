@@ -1,7 +1,7 @@
 (in-package :ast-graph)
 
 ;;; The panel that chooses the microphone and the input volume. It shows how loud it is while
-;;; one speaks, and what Whisper has understood, so that one can see at once whether a choice
+;;; one speaks, and what Parakeet or Whisper has understood, so that one can see at once whether a choice
 ;;; works. Nothing that is said while it is open does anything. The volume counts in the viewer
 ;;; only: other programs that use the microphone don't notice it.
 
@@ -90,10 +90,10 @@
          (chosen (chosen-microphone app)) (volume (chosen-volume app))
          (color (popup-color panel))
          (width (min 640 (- (app-width app) 8)))
-         (rows (max 1 (min (length names) (floor (- (app-height app) 300) *line-height*))))
+         (rows (max 1 (min (length names) (floor (- (app-height app) 324) *line-height*))))
          (first (max 0 (min (- (or (position chosen names :test #'equal) 0) (floor rows 2))
                             (- (length names) rows))))
-         (height (+ 190 (* rows *line-height*)))
+         (height (+ 214 (* rows *line-height*)))
          (x (max 4 (floor (- (app-width app) width) 2))) (y (+ *bar-height* 40)) (top (+ y 6))
          (left (+ x 90)) (long (- width 170)))
     (setf (popup-box panel) (list x y width height))
@@ -150,6 +150,9 @@
                                                   (and voice (voice-heard voice)))
                                      (- width 20))
                  (+ x 10) top *dim-text*)
+      (incf top (+ 4 *line-height*))
+      (draw-text font (clip-to-width font (describe-writer voice) (- width 20)) (+ x 10) top
+                 *dim-text*)
       (incf top (+ 4 *line-height*))
       (draw-text font "Up and down choose, - and + set the volume, RET closes."
                  (+ x 10) top *dim-text*))))

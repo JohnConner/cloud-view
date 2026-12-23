@@ -59,6 +59,8 @@
                (:file "phrases")
                (:file "claude")
                (:file "whisper")
+               (:static-file "parakeet-helper.lisp")
+               (:file "parakeet")
                (:file "voice")
                (:file "microphone")
                (:file "icon")

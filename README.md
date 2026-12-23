@@ -41,8 +41,10 @@ Some features need more, and the rest works without it:
 - The help page (`C-h r`) needs `xdg-open` and a web browser.
 - Running code under another account (`C-c u`) needs `sudo` and the package `acl`. It was tried
   with the usual `sudo` 1.9 and with `sudo-rs` 0.2, which newer versions of Ubuntu have.
-- Spoken commands (`C-c v`) need a microphone, and `whisper-cli` with a speech model. Ubuntu 26.04
-  has the first as the package `whisper.cpp`. The viewer shows the commands that get both.
+- Spoken commands (`C-c v`) need a microphone and a program that writes down speech. That is Parakeet
+  with the library transcribe.cpp 0.6 (on Linux with x86-64, 800 MB), or `whisper-cli` with a model
+  (150 MB), which Ubuntu 26.04 has as the package `whisper.cpp`. The viewer shows the commands that get
+  either.
 - Speaking to Claude needs Claude Code, as `claude` in your `PATH` or `~/.local/bin`, signed in once with `claude auth login`. Version 2.1.347 has
   the options that the viewer uses. It counts towards your Claude plan.
 - Opening the `sbcl` cube needs the source of your version of SBCL.
@@ -273,7 +275,8 @@ to, and you can switch between them as often as you like:
 
 A short pause ends what you say, and **"over"** as the last word ends it at once.
 
-Whisper writes down what you say, on your own computer. What you say to Claude is sent to Claude as
+Parakeet, or Whisper if that isn't there, writes down what you say, on your own computer. Parakeet is
+faster, and knows all names in the project. What you say to Claude is sent to Claude as
 text, and so is what it looks at in the viewer. Before either word, nothing that is said does
 anything. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
 chooses the microphone and sets the input volume, with a meter that shows whether you are heard. The
@@ -498,7 +501,7 @@ set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSE
 | SBCL and its source | the running SBCL, see [above](#the-source-of-sbcl) |
 | Quicklisp | `ql:*quicklisp-home*` |
 | The viewer itself | ASDF, or the script's own place |
-| Bookmarks, saved timings, layouts, the search list, projects that may run as you, the speech model, whether to listen, the microphone and its volume | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
+| Bookmarks, saved timings, layouts, the search list, projects that may run as you, the speech models, whether to listen, the microphone and its volume | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
 | The entry among your applications, after `--install` | `(uiop:xdg-data-home "applications/")` |
 | Compiled files, the sockets for Emacs and for programs that drive the viewer | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
 | Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
@@ -585,7 +588,9 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/control.lisp` lets other programs see and drive the viewer, and `src/control-client.lisp` is
   what `--tell` runs
 - `src/microphone.lisp` is the panel that chooses the microphone and the input volume
-- `src/whisper.lisp` keeps Whisper ready and has it write down what was said
+- `src/parakeet.lisp` has Parakeet write down what was said and tells it the names in the project, and
+  `src/parakeet-helper.lisp` is the part that runs in a Lisp of its own with the library
+- `src/whisper.lisp` does the same with Whisper, if Parakeet isn't there
 - `src/voice.lisp` listens and finds out where it ends and who is spoken to, and `src/phrases.lisp` knows
   what that means
 - `src/claude.lisp` runs Claude Code for a spoken request. `src/mcp-server.lisp`, with
@@ -618,5 +623,8 @@ It grew out of a viewer for the syntax tree of a single file, made with Google G
 which is the first commit in the history.
 
 The labels use the DejaVu Sans Mono font, under [its own license](assets/DejaVu-LICENSE.txt).
+Nothing for speech comes with the viewer. If you get it, [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp)
+is under the MIT license, and the model [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+by NVIDIA under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted by handy-computer.
 The pictures show the open-source libraries Hunchentoot, flexi-streams, CL-PPCRE, Serapeum
 and Eclector, and Cloud View itself.

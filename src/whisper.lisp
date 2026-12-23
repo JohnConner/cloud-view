@@ -3,7 +3,7 @@
 ;;; Whisper, which writes down what was said. It is a program of its own on this computer. It
 ;;; takes about as long to read its model as one takes to say a command, so there is always one
 ;;; that has done that and waits for a sound on its standard input. It writes one text and ends.
-;;; The sound is never in a file.
+;;; The sound is never in a file. Parakeet does the same if it is there, see parakeet.lisp.
 
 (defparameter *sample-rate* 16000 "What Whisper needs, in samples a second.")
 
@@ -13,6 +13,8 @@
 (defstruct scribe
   process hint
   seconds          ; how much sound it can take
+  (parakeet nil)   ; the PARAKEET that does it instead of a PROCESS
+  (samples nil)    ; the sound that Parakeet got, in case that it fails
   (given nil)      ; true once it has a sound
   (text nil)       ; what was said, once it is DONE
   (problem nil)    ; or why there is no text
@@ -69,10 +71,12 @@
                  :test #'equal)))
      (and cores (length cores)))))
 
+(defun speech-threads () (format nil "~D" (max 1 (min 8 (or (processor-cores) 4)))))
+
 (defun speech-command (program model hint short)
   "What writes down a sound from the standard input. SHORT is true if it is not long."
   (append (list program "-m" (uiop:native-namestring model) "-l" "en" "-nt" "-np"
-                "--prompt" hint "-t" (format nil "~D" (max 1 (min 8 (or (processor-cores) 4)))))
+                "--prompt" hint "-t" (speech-threads))
           (when short (list "-ac" (format nil "~D" *short-context*)))
           ;; Without a name for a file, which isn't written, it says nothing with -f -.
           (list "-of" "out" "-f" "-")))
@@ -91,6 +95,8 @@
 
 (defun dismiss (scribe)
   "End SCRIBE, whatever it does."
+  (when (scribe-parakeet scribe)
+    (return-from dismiss (forget-asking (scribe-parakeet scribe) scribe)))
   (let ((process (scribe-process scribe)))
     (ignore-errors (uiop:terminate-process process :urgent t))
     ;; If it has a sound, a thread reads from it and does the rest.
