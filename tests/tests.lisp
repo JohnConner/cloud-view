@@ -2683,6 +2683,7 @@ to another shell."
     (means "Rotate counterclockwise forty-five degrees" "rotate" "counterclockwise 45")
     (means "rotate counter-clockwise a hundred and twenty degrees" "rotate" "counterclockwise 120")
     (means "Rotate 15° clockwise" "rotate" "clockwise 15")
+    (means "Zoom." "zoom")
     (means "Zoom in" "zoom-in")
     (means "Zoom out, please." "zoom-out")
     (means "Zoom in on path reset." "zoom-on" "path reset")
@@ -3010,29 +3011,163 @@ to another shell."
     (is (eq :true (json-value (json-value (third answers) "result") "isError")))
     (is-true (json-value (fourth answers) "error"))))
 
-(test speech-is-written-down
-  ;; A stand-in for Whisper that says what it was given
+(defun call-with-stand-in (script function)
+  "Call FUNCTION while SCRIPT is what runs in place of Whisper."
   (call-with-project-copy
    (lambda (directory)
-     ;; In a directory of its own, because a viewer that is open may be listening too
-     (with-replaced (ast-graph::socket-directory (lambda () (uiop:subpathname directory "said/")))
-       (let ((program (uiop:native-namestring (uiop:subpathname directory "stand-in")))
-             (before (uiop:getenv "CLOUD_VIEW_SPEECH")))
-         (with-open-file (out program :direction :output)
-           (format out "#!/bin/sh~%shift 3~%wc -c < \"$1\"~%echo \"$7\"~%"))
-         (sb-posix:chmod program #o700)
-         (unwind-protect
-              (progn
-                (setf (uiop:getenv "CLOUD_VIEW_SPEECH") program)
-                (is (string= "2044 $(id) `id`; id"
-                             (ast-graph::write-down
-                              (make-array 1000 :element-type '(signed-byte 16) :initial-element -5)
-                              #p"model" "$(id) `id`; id"))))
-           (if before
-               (setf (uiop:getenv "CLOUD_VIEW_SPEECH") before)
-               (sb-posix:unsetenv "CLOUD_VIEW_SPEECH")))
-         (is (null (uiop:directory-files (ast-graph::private-directory (ast-graph::socket-directory))
-                                         "said-*.wav"))))))))
+     (let ((program (uiop:native-namestring (uiop:subpathname directory "stand-in"))))
+       (with-open-file (out program :direction :output) (format out "#!/bin/sh~%~A~%" script))
+       (sb-posix:chmod program #o700)
+       (with-replaced (ast-graph::speech-program (lambda () program)) (funcall function))))))
+
+(test speech-is-written-down
+  (let ((samples (make-array 1000 :element-type '(signed-byte 16) :initial-element -5)))
+    (flet ((written (hint)
+             (ast-graph::write-down (ast-graph::start-scribe #p"model" hint) samples)))
+      ;; A stand-in for Whisper that says what it was given
+      (call-with-stand-in
+       "wc -c; echo \"$8\"; shift 10; echo \"$*\""
+       (lambda ()
+         (is (string= "2044 $HOME `id`; id -ac 768 -of out -f -" (written "$HOME `id`; id")))))
+      (call-with-stand-in "cat >/dev/null; echo broken >&2; exit 3"
+                          (lambda () (signals error (written ""))))
+      (call-with-stand-in "echo no model >&2; exit 3"
+                          (lambda () (signals error (written ""))))))
+  (is-false (member "-ac" (ast-graph::speech-command "p" #p"model" "" nil) :test #'string=))
+  (is (typep (ast-graph::processor-cores) '(or null (integer 1))))
+  (loop for (text words) in '(("(waves crashing)" "") ("[Sound of engine] Pan left." "Pan left.")
+                              (" you" "") ("Thank you." "") ("Who are you?" "Who are you?"))
+        do (is (string= words (ast-graph::without-noises text))))
+  (let ((bytes (ast-graph::sound-file #(1 -2))))
+    (is (= 48 (length bytes)))
+    (is (equalp #(1 0 254 255) (subseq bytes 44)))))
+
+(test zoom-like-the-wheel
+  (dolist (x '(-1000 300))
+    (flet ((after (function)
+             (let ((app (app-at (outer))))
+               (setf (ast-graph::app-mouse-x app) x (ast-graph::app-mouse-y app) 200)
+               (funcall function app)
+               (list (ast-graph::app-zoom-left app) (ast-graph::app-zoom-place app)))))
+      (let ((spoken (after (lambda (app)
+                             (ast-graph::obey app (ast-graph::make-voice :mode :commands)
+                                              "Zoom.")))))
+        (is (plusp (first spoken)))
+        (is (equalp spoken (after (lambda (app) (ast-graph::handle-wheel app 1)))))))))
+
+(test zooming-from-one-thing-to-the-next
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))
+    (labels ((size () (/ (ast-graph::app-magnification app) (ast-graph::app-distance app)))
+             (settle () (loop repeat 300 do (ast-graph::follow-camera app) minimize (size)))
+             (say-it (text) (ast-graph::obey app voice text))
+             (goes-to (name before)
+               (say-it (format nil "Zoom in on ~A." name))
+               (is (string= name (node-label (selected app))))
+               (is (< (* 0.98 before) (settle)) "It never becomes smaller on the way to ~A" name)
+               (is (< 0.98 (/ (size) before) 1.02))))
+      (settle)
+      (let ((start (size)))
+        ;; The first time it enlarges what is there.
+        (say-it "Zoom in on helper.")
+        (settle)
+        (is (< 4.5 (/ (size) start) 5.5)))
+      (goes-to "run" (size))
+      ;; Sizes that the user has made, larger and smaller
+      (dolist (words '("Zoom in." "Zoom in." "Zoom." "Zoom out." "Zoom out."))
+        (say-it words)
+        (settle))
+      (goes-to "helper" (size))
+      (say-it "Zoom in.")
+      (settle)
+      (goes-to "main.lisp" (size))
+      (goes-to "run" (size))
+      ;; Back at the whole, it enlarges again.
+      (say-it "Fit.")
+      (settle)
+      (let ((start (size)))
+        (say-it "Zoom in on helper.")
+        (settle)
+        (is (< 4.5 (/ (size) start) 5.5))))))
+
+(test the-closing-word
+  (flet ((closed (text rest ends)
+           (is (equal (list rest ends)
+                      (multiple-value-list (ast-graph::without-closing-word text)))
+               "~A" text)))
+    (closed "Pan left, over." "Pan left" t)
+    (closed "Zoom in on path reset. Over!" "Zoom in on path reset" t)
+    (closed "over" "" t)
+    (closed "Zoom in on handover." "Zoom in on handover." nil)
+    (closed "Hand over the list." "Hand over the list." nil)))
+
+(defun hear-aloud (app voice sounds &key (texts '()))
+  "Have the listener hear SOUNDS, lists of seconds and loudness, in real time with a stand-in
+that writes down TEXTS one after the other. Returns when each was taken, in frames."
+  (let ((ear (ast-graph::make-ear)) (taken '()) (count 0) (begun 0))
+    (with-replaced (ast-graph::take-text (lambda (app voice text)
+                                           (declare (ignore app voice))
+                                           (push (list text count) taken)))
+      (with-replaced (ast-graph::begin-trial
+                      (lambda (voice model samples)
+                        (declare (ignore model samples))
+                        (incf begun)
+                        (setf (ast-graph::voice-trial voice)
+                              (ast-graph::make-scribe :given t))))
+        (with-replaced (ast-graph::dismiss #'identity)
+          (loop for (seconds level) in sounds
+                do (dolist (frame (sound seconds level))
+                     (incf count)
+                     (let ((trial (ast-graph::voice-trial voice)))
+                       ;; It takes 20 frames, 0.6 s.
+                       (when trial
+                         (setf (ast-graph::scribe-seconds trial)
+                               (1+ (or (ast-graph::scribe-seconds trial) 0)))
+                         (when (= 20 (ast-graph::scribe-seconds trial))
+                           (setf (ast-graph::scribe-text trial) (pop texts)
+                                 (ast-graph::scribe-done trial) t))))
+                     (let ((trial (ast-graph::voice-trial voice)))
+                       (when (and trial (not (ast-graph::scribe-done trial))
+                                  (>= (ast-graph::ear-quiet ear)
+                                      (1- (ast-graph::ear-pause ear))))
+                         (setf (ast-graph::scribe-text trial) (pop texts)
+                               (ast-graph::scribe-done trial) t)))
+                     (ast-graph::take-frame app voice #p"model" ear frame)
+                     (ast-graph::run-results app)))
+          (values (reverse taken) begun))))))
+
+(test where-a-command-ends
+  (let ((app (app-at (outer))))
+    (flet ((hear (mode texts &rest sounds)
+             (multiple-value-list
+              (hear-aloud app (ast-graph::make-voice :mode mode) sounds :texts texts))))
+      ;; 1 s is 33 frames. A command ends with a pause of 22 of them.
+      (destructuring-bind (((text when)) begun)
+          (hear :commands '("Pan left.") '(1 60) '(1 5000) '(4 60))
+        (is (string= "Pan left." text))
+        (is (= 1 begun))
+        (is (<= 86 when 92)))
+      ;; What goes on after a short pause is written down once more, as a whole.
+      (destructuring-bind (((text when)) begun)
+          (hear :commands '("Zoom in on helper.") '(1 60) '(0.6 5000) '(0.4 60) '(0.6 5000) '(4 60))
+        (declare (ignore when))
+        (is (string= "Zoom in on helper." text))
+        (is (= 2 begun)))
+      ;; Claude waits longer, but not after the closing word.
+      (destructuring-bind (((text when)) begun)
+          (hear :claude '("What is this?") '(1 60) '(1 5000) '(4 60))
+        (declare (ignore text begun))
+        (is (<= 147 when 153)))
+      (destructuring-bind (((text when)) begun)
+          (hear :claude '("What is this, over.") '(1 60) '(1 5000) '(4 60))
+        (declare (ignore begun))
+        (is (string= "What is this, over." text))
+        (is (<= 90 when 98)))
+      ;; Before either word it depends on what it turns out to be.
+      (is (<= 90 (second (first (first (hear :waiting '("View command.") '(1 60) '(1 5000) '(4 60)))))
+              98))
+      (is (<= 147 (second (first (first (hear :waiting '("Claude, what") '(1 60) '(1 5000)
+                                              '(4 60)))))
+              153)))))
 
 (test running-only-the-tests
   (call-with-project-copy

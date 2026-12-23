@@ -725,7 +725,7 @@ driven. `cloud-view --tell help` lists all commands.
 | `pan left`, `right`, `up` or `down`, `[PERCENT]` | look further to that side, by a quarter of the window or as much as you say |
 | `rotate clockwise` or `counterclockwise`, `[DEGREES]` | turn the picture. `C-l` or `fit` makes it upright again |
 | `turn left`, `right`, `up` or `down`, `[DEGREES]` | turn the cloud in space, like dragging |
-| `zoom-in`, `zoom-out`, `zoom PERCENT`, `fit` | the size |
+| `zoom-in`, `zoom-out`, `zoom`, `zoom PERCENT`, `fit` | the size |
 | `level packages`, `files`, `definitions`, `forms`, `less` or `more` | the [level of detail](#levels-of-detail) |
 | `enter [NAME]`, `out`, `top` | go into a file or definition, and back out |
 | `around [NAME]`, `wider`, `narrower`, `path NAME` | what is around a definition, or the way to another |
@@ -768,6 +768,10 @@ Two words choose who you speak to. Say them alone, or go on in the same breath:
 
 You can switch as often as you like while the viewer runs.
 
+**Where it ends.** A pause of about 0.7 seconds ends a command. For Claude it is 2.5 seconds, so that
+you can think in between. Say "over" as the last word if you don't want to wait: "Claude, who calls
+this function, over." That ends it at once, and isn't part of what you said.
+
 ### View command
 
 What is not one of these phrases does nothing.
@@ -777,8 +781,9 @@ What is not one of these phrases does nothing.
 | "pan left", "pan up twenty percent" | look further to that side, by a quarter of the window or as much as you say |
 | "rotate clockwise", "rotate counterclockwise 45 degrees" | turn the picture |
 | "turn left", "turn up 30 degrees" | turn the cloud in space |
+| "zoom" | one step of the mouse wheel, around the mouse |
 | "zoom in", "zoom out", "fit" | the size. "Fit" also makes the picture upright again |
-| "zoom in on path reset", "zoom on this" | bring something, or the selection, to the middle, large |
+| "zoom in on path reset", "zoom on this" | bring something, or the selection, to the middle, large. If you have zoomed in already, the size stays as it is |
 | "select ...", "find ..." | select something |
 | "edit file main", "edit path reset", "edit this" | open it in Emacs |
 | "go into ...", "go out", "top level" | go into a file or definition, and back out |
@@ -852,6 +857,9 @@ installer puts it. It has to be signed in once, also if you are signed in to Cla
 which keeps its sign-in to itself. If something is missing, saying "Claude" shows the command for it, and copies it if you like. `CLOUD_VIEW_CLAUDE` names another program for that.
 
 **What happens to the sound.** The viewer listens for a noise that is clearly louder than the
-background, up to the next pause. That goes into a file in the private part of the viewer's cache
-directory, Whisper writes down the words, and the file is deleted. The sound is sent
-nowhere.
+background, up to the next pause, and hands that to Whisper, which writes down the words. The sound is sent
+nowhere and is never in a file.
+
+**How long it takes.** A Whisper that has read its model already waits for the next sound, which takes
+memory but no time of the processor. It begins to write as soon as you are quiet, before the pause is
+over, and begins again if you go on. The larger the model, the longer it takes.

@@ -271,6 +271,8 @@ to, and you can switch between them as often as you like:
 - **"Claude"**, and then anything: "Claude, what does this function do, and who calls it?" Claude Code
   looks at the viewer, drives it, and answers in a box.
 
+A short pause ends what you say, and **"over"** as the last word ends it at once.
+
 Whisper writes down what you say, on your own computer. What you say to Claude is sent to Claude as
 text, and so is what it looks at in the viewer. Before either word, nothing that is said does
 anything. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
@@ -583,7 +585,8 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/control.lisp` lets other programs see and drive the viewer, and `src/control-client.lisp` is
   what `--tell` runs
 - `src/microphone.lisp` is the panel that chooses the microphone and the input volume
-- `src/voice.lisp` listens and has Whisper write down what was said, and `src/phrases.lisp` knows
+- `src/whisper.lisp` keeps Whisper ready and has it write down what was said
+- `src/voice.lisp` listens and finds out where it ends and who is spoken to, and `src/phrases.lisp` knows
   what that means
 - `src/claude.lisp` runs Claude Code for a spoken request. `src/mcp-server.lisp`, with
   `src/json.lisp`, is the tool that it gets, and what `--mcp` runs

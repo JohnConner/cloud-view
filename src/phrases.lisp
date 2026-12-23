@@ -64,6 +64,7 @@
              :amount-first)
        (list (phrase "(?:rotate|turn|spin)(?: it)?(?: to the)? " side angle) "turn" :amount)
        (list (phrase "zoom out|smaller|zoom back out") "zoom-out" "")
+       (list (phrase "zoom") "zoom" "")
        (list (phrase "zoom in|larger|bigger|closer") "zoom-in" "")
        (list (phrase "(?:zoom|focus)(?: in)? (?:on|onto|to|into|at) (?:this|it|that|the selection)")
              "zoom-on" "")

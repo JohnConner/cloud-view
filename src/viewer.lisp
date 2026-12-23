@@ -124,11 +124,14 @@
           ((and (app-tracing app)
                 (box-at-p (tracing-box (app-tracing app)) (app-mouse-x app) (app-mouse-y app)))
            (scroll-calls (app-tracing app) (* -3 amount)))
-          (t
-           (setf (app-focus app) nil)
-           (if (< -1 (app-mouse-x app) (app-width app))
-               (zoom app (expt *zoom-step* precise) (app-mouse-x app) (app-mouse-y app))
-               (zoom app (expt *zoom-step* precise)))))))
+          (t (zoom-steps app precise)))))
+
+(defun zoom-steps (app steps)
+  "Zoom like so many steps of the wheel: around the mouse, or the middle if it is elsewhere."
+  (setf (app-focus app) nil)
+  (if (< -1 (app-mouse-x app) (app-width app))
+      (zoom app (expt *zoom-step* steps) (app-mouse-x app) (app-mouse-y app))
+      (zoom app (expt *zoom-step* steps))))
 
 (defun precise-amount (amount precise)
   "PRECISE if it goes with AMOUNT. Versions of SDL before 2.0.18 don't set it."

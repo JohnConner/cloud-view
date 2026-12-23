@@ -58,6 +58,7 @@
                (:file "control")
                (:file "phrases")
                (:file "claude")
+               (:file "whisper")
                (:file "voice")
                (:file "microphone")
                (:file "icon")

@@ -416,9 +416,13 @@ before the rest of the project."
   (zoom app factor)
   nil)
 
-(define-remote "zoom" (app percent "PERCENT")
-    "Enlarge the picture, or with less than 100 make it smaller" (:changes t)
-  (zoom-by app (/ (parse-number percent 1 1000) 100.0)))
+(define-remote "zoom" (app percent "[PERCENT]")
+    "Enlarge the picture like one step of the mouse wheel, or by PERCENT, less than 100 for smaller"
+    (:changes t)
+  (cond ((string/= "" percent) (zoom-by app (/ (parse-number percent 1 1000) 100.0)))
+        (t (visit-on-screen app)
+           (zoom-steps app 1)
+           nil)))
 
 (define-remote "zoom-in" (app) "Enlarge the picture by half" (:changes t)
   (zoom-by app 1.5))
@@ -426,16 +430,38 @@ before the rest of the project."
 (define-remote "zoom-out" (app) "Undo one zoom-in" (:changes t)
   (zoom-by app (/ 1.5)))
 
+(defparameter *zoomed-in* 2.0 "From this size on, ZOOM-ON keeps what the user has.")
+
+(defun size-to-come (app)
+  "How much the picture is enlarged once it has stopped moving."
+  (if (and (app-focus app) (app-auto-fit app))
+      (app-focus-size app)
+      (* (app-magnification app) (exp (app-zoom-left app)))))
+
 (defun zoom-on (app node)
-  "Bring NODE to the middle, and enlarge it."
-  (let ((visit (visit-on-screen app)))
+  "Bring NODE to the middle, and enlarge it. If the picture is large already, it keeps its size
+on the way there."
+  (let* ((visit (visit-on-screen app)) (size (size-to-come app)) (graph (shown-graph visit))
+         (settled (not (app-auto-fit app)))
+         (usual (if (hub-p node) 3.0 5.0)))
     ;; Something inside a file fills the window without this.
     (when (current-inside visit) (show-whole app))
-    (setf (app-auto-fit app) t)
-    (go-to-node app visit node (if (hub-p node) 3.0 5.0))))
+    (go-to-node app visit node usual)
+    (when (>= size *zoomed-in*)
+      (cond ((eq graph (shown-graph visit))
+             ;; The camera goes to its usual distance meanwhile, and that must not show.
+             (setf (app-focus-size app)
+                   (if settled
+                       (* size (/ (* 1.9 (max 3.0 (nth-value 1 (cloud-bounds graph))))
+                                  (app-distance app)))
+                       size)))
+            (t (setf (app-focus-size app) (max size usual)
+                     (app-magnification app) (max size usual)))))
+    (setf (app-auto-fit app) t
+          (app-zoom-left app) 0.0)))
 
 (define-remote "zoom-on" (app name "[NAME]")
-    "Bring the selection or NAME to the middle, large: a package, file, function, variable..."
+    "Bring the selection or NAME to the middle, large, or as large as the picture is already: a package, file, function, variable..."
     (:changes t)
   (zoom-on app (chosen-node app name))
   nil)

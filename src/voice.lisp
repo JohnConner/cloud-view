@@ -2,19 +2,23 @@
 
 ;;; Commands that are spoken. While this is on, a thread listens to the microphone through SDL.
 ;;; When someone has said something, Whisper writes it down, in a program of its own on this
-;;; computer, and phrases.lisp says what it means. The commands are those of control.lisp, so
-;;; what they can't do can't be said either.
+;;; computer, see whisper.lisp, and phrases.lisp says what it means. The commands are those of
+;;; control.lisp, so what they can't do can't be said either.
 ;;;
 ;;; Two words choose who is spoken to, as often as one likes. After "view command" the phrases
 ;;; count, and after "Claude" all that is said goes to Claude, see claude.lisp. Before either of
 ;;; them, and some time after the last word with Claude, nothing that is said does anything.
+;;;
+;;; What is said ends with a pause, or at once with the closing word. Writing down begins as soon
+;;; as it gets quiet, before it is clear that this is the end, and starts anew if it wasn't.
 
-(defparameter *sample-rate* 16000 "What Whisper needs, in samples a second.")
 (defparameter *frame-size* 480 "Samples to look at together: 30 ms.")
 (defparameter *speech-factor* 3.0 "How much louder than the background speech is.")
 (defparameter *quietest-speech* 250.0 "Speech is louder than this, of 32767.")
 (defparameter *pause-frames* 22 "How many quiet frames end what was said.")
-(defparameter *long-pause-frames* 45 "The same for Claude. Longer sentences have longer pauses.")
+(defparameter *long-pause-frames* 83
+  "The same for Claude, 2.5 s, so that one can think in between. The closing word is faster.")
+(defparameter *trial-frames* 9 "After how many quiet frames to begin writing down.")
 (defparameter *lead-frames* 10 "How many frames before the first loud one to keep.")
 (defparameter *least-frames* 6 "Shorter noises than this many loud frames are not speech.")
 (defparameter *most-frames* 330 "What takes longer than this, 10 s, is not a command.")
@@ -37,6 +41,9 @@
   (cut-off 0)      ; when it was last too loud for the microphone
   (cut-off-here 0) ; when it was last too loud because of VOLUME
   (heard nil)      ; the last thing that was understood or not, as text
+  (hint *hint-start*) ; words that may come up
+  (spare nil)      ; the SCRIBE that waits for the next sound
+  (trial nil)      ; the SCRIBE that writes down what may be all that was said
   (choices nil))   ; (MINIBUFFER . FUNCTIONS) while it waits for a number
 
 ;;; Finding where someone speaks
@@ -86,12 +93,13 @@ and as the second value whether someone speaks."
                     (forget-frames ear)
                     (values nil nil))
                    ((>= (ear-quiet ear) (ear-pause ear))
-                    (let ((enough (>= (ear-loud ear) *least-frames*)))
+                    (let ((samples (and (>= (ear-loud ear) *least-frames*) (samples-so-far ear))))
                       (forget-frames ear)
-                      (values (and enough (apply #'concatenate '(vector (signed-byte 16))
-                                                 (reverse frames)))
-                              nil)))
+                      (values samples nil)))
                    (t (values nil t))))))))
+
+(defun samples-so-far (ear)
+  (apply #'concatenate '(vector (signed-byte 16)) (reverse (ear-frames ear))))
 
 (defun forget-frames (ear)
   (setf (ear-frames ear) '() (ear-loud ear) 0 (ear-quiet ear) 0 (ear-streak ear) 0))
@@ -183,80 +191,6 @@ one."
       (dotimes (i *frame-size* frame)
         (setf (aref frame i) (cffi:mem-aref buffer :int16 i))))))
 
-;;; Whisper
-
-(defun speech-program () (or (uiop:getenvp "CLOUD_VIEW_SPEECH") "whisper-cli"))
-
-(defun speech-directory () (uiop:subpathname (saved-profile-directory) "speech/"))
-
-(defun speech-model ()
-  "The file with the language that Whisper should know, or NIL. The largest, if there are more."
-  (flet ((size (file) (with-open-file (in file :element-type '(unsigned-byte 8)) (file-length in))))
-    (first (sort (uiop:directory-files (speech-directory) "ggml-*.bin") #'> :key #'size))))
-
-(defun program-found-p (name)
-  (if (find #\/ name)
-      (probe-file name)
-      (loop for directory in (uiop:getenv-absolute-directories "PATH")
-              thereis (and directory (probe-file (uiop:subpathname directory name))))))
-
-(defun write-sound (file samples)
-  "Write SAMPLES as a WAV file."
-  (with-open-file (out file :direction :output :if-exists :error :element-type '(unsigned-byte 8))
-    (flet ((text (string) (write-sequence (map 'vector #'char-code string) out))
-           (number (value bytes)
-             (dotimes (i bytes) (write-byte (ldb (byte 8 (* 8 i)) value) out))))
-      (let ((size (* 2 (length samples))))
-        (text "RIFF") (number (+ 36 size) 4) (text "WAVE")
-        (text "fmt ") (number 16 4) (number 1 2) (number 1 2)
-        (number *sample-rate* 4) (number (* 2 *sample-rate*) 4) (number 2 2) (number 16 2)
-        (text "data") (number size 4)
-        (loop for sample across samples do (number sample 2))))))
-
-(defun speech-command (program model file hint)
-  (list program "-m" (uiop:native-namestring model) "-f" (uiop:native-namestring file)
-        "-l" "en" "-nt" "-np" "--prompt" hint))
-
-(defun write-down (samples model hint)
-  "What was said in SAMPLES, as text. HINT has words that may come up."
-  (let ((file (uiop:parse-native-namestring
-               (format nil "~A/said-~36R.wav" (private-directory (socket-directory))
-                       (random (expt 36 8) (make-random-state t))))))
-    (unwind-protect
-         (progn
-           (write-sound file samples)
-           (multiple-value-bind (text problem code)
-               (uiop:run-program (speech-command (speech-program) model file hint)
-                                 :input nil :output :string :error-output :string
-                                 :external-format :utf-8 :ignore-error-status t)
-             (unless (zerop code)
-               (error "~A failed: ~A" (speech-program)
-                      (clip (substitute #\Space #\Newline problem) 100)))
-             (squeeze text)))
-      (when (probe-file file) (delete-file file)))))
-
-(defparameter *hint-start*
-  "Claude, what does this function do? View command. Zoom in on path-reset. Pan left. Rotate clockwise 30 degrees. Edit file main.lisp. Profile. ")
-
-(defun speech-hint (app)
-  "Some phrases and names on screen, so that Whisper rather writes those."
-  (let ((visit (current-visit app)))
-    (if (null visit)
-        *hint-start*
-        (let ((names (remove-duplicates
-                      (loop for node across (graph-nodes (shown-graph visit))
-                            when (or (hub-p node) (cube-p node)
-                                     (and (node-definition node) (null (node-owner node))
-                                          (definition-name (node-definition node))))
-                              collect (node-label node))
-                      :test #'string=)))
-          ;; Whisper takes about 200 words or parts of words. It keeps the end if there are more.
-          (format nil "Names: ~{~A~^, ~}. ~A"
-                  (loop for name in names
-                        for size = (length name) then (+ size 2 (length name))
-                        while (< size 400) collect name)
-                  *hint-start*)))))
-
 ;;; Doing what was said
 
 (defun describe-found (node)
@@ -273,7 +207,16 @@ one."
 (defparameter *commands-with-names* '("zoom-on" "edit" "profile" "select" "enter")
   "Commands whose argument is something in the project.")
 
-;;; Who is spoken to
+;;; Who is spoken to, and where it ends
+
+(defparameter *closing-word* "over" "Said last, this ends a command or a request at once.")
+
+(defun without-closing-word (text)
+  "TEXT up to the closing word, and as the second value whether it ends with that."
+  (let ((place (ppcre:scan (format nil "(?i)(?:^|[\\s,.;:!?-]+)~A\\W*$"
+                                   (ppcre:quote-meta-chars *closing-word*))
+                           text)))
+    (if place (values (subseq text 0 place) t) (values text nil))))
 
 (defun split-address (text)
   "Whom TEXT speaks to, :CLAUDE or :COMMANDS or NIL, and the rest of it."
@@ -405,9 +348,16 @@ one."
 
 ;;; Turning it on and off
 
+(defun every-second (app voice)
+  "What the listening thread wants from the event loop now and then."
+  (run-in-viewer app (lambda ()
+                       (leave-claude-in-time app voice)
+                       (setf (voice-hint voice) (speech-hint app)))))
+
 (defun listen-to-microphone (app voice model)
   "Hear and obey until VOICE is stopped. This runs in a thread of its own."
   (take-microphone)
+  (every-second app voice)
   (let* ((name (voice-microphone voice)) (device (open-chosen-microphone app name))
          (ear (make-ear)))
     (setf (voice-last-sound voice) (get-universal-time))
@@ -424,33 +374,102 @@ one."
                     ;; About once in a second
                     (when (zerop (mod turn 40))
                       (unless (microphone-ours-p) (error "Another viewer listens now"))
-                      (run-in-viewer app (lambda () (leave-claude-in-time app voice))))
+                      (every-second app voice))
                     (let ((frame (read-frame device buffer)))
-                      (if (null frame)
-                          (sleep 0.02)
-                          (multiple-value-bind (samples speaking)
-                              (progn (measure-sound voice ear frame) (hear ear frame))
-                            (when speaking (setf (voice-last-word voice) (get-universal-time)))
-                            (let ((long (eq :claude (voice-mode voice))))
-                              (setf (ear-pause ear) (if long *long-pause-frames* *pause-frames*)
-                                    (ear-most ear) (if long *most-long-frames* *most-frames*)))
-                            (setf (voice-state voice) (if speaking :hearing :listening))
-                            (when samples (answer-speech app voice model samples)))))))
+                      (cond (frame
+                             (measure-sound voice ear frame)
+                             (take-frame app voice model ear frame))
+                            (t (keep-spare voice model ear)
+                               (sleep 0.02))))))
+      (forget-trial voice)
+      (when (voice-spare voice) (dismiss (shiftf (voice-spare voice) nil)))
       (when device (close-microphone device)))))
+
+(defun keep-spare (voice model ear)
+  "Have a Whisper wait for the next sound, with the hint for what is on screen now."
+  (let ((spare (voice-spare voice)))
+    (when (and spare (not (scribe-ready-p spare)))
+      ;; It should wait. Starting it again and again would not help.
+      (write-down spare #())
+      (error "~A does not wait for a sound" (speech-program)))
+    (when (and (null (voice-trial voice)) (zerop (ear-loud ear))
+               (or (null spare)
+                   (string/= (scribe-hint spare) (voice-hint voice))))
+      (when spare (dismiss spare))
+      (setf (voice-spare voice) (start-scribe model (voice-hint voice))))))
+
+(defun begin-trial (voice model samples)
+  "Have SAMPLES written down, in a thread."
+  (let ((spare (shiftf (voice-spare voice) nil)))
+    (unless (and spare (scribe-ready-p spare) (scribe-takes-p spare samples))
+      (when spare (dismiss spare))
+      (setf spare (start-scribe model (voice-hint voice)
+                                (<= (length samples) (* *sample-rate* *short-sound*)))))
+    (setf (voice-trial voice) spare)
+    (give-sound spare samples)))
+
+(defun forget-trial (voice)
+  (when (voice-trial voice) (dismiss (shiftf (voice-trial voice) nil))))
+
+(defun spoken-to (voice trial)
+  "Who is spoken to: what TRIAL begins with counts, once it is there. The second value is true
+if that may still change."
+  (let ((who (and trial (scribe-text trial) (first (split-address (scribe-text trial))))))
+    (values (or who (voice-mode voice))
+            (and trial (null who) (not (scribe-done trial)) (eq :waiting (voice-mode voice))))))
+
+(defun set-patience (voice ear)
+  "Decide how long a pause ends what is said, and how long it may be."
+  (multiple-value-bind (who open) (spoken-to voice (voice-trial voice))
+    (let ((claude (eq :claude who)))
+      (setf (ear-pause ear) (if (or open
+                                    (and claude
+                                         ;; While it works, there is only "stop" to say.
+                                         (null (claude-process (voice-claude voice)))))
+                                *long-pause-frames*
+                                *pause-frames*)
+            (ear-most ear) (if claude *most-long-frames* *most-frames*)))))
+
+(defun take-frame (app voice model ear frame)
+  "Hear FRAME, and do what was said if that is its end."
+  (set-patience voice ear)
+  (multiple-value-bind (samples speaking) (hear ear frame)
+    (when speaking (setf (voice-last-word voice) (get-universal-time)))
+    (setf (voice-state voice) (if speaking :hearing :listening))
+    (let ((trial (voice-trial voice)))
+      (cond (samples
+             (unless trial (begin-trial voice model samples))
+             (finish-trial app voice))
+            ((not speaking) (forget-trial voice))
+            ((and trial (zerop (ear-quiet ear))) ; it goes on
+             (forget-trial voice))
+            ((and trial (scribe-done trial) (scribe-text trial)
+                  (nth-value 1 (without-closing-word (scribe-text trial))))
+             (forget-frames ear)
+             (finish-trial app voice))
+            ((and (null trial) (= (ear-quiet ear) *trial-frames*)
+                  (>= (ear-loud ear) *least-frames*))
+             (begin-trial voice model (samples-so-far ear)))))))
+
+(defun finish-trial (app voice)
+  "Wait for the text of what was said, and do it."
+  (let ((trial (voice-trial voice)))
+    (setf (voice-state voice) :thinking)
+    (loop until (or (scribe-done trial) (voice-stop voice)) do (sleep 0.01))
+    (unless (voice-stop voice)
+      (let ((text (scribe-text trial)))
+        (when (scribe-problem trial) (error "~A" (scribe-problem trial)))
+        (setf (voice-trial voice) nil)
+        (run-in-viewer app (lambda ()
+                             (unless (voice-stop voice)
+                               (handler-case (take-text app voice text)
+                                 (error (condition) (say app "~A" condition))))))))))
 
 (defun take-text (app voice text)
   "Do what TEXT asks for. While the user chooses a microphone, only show it."
   (if (microphone-panel-p (app-popup app))
       (setf (voice-heard voice) (clip text 60))
-      (hear-text app voice text)))
-
-(defun answer-speech (app voice model samples)
-  (setf (voice-state voice) :thinking)
-  (let ((text (write-down samples model (ask-event-loop app (lambda () (speech-hint app))))))
-    (run-in-viewer app (lambda ()
-                         (unless (voice-stop voice)
-                           (handler-case (take-text app voice text)
-                             (error (condition) (say app "~A" condition))))))))
+      (hear-text app voice (without-closing-word text))))
 
 (defun start-voice (app)
   (let* ((settings (voice-settings)) (model (speech-model))
