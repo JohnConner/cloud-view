@@ -487,6 +487,69 @@
                  (sort (loop for name being the hash-values of names collect name)
                        #'string<))))))
 
+(test the-top-level-with-timings
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let* ((graph (ast-graph::visit-graph visit)) (all (length (graph-nodes graph)))
+           (run (node graph "run")) (place (ast-graph::node-position run))
+           (busy '("helper" "inner" "main.lisp" "run")))
+      (flet ((frame () (ast-graph::refresh-shown app)))
+        (is (= all (length (shown-labels app))))
+        (frame)
+        (is (equal busy (shown-labels app)) "Once there are timings, only what took time")
+        (is (every (lambda (edge) (and (find (edge-from edge) (graph-nodes (ast-graph::shown-graph visit)))
+                                       (find (edge-to edge) (graph-nodes (ast-graph::shown-graph visit)))))
+                   (graph-edges (ast-graph::shown-graph visit))))
+        (is (search "3 shown" (ast-graph::describe-top-level visit)))
+        ;; The rest, and back
+        (press app "h") (frame)
+        (is (= all (length (shown-labels app))))
+        (is (equal place (ast-graph::node-position run)) "All is where it was")
+        (press app "h") (frame)
+        (is (equal busy (shown-labels app)))
+        ;; From inside, one level at a time and at once
+        (let ((here (ast-graph::node-position run)))
+          (ast-graph::activate app (node graph "main.lisp"))
+          (is-true (ast-graph::current-inside visit))
+          (press app "^") (frame)
+          (is (equal busy (shown-labels app)))
+          (is (equal here (ast-graph::node-position run)) "It looks the same as before"))
+        (ast-graph::activate app (node graph "main.lisp"))
+        (press app "y")
+        (is (search "only what took time" (app-message app)))
+        (is (equal busy (shown-labels app)))
+        ;; A scope changes the lines and not what is there.
+        (ast-graph::activate app run) (frame)
+        (is (equal busy (shown-labels app)))
+        ;; What the user looks for shows, also when it took no time.
+        (press app "C-s" "c" "o" "u" "n" "t" "RET") (frame)
+        (is (string= "*count*" (node-label (selected app))))
+        (is (member "*count*" (shown-labels app) :test #'string=))
+        ;; Moving something here doesn't change where it is in the whole project.
+        (ast-graph::move-node run '(50.0 50.0 50.0))
+        (is (equal place (cdr (find "run" (ast-graph::node-places visit)
+                                    :key (lambda (entry) (third (first entry)))
+                                    :test #'equal))))
+        ;; Without timings all of it is there, and with them again only the busy code.
+        (ast-graph::select app nil)
+        (setf (ast-graph::app-job app) nil)
+        (press app "q") (frame)
+        (is (null (ast-graph::visit-profile visit)))
+        (is (= all (length (shown-labels app))))
+        (is (equal place (ast-graph::node-position run)))
+        (press app "q") (frame)
+        (is (equal busy (shown-labels app)))))))
+
+(test code-that-gets-busy-shows-at-the-top-level
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))) (job (ast-graph::make-job)))
+    (setf (ast-graph::job-visit job) visit (ast-graph::app-job app) job)
+    (receive app job '((3 ("OUTER" "HELPER"))) #'ast-graph::show-progress)
+    (ast-graph::refresh-shown app)
+    (is (equal '("helper" "main.lisp") (shown-labels app)))
+    (receive app job '((3 ("OUTER" "HELPER")) (4 ("INNER" "MEASURE") ("OUTER" "RUN")))
+             #'ast-graph::show-progress)
+    (ast-graph::refresh-shown app)
+    (is (equal '("helper" "inner" "main.lisp" "run") (shown-labels app)))))
+
 (defparameter *looping-traces*
   ;; RUN and HELPER call each other. One that was called again is there twice.
   '((3 ("OUTER" "HELPER") ("OUTER" "HELPER") ("OUTER" "RUN") ("OUTER" "RUN")

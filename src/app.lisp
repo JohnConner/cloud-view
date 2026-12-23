@@ -53,7 +53,9 @@
 
 (defun shown-graph (visit)
   "The part of the graph of VISIT that is on screen."
-  (if (visit-circle visit) (circle-graph (visit-circle visit)) (visit-graph visit)))
+  (cond ((visit-circle visit) (circle-graph (visit-circle visit)))
+        ((visit-busy visit) (busy-graph (visit-busy visit)))
+        (t (visit-graph visit))))
 
 (defun current-graph (app)
   (let ((visit (current-visit app)))
@@ -272,7 +274,9 @@ before it is laid out, and THEN with the visit when it is on screen."
                    (visit-coverage visit) (visit-coverage old)
                    (visit-selected visit) (visit-selected old))
              (let ((project (visit-project visit)) (graph (visit-graph visit)))
-               (setf (visit-graph visit) (visit-graph old))
+               (leave-busy old)
+               (setf (visit-graph visit) (visit-graph old)
+                     (visit-all visit) (visit-all old))
                (change-graph visit project graph))
              ;; The code that is running is not this code any more.
              (when (and (app-job app) (eq old (job-visit (app-job app)))) (stop-job app))
@@ -343,8 +347,10 @@ before it is laid out, and THEN with the visit when it is on screen."
            (forget-nodes hidden)
            (setf (visit-hidden visit) nil (visit-profile visit) hidden)
            (update-counts app visit)
-           (say app "~A: ~,1F s, ~D samples in this code. q hides the timings" name
-                (profile-seconds hidden) (profile-samples hidden)))
+           (say app "~A: ~,1F s, ~:[~D samples in this code~;~*~A allocated~]. q hides the timings"
+                name (profile-seconds hidden) (eq :memory (profile-measure hidden))
+                (profile-samples hidden)
+                (bytes-text (profile-samples hidden))))
           (t (say app "~A has no timings to show. C-c p profiles it" name)))))
 
 (defun stop-job (app)

@@ -79,7 +79,7 @@ A cube is where the project ends, so nothing is followed through one."
 
 (defun draw-circle-around (visit center steps)
   "Show only the circle around CENTER in VISIT."
-  (when (current-inside visit) (leave-circle visit))
+  (when (or (current-inside visit) (visit-busy visit)) (leave-circle visit))
   (let* ((old (visit-circle visit)) (whole (visit-graph visit)))
     (cond (old (contract-all (circle-graph old)))
           (t (contract-all whole)))
@@ -118,7 +118,8 @@ of lists like (NODE X Y). Those from its graph go back to where they were afterw
     (setf (visit-circle visit) circle)))
 
 (defun leave-circle (visit)
-  "Show the whole project again, as it was."
+  "Show the whole project again, as it was. While timings are on screen, see REFRESH-BUSY."
+  (when (leave-busy visit) (setf (visit-away visit) t))
   (let ((circle (shiftf (visit-circle visit) nil)))
     (when circle
       ;; A flat view may have marks that make no sense without it.

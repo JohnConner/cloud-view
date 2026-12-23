@@ -51,7 +51,7 @@ only moved alone, because moving everything changes nothing."
   "Call when the mouse button is up again."
   (when (grip-moved grip)
     (let ((visit (current-visit app)))
-      (cond ((visit-circle visit)
+      (cond ((or (visit-circle visit) (visit-busy visit))
              (say app "Moved in this view only. Moving things in the whole project is kept"))
             (t (handler-case (progn (save-layout visit)
                                     (say app "Moved ~A. o arranges everything anew"
@@ -79,7 +79,9 @@ only moved alone, because moving everything changes nothing."
 
 (defun node-places (visit)
   "Where the nodes of the whole project in VISIT are: a list like ((KEY...) X Y Z)."
-  (let ((places (and (visit-circle visit) (circle-places (visit-circle visit)))) (found '()))
+  (let ((places (cond ((visit-circle visit) (circle-places (visit-circle visit)))
+                      ((visit-busy visit) (busy-places (visit-busy visit)))))
+        (found '()))
     (map-node-keys (lambda (node key)
                      (push (cons key (or (and places (gethash node places)) (node-position node)))
                            found))
@@ -176,6 +178,7 @@ is true if the user has moved something."
   (let ((file (layout-file (project-designator (visit-project visit)))))
     (when (probe-file file) (delete-file file)))
   (leave-circle visit)
+  (clrhash (visit-busy-places visit))
   (let ((graph (visit-graph visit)))
     (contract-all graph)
     (setf (graph-arranged graph) nil

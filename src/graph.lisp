@@ -27,6 +27,7 @@
   (nodes (make-array 0 :adjustable t :fill-pointer 0))
   (edges (make-array 0 :adjustable t :fill-pointer 0))
   (heat 1.0)   ; cools to 0 as the layout settles
+  (room 1.0)   ; larger where there are few nodes, whose names should fit between them
   (arranged nil)) ; true once the user has moved nodes, which then stay where they are
 
 (defstruct visit
@@ -38,6 +39,10 @@
   bookmarks  ; what BOOKMARKED-NODES found last
   (hidden nil) ; the profile that q has hidden, to show it again
   coverage   ; the last COVERAGE of its project, or NIL
+  (busy nil) ; the BUSY that is shown instead of all of GRAPH while there are timings, or NIL
+  (busy-places (make-hash-table :test 'eq)) ; where nodes were there last
+  (away nil) ; true after the user went from there into something
+  (all nil)  ; true to show also what took no time
   profile)   ; a PROFILE while its timings are shown
 
 (defun cube-p (node)
@@ -474,7 +479,7 @@ away pushes as one. That keeps projects with thousands of definitions moving."
     (:boundary (values 5.0 0.2))
     (:trail (values 7.0 1.5))))
 
-(defun step-physics (graph &key (dt 0.04) (repulsion 3.0) (damping 0.85))
+(defun step-physics (graph &key (dt 0.04) (repulsion (* 3.0 (graph-room graph))) (damping 0.85))
   "Move every node a little. Does nothing once the layout has settled."
   (let ((nodes (graph-nodes graph)) (edges (graph-edges graph)) (heat (graph-heat graph))
         (arranged (graph-arranged graph)))
@@ -495,6 +500,9 @@ away pushes as one. That keeps projects with thousands of definitions moving."
                  (let* ((dx (- (node-x b) (node-x a)))
                         (dy (- (node-y b) (node-y a)))
                         (dz (- (node-z b) (node-z a)))
+                        (target-len (if (member (edge-kind edge) '(:syntax :method))
+                                        (* target-len (graph-room graph))
+                                        target-len))
                         (dist (max 0.01 (sqrt (+ (* dx dx) (* dy dy) (* dz dz)))))
                         (force (/ (* stiffness (- dist target-len)) dist))
                         (wa (/ force (max 1.0 (* 0.15 (node-degree a)))))

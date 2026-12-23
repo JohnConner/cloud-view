@@ -55,6 +55,35 @@
                                (/ (* room (- right left) (app-height app)) (app-width app)))
                           (* 2.0 *slope*)))))))
 
+(defun turned-bounds (app graph)
+  "The middle of GRAPH as it is turned now, and how far away the camera has to be to see it
+all. With few nodes that fills the window better than room for each way to turn them."
+  (let* ((a (* (app-rot-x app) (/ pi 180.0))) (b (* (app-rot-y app) (/ pi 180.0)))
+         (ca (coerce (cos a) 'single-float)) (sa (coerce (sin a) 'single-float))
+         (cb (coerce (cos b) 'single-float)) (sb (coerce (sin b) 'single-float))
+         ;; To the right, up and towards the camera, as in MAKE-PROJECTOR
+         (places (loop for node across (graph-nodes graph)
+                       for x = (node-x node)
+                       for y = (node-y node)
+                       for z = (node-z node)
+                       for z1 = (- (* cb z) (* sb x))
+                       collect (list (+ (* cb x) (* sb z)) (- (* ca y) (* sa z1))
+                                     (+ (* sa y) (* ca z1))))))
+    (flet ((middle (key)
+             (/ (+ (reduce #'min places :key key) (reduce #'max places :key key)) 2.0)))
+      (let ((x (middle #'first)) (y (middle #'second)) (z (middle #'third))
+            (wide (/ (float (app-width app) 1.0) (app-height app))))
+        (values
+         ;; Back from the turned directions
+         (let ((z1 (- (* ca z) (* sa y))))
+           (list (- (* cb x) (* sb z1)) (+ (* ca y) (* sa z)) (+ (* sb x) (* cb z1))))
+         (max 5.0
+              (loop for (px py pz) in places
+                    ;; Names are at the right, and bars above.
+                    maximize (+ (- pz z) (/ (max (/ (abs (- px x)) (* 0.72 wide))
+                                                 (/ (abs (- py y)) 0.72))
+                                            *slope*)))))))))
+
 (defparameter *aim-speed* 0.03
   "How much of the way to the place under the mouse the view drifts in each frame.")
 
@@ -74,6 +103,8 @@ and fit the cloud unless zoomed by hand."
             ;; A flat view has no corner to turn into view, and may be wide and low.
             (when (and (flat-view (current-visit app)) (not focus))
               (setf (values middle fit) (flat-bounds app graph)))
+            (when (and (visit-busy (current-visit app)) (not focus))
+              (setf (values middle fit) (turned-bounds app graph)))
             (incf (app-distance app) (* 0.08 (- fit (app-distance app))))))
         (setf (app-center app)
               (mapcar (lambda (now goal)
@@ -216,12 +247,20 @@ With a PROFILE, see DRAW-TIMINGS."
           (+ 0.25 (* 0.75 heat))
           (+ 1.0 (* 7.0 heat))))
 
-(defun draw-timings (profile circle)
-  "Lines are brighter, more opaque and thicker the more CPU time was spent in the call."
+(defun draw-timings (profile circle &optional busy)
+  "Lines are brighter, more opaque and thicker the more CPU time was spent in the call. Only
+those in CIRCLE or BUSY, if there is one."
   (let ((edges (sort (loop for edge being the hash-keys of (profile-shown profile)
                              using (hash-value heat)
-                           when (or (null circle)
-                                    (and (gethash (edge-from edge) (circle-places circle))
+                           when (or (and (null circle)
+                                         (or (null busy)
+                                             (and (gethash (edge-from edge) (busy-places busy))
+                                                  (gethash (edge-to edge) (busy-places busy))
+                                                  (or (profile-comparison profile)
+                                                      (> (gethash edge (profile-edges profile) 0.0)
+                                                         *inside-least*)))))
+                                    (and circle
+                                         (gethash (edge-from edge) (circle-places circle))
                                          (gethash (edge-to edge) (circle-places circle))
                                          (not (leads-back-p circle edge))))
                              collect (cons heat edge))
@@ -337,8 +376,8 @@ what is not marked, when something is."
           when (cube-p node) do (draw-cube app node lit))
     ;; Lines are translucent, so they must not hide the points behind them.
     (gl:depth-mask nil)
-    (draw-edges graph lit profile (visit-circle visit) (visit-marks visit))
-    (when profile (draw-timings profile (visit-circle visit)))
+    (draw-edges graph lit profile (or (visit-circle visit) (visit-busy visit)) (visit-marks visit))
+    (when profile (draw-timings profile (visit-circle visit) (visit-busy visit)))
     (when (visit-marks visit) (draw-marked-edges (visit-marks visit) lit))
     (gl:depth-mask t)
     (draw-points app graph profile)
@@ -439,23 +478,29 @@ what is not marked, when something is."
 Returns true if there is anything to say about it."
   (let* ((visit (current-visit app)) (circle (and visit (visit-circle visit)))
          (font (app-font app)) (y (+ *bar-height* 88))
-         (text (and circle
+         (top (and visit (null circle) (visit-profile visit) (null (visit-marks visit))))
+         (text (if top
+                   (describe-top-level visit)
+                   (and circle
                     (if (circle-key circle)
                         (circle-title circle)
                         (format nil "Around ~A: ~D of ~D, ~D step~:P"
                                 (clip (node-label (circle-center circle)) 40)
                                 (length (circle-nodes circle))
                                 (length (project-definitions (visit-project visit)))
-                                (circle-steps circle)))))
+                                (circle-steps circle))))))
          (x 8))
     (when text
       (draw-behind (+ x 4) y (text-width font text))
       (draw-text font text (+ x 4) (+ y 3) '(1.0 1.0 1.0))
       (incf x (+ 18 (text-width font text)))
       (loop for (label command) in (cond
+                                     (top (if (visit-busy visit)
+                                              '(("All  h" show-others))
+                                              '(("Busy only  h" show-others))))
                                      ((current-inside visit)
                                       (list* '("Back  ^" go-out)
-                                             '("Whole project  y" show-project)
+                                             '("Top level  y" show-project)
                                              (cond ((plusp (inside-others (current-inside visit)))
                                                     '(("All  h" show-others)))
                                                    ((and (visit-profile visit)
@@ -473,6 +518,18 @@ Returns true if there is anything to say about it."
                                         (handler-case (funcall command app)
                                           (error (condition) (say app "~A" condition)))))))))
     text))
+
+(defun describe-top-level (visit)
+  (let* ((project (visit-project visit)) (busy (visit-busy visit))
+         (all (+ (length (project-definitions project))
+                 (count-if #'cube-p (graph-nodes (visit-graph visit))))))
+    (if busy
+        (let ((shown (count-if (lambda (node)
+                                 (and (null (node-owner node)) (not (hub-p node))))
+                               (graph-nodes (busy-graph busy)))))
+          (format nil "~A: ~D shown, ~D with less than ~,1F% left out" (project-name project)
+                  shown (- all shown) (* 100 *inside-least*)))
+        (format nil "~A: all ~D" (project-name project) all))))
 
 (defun hide-marks (app visit)
   "Take the marks in VISIT away, and the flat view that they belong to."

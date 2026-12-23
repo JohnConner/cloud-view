@@ -711,6 +711,7 @@ the user was inside something or timings are on screen."
            (let ((outer (current-inside visit)))
              (say app "Back ~:[out~;in ~:*~A~]"
                   (cond (outer (node-label (inside-center outer)))
+                        ((and (null (visit-circle visit)) (visit-profile visit)) "the top level")
                         ((null (visit-circle visit)) "the whole project")))))
           ;; The user came straight here from the project before.
           ((and (rest (app-visits app)) (or inside (null (visit-circle visit))))
@@ -719,18 +720,25 @@ the user was inside something or timings are on screen."
              (say app "Back in ~@[~A of ~]~A" (and outer (node-label (inside-center outer)))
                   (project-name (visit-project (current-visit app))))))
           ((visit-circle visit) (show-whole app))
-          (t (say app "This is the whole project")))))
+          (t (say app "This is the ~:[whole project~;top level~]" (visit-busy visit))))))
 
 (defcommand show-project ("y") (app)
-  "Show the whole project again, from however far inside"
+  "Show the top level of the project again, from however far inside"
   (unless (current-visit app) (error "Open a project first"))
   (show-whole app))
 
 (defcommand show-others ("h") (app)
-  "After z: show or hide what took no time"
-  (let* ((visit (current-visit app))
-         (inside (or (current-inside visit) (error "Go into a file or a function with z first"))))
-    (cond ((and (not (inside-all inside)) (zerop (inside-others inside)))
+  "With timings or after z: show or hide what took no time"
+  (let* ((visit (or (current-visit app) (error "Open a project first")))
+         (inside (current-inside visit)))
+    (cond ((and (null inside) (visit-profile visit) (top-level-p visit))
+           (setf (visit-all visit) (not (visit-all visit)))
+           (refresh-busy visit)
+           (reset-view app)
+           (say app "~:[Only what took time~;Everything, also what took no time~]. h switches"
+                (visit-all visit)))
+          ((null inside) (error "This is for timings, or for a file or a function after z"))
+          ((and (not (inside-all inside)) (zerop (inside-others inside)))
            (say app "Nothing is left out here"))
           (t (let ((all (not (inside-all inside))))
                (draw-inside visit (inside-center inside) all (inside-levels inside))

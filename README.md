@@ -178,6 +178,8 @@ nothing in the project could catch.*
 - **Going down to the busy code.** Inside a file or a function (`z`), only what took time
   is shown. `h` brings back the rest. It goes on into other projects, which open on just
   the code that yours used.
+- **Only the code that ran.** While timings are on screen, everything that took next to no
+  time is left out, at the top level as well. `h` brings it back.
 - **Own time beside the total.** `tokens.lisp 29%, own 12%` means 29% with all it calls, and
   12% in its own code.
 - **Recursion as one step.** Functions that call each other in a loop show as the one that
@@ -186,6 +188,11 @@ nothing in the project could catch.*
 - **Saving** (`C-x C-s`), **opening** (`C-c o`) and **comparing** (`C-c c`) runs, to see if
   a change helped.
 - **Playback** (`m`): the run again on a time bar, to see which code was busy when.
+
+![33 definitions and cubes, with thick lines between the busiest](docs/pictures/top-level.png)
+
+*The top level of Cloud View with timings. The other 974 definitions and cubes took next to no
+time and are left out.*
 
 ![The busy functions of project.lisp from left to right](docs/pictures/inside.png)
 
@@ -268,8 +275,8 @@ Meta, as in Emacs, so it does not close the window.
 | Keys | |
 |---|---|
 | `z`, `^` | go into the selected file or definition, go back out, also to the project before |
-| `y` | the whole project again, from however far inside |
-| `h` | inside, show or hide what took no time |
+| `y` | the top level of the project again, from however far inside |
+| `h` | inside or with timings, show or hide what took no time |
 | `v` | the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | only what is around the selection; widen, narrow |
 | `p` | how the selection reaches another definition |

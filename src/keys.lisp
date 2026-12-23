@@ -363,9 +363,15 @@ While some definitions are marked, that is the next one of those."
           ((node-file node) (edit-node app node))
           (t (say app "~A has no source of its own" (node-label node))))))
 
+(defun searched-graph (app)
+  "The graph to search: what is on screen, or at the top level all of the project. What is
+found there shows, even if it took no time."
+  (let ((visit (current-visit app)))
+    (and visit (if (visit-busy visit) (visit-graph visit) (shown-graph visit)))))
+
 (defun search-forward (app text start step)
   "Select the first node from START whose label contains TEXT."
-  (let* ((nodes (graph-nodes (current-graph app)))
+  (let* ((nodes (graph-nodes (searched-graph app)))
          (count (length nodes)))
     (loop repeat count
           for index = (mod start count) then (mod (+ index step) count)
@@ -374,7 +380,7 @@ While some definitions are marked, that is the next one of those."
                (return index))))
 
 (defun start-search (app direction)
-  (let ((graph (current-graph app)))
+  (let ((graph (searched-graph app)))
     (if (null graph)
         (say app "Open a project first")
         (let ((before (selected app))
@@ -432,8 +438,10 @@ While some definitions are marked, that is the next one of those."
 
 (defun show-whole (app)
   (leave-circle (current-visit app))
+  (refresh-busy (current-visit app))
   (reset-view app)
-  (say app "Showing the whole project"))
+  (say app "~:[Showing the whole project~;The top level: only what took time. h shows everything~]"
+       (visit-busy (current-visit app))))
 
 (defcommand focus-definition ("f") (app)
   "Show only what the selection uses and is used by, or all"

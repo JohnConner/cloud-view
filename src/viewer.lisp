@@ -152,7 +152,7 @@ things pass under the mouse as the view drifts, and following those would run aw
   "Everything that happens between two frames."
   (run-results app)
   (advance-playback app)
-  (when (current-visit app) (refresh-inside (current-visit app)))
+  (refresh-shown app)
   (let ((graph (current-graph app)))
     (when graph
       (unless (app-paused app) (step-physics graph))
