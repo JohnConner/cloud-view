@@ -355,6 +355,23 @@ own code, as shares."
                (when (eq node (first (last path))) (incf own count))))
     (values (/ (float all 1.0) total) (/ (float own 1.0) total))))
 
+(defun time-in-file (profile file)
+  "How much of the project's time was spent in the definitions of FILE with all they
+called, as a share, and a list of (NODE . SHARE) for each of them, the busiest first."
+  (let ((all 0) (counts (make-hash-table :test 'eq)) (total (max 1 (profile-samples profile))))
+    (flet ((share (count) (/ (float count 1.0) total)))
+      (loop for (count . path) in (profile-paths profile)
+            for here = (remove-if-not (lambda (node)
+                                        (and (node-definition node)
+                                             (equal file (node-file node))))
+                                      (remove-duplicates path))
+            do (when here (incf all count))
+               (dolist (node here) (incf (gethash node counts 0) count)))
+      (values (share all)
+              (sort (loop for node being the hash-keys of counts using (hash-value count)
+                          collect (cons node (share count)))
+                    #'> :key #'cdr)))))
+
 (defun set-scope (graph profile node)
   "Scale the lines to the time spent beneath the definition NODE. When there was none
 since the start, or NODE is not a definition, show the whole project."

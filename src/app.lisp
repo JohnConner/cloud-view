@@ -621,11 +621,26 @@ one that its timings come from. Signals an error when there is none."
         (set-scope (visit-graph visit) (visit-profile visit) node))
       (follow-selection app)
       (when node
-        (say app "~A~@[  ~A~]~@[  ~A~]~@[  ~A~]" (node-label node)
+        (say app "~A~@[  ~A~]~@[  ~A~]~@[  ~A~]~@[  ~A~]" (node-label node)
              (and (node-file node) (node-place node))
+             (and (visit-profile visit) (eq :file (node-kind node))
+                  (describe-file-time (visit-profile visit) node))
              (describe-mark visit node)
              (and (visit-profile visit) (node-definition node)
                   (describe-time (visit-profile visit) (or (node-owner node) node))))))))
+
+(defun describe-file-time (profile node)
+  "The time in the file NODE, and which of its definitions it was spent in."
+  (unless (profile-comparison profile)
+    (multiple-value-bind (all busiest) (time-in-file profile (node-file node))
+      (if (null busiest)
+          "nothing measured in this file"
+          (format nil "~,1F% of the ~A: ~{~A ~D%~^, ~}~:[~;, ...~]" (* 100 all)
+                  (measure-name profile)
+                  (loop for (node . share) in busiest
+                        repeat 3
+                        collect (node-label node) collect (round (* 100 share)))
+                  (nthcdr 3 busiest))))))
 
 (defun describe-time (profile node)
   (when (profile-comparison profile)

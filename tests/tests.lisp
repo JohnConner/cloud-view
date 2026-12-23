@@ -306,6 +306,30 @@
         (ast-graph::activate app nil)
         (is (near 0.3 (share "run" "helper")))))))
 
+(test selecting-a-file-names-its-busiest-code
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let ((graph (ast-graph::visit-graph visit)) (profile (ast-graph::visit-profile visit)))
+      (ast-graph::activate app (node graph "main.lisp"))
+      (is (search "of the CPU time: " (app-message app)))
+      (is (search "run 80%" (app-message app)))
+      (multiple-value-bind (all busiest)
+          (ast-graph::time-in-file profile (ast-graph::node-file (node graph "main.lisp")))
+        (is (<= 0.8 all 1.0))
+        (is (apply #'>= (mapcar #'cdr busiest))))
+      (is (null (nth-value 1 (ast-graph::time-in-file profile #p"none.lisp")))))))
+
+(test busy-code-gets-its-name-first
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let ((graph (ast-graph::visit-graph visit)))
+      (is (< (ast-graph::label-order app (node graph "run") 1.5 90.0)
+             (ast-graph::label-order app (node graph "helper") 1.5 1.0))
+          "However far away it is")
+      (is (< (ast-graph::label-order app (node graph "run") 6 1.0)
+             (ast-graph::label-order app (node graph "helper") 6 2.0)))))
+  (is (= 9 (ast-graph::label-place '(9 -50) 0 40 14 '((60 0 20)))))
+  (is (= -50 (ast-graph::label-place '(9 -50) 0 40 14 '((20 0 20)))) "On the other side")
+  (is (null (ast-graph::label-place '(9 -50) 0 40 14 '((20 0 20) (-40 0 9))))))
+
 (test timings-carry-over-into-a-dependency
   (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
     (let* ((project (load-project "inner"))

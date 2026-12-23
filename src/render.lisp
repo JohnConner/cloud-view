@@ -511,6 +511,21 @@ changed."
           (profile (gethash node (profile-nodes profile) 0.0))
           (t 0.0))))
 
+(defun label-order (app node rank depth)
+  "Among nodes of the same RANK, those with a lower number get their label first: the
+busiest, or else the nearest."
+  (if (and (eql rank 1.5) (plusp (abs (node-share app node))))
+      (- (abs (node-share app node)))
+      (/ depth (mark-size (current-visit app) node))))
+
+(defun label-place (lefts top width height used)
+  "The first of LEFTS where a label covers none of USED, a list of (LEFT TOP WIDTH)."
+  (find-if-not (lambda (left)
+                 (loop for (l tp w) in used
+                         thereis (and (< l (+ left width 6)) (< left (+ l w 6))
+                                      (< (abs (- tp top)) (- height 1)))))
+               lefts))
+
 (defun draw-labels (app)
   "Name as many nodes as fit without names covering each other."
   (let ((project (make-projector app)) (font (app-font app))
@@ -521,8 +536,7 @@ changed."
             do (multiple-value-bind (x y depth)
                    (funcall project (node-x node) (node-y node) (node-z node))
                  (when (and x (< -50 x (app-width app)) (< *bar-height* y (app-height app)))
-                   (push (list rank (/ depth (mark-size (current-visit app) node)) node x y)
-                         wanted))))
+                   (push (list rank (label-order app node rank depth) node x y) wanted))))
     (setf wanted (sort wanted (lambda (a b)
                                 (or (< (first a) (first b))
                                     (and (= (first a) (first b)) (< (second a) (second b)))))))
@@ -541,12 +555,15 @@ changed."
                     (width (text-width font label))
                     (height (font-cell-height font))
                     (offset (if (cube-p node) (* 1.1 (cube-reach app node)) 4))
-                    (left (if (cube-p node) (- x (/ width 2)) (+ x 9)))
-                    (top (if (cube-p node) (+ y offset 4) (- y (/ height 2)))))
-               (unless (and (plusp rank)
-                            (loop for (l tp w) in used
-                                    thereis (and (< l (+ left width 6)) (< left (+ l w 6))
-                                                 (< (abs (- tp top)) (- height 1)))))
+                    (top (if (cube-p node) (+ y offset 4) (- y (/ height 2))))
+                    (lefts (cond ((cube-p node) (list (- x (/ width 2))))
+                                 ;; Busy code may have its name on the other side.
+                                 ((eql rank 1.5) (list (+ x 9) (- x width 9)))
+                                 (t (list (+ x 9)))))
+                    (left (if (plusp rank)
+                              (label-place lefts top width height used)
+                              (first lefts))))
+               (when left
                  (push (list left top width) used)
                  (incf drawn)
                  (when (< rank 5)

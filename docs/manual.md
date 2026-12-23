@@ -206,6 +206,8 @@ project's code was seen running leaves no timings. While timings are shown:
 - Clicking a definition, or moving to it with the keys, scales the lines to the
   time spent beneath it. Clicking it again, or `RET`, opens it in Emacs. Click an
   empty spot or press `C-g` for the whole project.
+- Clicking a file shows its share of the time and its busiest definitions in the line at
+  the bottom. Click one of those definitions to go further down.
 - Opening a dependency shows the time that the project you came from spent in it,
   with lines from the gold cube to what it called. This works during a run too.
   `C-c p` there profiles the dependency by itself instead.
