@@ -47,10 +47,11 @@
                                  (accessor-names (head-name (definition-cst definition))
                                                  (cst-form (definition-cst definition))))))))))
 
-(defun users-in (project)
+(defun users-in (project &optional (definitions (project-definitions project)))
+  "The USERs among DEFINITIONS of PROJECT."
   (let ((resolver (make-project-resolver (project-packages project) (project-definitions project)
                                          (project-live-p project))))
-    (loop for definition in (project-definitions project)
+    (loop for definition in definitions
           collect
           (let ((uses (make-hash-table :test 'equal)))
             (map-uses (lambda (ref target)

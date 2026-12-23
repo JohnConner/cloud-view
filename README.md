@@ -176,7 +176,8 @@ nothing in the project could catch.*
 - **Memory** (`C-c m`): the same lines for what was allocated.
 - **Following one call.** Clicking a definition scales the lines to the time beneath it.
 - **Going down to the busy code.** Inside a file or a function (`z`), only what took time
-  is shown. `h` brings back the rest.
+  is shown. `h` brings back the rest. It goes on into other projects, which open on just
+  the code that yours used.
 - **Recent time only** (`C-c r`), and **counting from zero** (`C-c z`).
 - **Saving** (`C-x C-s`), **opening** (`C-c o`) and **comparing** (`C-c c`) runs, to see if
   a change helped.
@@ -253,7 +254,8 @@ Meta, as in Emacs, so it does not close the window.
 
 | Keys | |
 |---|---|
-| `z`, `^` | go into the selected file or definition, go back out |
+| `z`, `^` | go into the selected file or definition, go back out, also to the project before |
+| `y` | the whole project again, from however far inside |
 | `h` | inside, show or hide what took no time |
 | `v` | the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | only what is around the selection; widen, narrow |

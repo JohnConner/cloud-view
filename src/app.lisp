@@ -197,7 +197,7 @@
 
 (defun arrive (app)
   "Call after the first of VISITS has changed."
-  (reset-camera app)
+  (reset-view app)
   ;; Start close and let the camera pull back, as if coming out of the cube.
   (setf (app-distance app) 3.0
         (app-hover app) nil
@@ -675,7 +675,10 @@ one that its timings come from. Signals an error when there is none."
        (when (string= name "sbcl")
          (setf (dependency-status dependency) (system-status name)))
        (ecase (dependency-status dependency)
-         (:openable (visit-designator app name))
+         (:openable (let ((from (current-visit app)))
+                      (visit-designator app name
+                                        :then (lambda (visit)
+                                                (enter-dependency app visit from)))))
          (:builtin (say app "~:[~A is part of the Lisp system, with no project source to show~;~*~A~]"
                         (string= name "sbcl") name (sbcl-source-advice)))
          (:missing (say app "~A is not installed. Try (ql:quickload ~S)" name name)))))))

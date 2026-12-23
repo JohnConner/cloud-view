@@ -428,6 +428,65 @@
     (is (search "uses nothing" (app-message app)))
     (is (null (ast-graph::visit-circle visit)))))
 
+(defun open-inner (app)
+  "Click the cube of the inner project, and wait for that."
+  (ast-graph::open-cube app (node (ast-graph::current-graph app) "inner"))
+  (loop repeat 400
+        until (string= "inner" (current-name app))
+        do (sleep 0.05) (ast-graph::run-results app)))
+
+(test going-on-inside-a-dependency
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (let ((graph (ast-graph::visit-graph visit)))
+      (ast-graph::activate app (node graph "main.lisp"))
+      (open-inner app)
+      (let ((inner (first (app-visits app))))
+        (is-true (ast-graph::current-inside inner))
+        (is (equal '("measure" "outer") (shown-labels app)) "Only what outer called")
+        (is (search "Used by outer" (ast-graph::circle-title (ast-graph::visit-circle inner))))
+        (is (search "40.0%" (app-message app)))
+        ;; A step out leads back to where the user was.
+        (press app "^")
+        (is (eq visit (first (app-visits app))))
+        (is (string= "main.lisp" (node-label (ast-graph::inside-center
+                                              (ast-graph::current-inside visit)))))
+        (is (string= "Back in main.lisp of outer" (app-message app)))
+        ;; The whole project, from there and from the dependency
+        (press app "y")
+        (is (null (ast-graph::visit-circle visit)))
+        (open-inner app)
+        (press app "y")
+        (is (null (ast-graph::visit-circle (first (app-visits app)))))
+        (press app "^")
+        (is (eq visit (first (app-visits app))) "Also from the whole of it")))))
+
+(test a-dependency-without-timings
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))))
+    ;; From the whole project all of it opens, as before.
+    (open-inner app)
+    (is (null (ast-graph::visit-circle (first (app-visits app)))))
+    (press app "^")
+    (ast-graph::activate app (node (ast-graph::visit-graph visit) "main.lisp"))
+    (open-inner app)
+    (is (member "measure" (shown-labels app) :test #'string=))
+    (is-true (ast-graph::current-inside (first (app-visits app))))))
+
+(test the-files-of-a-project
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (press app "z")
+    (is (eq :project (node-kind (ast-graph::inside-center (ast-graph::current-inside visit)))))
+    (is (equal '("inner" "main.lisp" "outer") (shown-labels app)))
+    (let ((names (ast-graph::longer-names
+                  (let ((graph (ast-graph::make-graph)))
+                    (dolist (file '(#p"/x/a/read.lisp" #p"/x/b/read.lisp" #p"/x/b/other.lisp")
+                                  graph)
+                      (vector-push-extend
+                       (ast-graph::make-node :kind :file :file file :label (file-namestring file))
+                       (graph-nodes graph)))))))
+      (is (equal '("a/read.lisp" "b/read.lisp")
+                 (sort (loop for name being the hash-values of names collect name)
+                       #'string<))))))
+
 (test columns-of-a-flow
   (let* ((nodes (loop for name in '("a" "b" "c" "d")
                       collect (ast-graph::make-node :label name :kind :function)))
@@ -437,6 +496,11 @@
                (loop for column in (ast-graph::flow-columns (first nodes) nodes lines)
                      collect (sort (mapcar #'node-label column) #'string<)))
         "Those that need each other are side by side")
+    ;; Code that calls itself around a corner still goes from left to right.
+    (let ((lines (loop for (from to) in '((0 1) (1 2) (2 3) (3 1))
+                       collect (ast-graph::make-edge :from (nth from nodes)
+                                                     :to (nth to nodes)))))
+      (is (= 4 (length (ast-graph::flow-columns (first nodes) nodes lines)))))
     (let ((places (ast-graph::flow-places (list (list (first nodes))
                                                 (loop repeat 30 collect (ast-graph::make-node))))))
       (is (= 31 (length places)))

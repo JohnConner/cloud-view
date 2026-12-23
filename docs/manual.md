@@ -88,7 +88,12 @@ to the same view as before. The names at the top say where you are.
 
 The drawing reads from left to right: each definition is to the right of what uses it.
 What leads out of the file ends in the last column, at the other file or the cube of the
-other project, and a click goes on there.
+other project, and a click goes on there. Another project opened this way shows only what
+the one you came from uses in it: those definitions, and the files that they lead to. `^`
+there goes back to where you were before.
+
+`y` shows the whole project again, from however far inside. `z` with nothing selected shows
+the files of the project, and which leads to which.
 
 While timings are shown:
 
@@ -231,8 +236,8 @@ project's code was seen running leaves no timings. While timings are shown:
   empty spot or press `C-g` for the whole project.
 - Clicking a file goes into it and shows only its code that took time. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
-- Opening a dependency shows the time that the project you came from spent in it,
-  with lines from the gold cube to what it called. This works during a run too.
+- Opening a dependency shows the time that the project you came from spent in it, and
+  only the code that took it, from the gold cube on. This works during a run too.
   `C-c p` there profiles the dependency by itself instead.
 - `C-c m` switches the lines between CPU time and the memory that was allocated, in
   the same run. This works in a comparison and with saved timings too. Memory is

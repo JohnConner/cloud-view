@@ -38,7 +38,12 @@
     (destructuring-bind (left right bottom top) bounds
       ;; The bars at the top and the names at the right need some room.
       (when (current-inside (current-visit app))
-        (setf right (+ right (* 0.2 (- right left))) room 1.12))
+        (let ((width (- right left)))
+          (incf right (* 0.2 width))
+          ;; A cube is wider than a point.
+          (when (cube-p (inside-center (current-inside (current-visit app))))
+            (decf left (* 0.08 width)))
+          (setf room 1.12)))
       (values (list (/ (+ left right) 2.0) (+ (/ (+ bottom top) 2.0) (* 0.07 (- top bottom))) 0.0)
               (max 5.0 (/ (* room (max (- top bottom)
                                        (/ (* (- right left) (app-height app)) (app-width app))))
@@ -443,6 +448,7 @@ Returns true if there is anything to say about it."
       (loop for (label command) in (cond
                                      ((current-inside visit)
                                       (list* '("Back  ^" go-out)
+                                             '("Whole project  y" show-project)
                                              (cond ((plusp (inside-others (current-inside visit)))
                                                     '(("All  h" show-others)))
                                                    ((and (visit-profile visit)
@@ -557,7 +563,7 @@ busiest, or else the nearest."
           do (let* ((number (second (marked-p (current-visit app) node)))
                     (label (format nil "~@[~D. ~]~:[~;* ~]~A~@[ ~A%~]" number
                                    (and (null (node-owner node)) (bookmark-of app node))
-                                   (node-label node)
+                                   (inside-label (current-visit app) node)
                                    (let ((share (round (* 100 (node-share app node)))))
                                      (cond ((zerop (node-share app node)) nil)
                                            ((profile-comparison
