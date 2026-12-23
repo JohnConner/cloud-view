@@ -57,6 +57,7 @@ settings, as [Directories](#directories) explains.
   - [Measuring performance](#measuring-performance)
   - [Looking into a running Lisp](#looking-into-a-running-lisp)
   - [Finding and keeping things](#finding-and-keeping-things)
+  - [Letting Claude drive](#letting-claude-drive)
   - [Safety](#safety)
 - [Keys](#keys)
 - [Setup](#setup)
@@ -205,6 +206,7 @@ nothing in the project could catch.*
 - **Recent time only** (`C-c r`), and **counting from zero** (`C-c z`).
 - **Saving** (`C-x C-s`), **opening** (`C-c o`) and **comparing** (`C-c c`) runs, to see if
   a change helped.
+- **Only running the tests** (`C-c t`), to read what they say.
 - **Playback** (`m`): the run again on a time bar, to see which code was busy when.
 
 ![35 definitions and cubes, with thick lines between the busiest](docs/pictures/top-level.png)
@@ -251,6 +253,24 @@ made with `save-lisp-and-die`. The manual says
   from Quicklisp's local projects and downloaded libraries.
 - **Bookmarks with notes** (`b`), and a list of those of all projects (`j`).
 - **Images** (`i`): saves the view as a PNG file.
+
+### Letting Claude drive
+
+Claude Code, or any other program that runs under your account, can see what a viewer shows and
+drive it, if you start it with `--control` or press `C-c d` in it:
+
+    ./cloud-view --control my-system
+    ./cloud-view --tell status
+    ./cloud-view --tell zoom-on function path-reset
+    ./cloud-view --tell source
+
+- **It sees** the project, the view, what is selected, a list of what is on screen, the code of
+  each definition and file, and pictures of the window.
+- **It drives** with a fixed list of commands: open a project, find something by name, pan,
+  rotate, zoom, go in and out, open a file in Emacs, profile, run the tests and so on.
+- **You keep the say.** A violet notice shows while this is on, with the last command. Another
+  program can't press keys, have an expression evaluated, or answer when the viewer asks whether
+  code may run. The [manual](docs/manual.md#letting-another-program-drive) has all of it.
 
 ### Safety
 
@@ -325,6 +345,7 @@ page keys the same as `C-v` and `M-v`.
 | Keys | |
 |---|---|
 | `C-c p`, `q` | profile, stop; then `q` hides the timings or shows them again |
+| `C-c t` | run the test suite and show what it says |
 | `C-c m` | switch between CPU time and allocated memory |
 | `C-c r`, `C-c z` | only recent time or all of it, count from zero |
 | `C-x C-s`, `C-c o` | save timings, open saved ones |
@@ -339,6 +360,7 @@ page keys the same as `C-v` and `M-v`.
 |---|---|
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
 | `i` | save the view as a PNG image |
+| `C-c d` | let other programs of yours, like Claude Code, see and drive the viewer, or stop that |
 | `M-x` | run a command by name |
 | `C-g` | cancel |
 | `C-x C-c` | quit |
@@ -404,7 +426,7 @@ definitions, and takes 10 to 20 seconds to open the first time.
 
 ### Another user account for running code
 
-Code that runs under your own account can do whatever you can. Before `C-c p`, `r` or `C-c e`
+Code that runs under your own account can do whatever you can. Before `C-c p`, `C-c t`, `r` or `C-c e`
 runs a project that way, the viewer warns you and asks. The first choice is to set up another
 account for it:
 
@@ -452,7 +474,7 @@ set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSE
 | The viewer itself | ASDF, or the script's own place |
 | Bookmarks, saved timings, layouts, the search list, projects that may run as you | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
 | The entry among your applications, after `--install` | `(uiop:xdg-data-home "applications/")` |
-| Compiled files, the socket for Emacs | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
+| Compiled files, the sockets for Emacs and for programs that drive the viewer | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
 | Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
 | Temporary files | `(uiop:temporary-directory)`, which follows `TMPDIR` |
 
@@ -483,11 +505,15 @@ your account, the viewer asks once more, unless you have said that you trust the
 |---|---|---|
 | `C-c p`, new Lisp | the project, its dependencies, their `.asd` files, and the tests or expression | a new process, under your account or the one set with `C-c u` |
 | `r` | the project, its dependencies, their `.asd` files, and the tests or expression | the same |
+| `C-c t` | the project, its dependencies, their `.asd` files, and the tests | the same |
 | `C-c e` | the `.asd` files of the project and its dependencies | the same |
 | `C-c p`, running Lisp | what `C-c p` runs in a new Lisp | that Lisp, under its account |
 | Control-click on a variable | `src/value-printer.lisp`, and the program's `print-object` methods | that Lisp, under its account |
 | `t` on a function | `src/tracer.lisp`, which wraps that function until you stop | that Lisp, under its account |
 | opening a project while attached | `src/asdf-facts.lisp`, which looks at systems that are defined already | that Lisp, under its account |
+
+A program that drives the viewer can start the first four, without an expression of its own. You
+are then asked even about a project that you trust.
 
 When it starts, the viewer loads its own code and libraries, and your SBCL init file.
 
@@ -529,6 +555,9 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes
 - `src/image.lisp` saves the view as an image
+- `src/test-run.lisp` runs the tests and shows what they say
+- `src/control.lisp` lets other programs see and drive the viewer, and `src/control-client.lisp` is
+  what `--tell` runs
 - `src/icon.lisp` draws the icon and makes the entry among the applications
 - `src/preview.lisp` shows source
 - `src/trace.lisp` shows calls, and `src/tracer.lisp` is the part that runs in the other Lisp

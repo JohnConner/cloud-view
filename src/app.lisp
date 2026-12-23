@@ -2,17 +2,21 @@
 
 ;;; The state of the viewer, and moving from one project to the next.
 
+(defparameter *focus-size* 2.5)
+
 (defstruct app
   ;; Where the user is. The first of VISITS is on screen and the rest is the
   ;; trail behind it. FORWARD holds what PREVIOUS-PACKAGE left.
   (visits '()) (forward '())
   ;; Camera
   (rot-x 20.0) (rot-y 0.0)
+  (roll 0.0)             ; how far the picture is turned, clockwise in degrees
   (distance 15.0)
   (auto-fit t)           ; follow the size of the cloud until the user zooms
   (center (list 0.0 0.0 0.0))
   (pan (list 0.0 0.0))   ; offset of the view, from dragging with the right button
   (focus nil)            ; node to keep in the middle
+  (focus-size *focus-size*) ; how much to enlarge the picture for that
   (magnification 1.0)    ; how much the picture is enlarged, from zooming
   (zoom-left 0.0)        ; logarithm of the zoom that the next frames still have to do
   (zoom-place nil)       ; (x y) in the window that stays where it is meanwhile
@@ -42,6 +46,9 @@
   (checking nil)         ; function that stops the check of an .asd file that is going on
   (attached nil)         ; running Lisp to read variables in: :EMACS or a port
   (image nil)            ; file to save the next frame to
+  (picture nil)          ; (FILE . FUNCTION) for a picture that another program wants, or NIL
+  (control nil)          ; the LISTENER for programs that drive the viewer, while that is on
+  (control-last nil)     ; the last thing that one of them did
   (tracing nil)          ; the TRACING whose calls are shown
   (bookmarks :unknown)   ; list of BOOKMARKs once the file has been read
   (search-index (make-hash-table :test 'equal :synchronized t)) ; designator -> SEARCHED
@@ -178,6 +185,7 @@
   (setf (app-auto-fit app) t
         (app-focus app) nil
         (app-magnification app) 1.0
+        (app-roll app) 0.0
         (app-zoom-left app) 0.0
         (app-pan app) (list 0.0 0.0)))
 
@@ -312,6 +320,7 @@ before it is laid out, and THEN with the visit when it is on screen."
   stop       ; function that stops the profiled Lisp, once there is one
   stopped    ; true when the user has stopped it
   place      ; :NEW, :EMACS or a port
+  (then nil) ; function to call at the end instead of saying how it went, if there are timings
   (checked nil) ; true once its Lisp has said what ASDF knows
   ;; VISIT shows this as soon as there are samples in its project.
   (profile (make-profile :live t)))
@@ -369,11 +378,12 @@ before it is laid out, and THEN with the visit when it is on screen."
   (setf (profile-live (job-profile job)) live)
   (update-inherited-timings app (job-visit job)))
 
-(defun profile-visit (app visit work place)
-  "Run WORK in PLACE and show the time it takes on the lines of VISIT, while it runs."
+(defun profile-visit (app visit work place &optional then)
+  "Run WORK in PLACE and show the time it takes on the lines of VISIT, while it runs. THEN is
+for JOB-THEN."
   (stop-job app)
   (let* ((project (visit-project visit)) (name (project-name project))
-         (job (make-job :visit visit :place place)))
+         (job (make-job :visit visit :place place :then then)))
     (setf (app-job app) job
           (profile-work (job-profile job)) (describe-work work)
           (visit-selected visit) nil   ; or the lines would show only the time beneath it
@@ -454,6 +464,8 @@ before it is laid out, and THEN with the visit when it is on screen."
     (setf (app-job app) nil)
     (let ((profile (and (job-shown-p job) (job-profile job))))
       (when profile (setf (app-job-ended app) (get-internal-real-time)))
+      (let ((then (shiftf (job-then job) nil)))
+        (when (and then profile) (return-from show-end (funcall then))))
       (cond ((and failure (null profile)) (say-failure app result))
             ((null profile)
              (say app "Nothing in ~A ran for long enough to measure. ~
@@ -621,12 +633,14 @@ one that its timings come from. Signals an error when there is none."
 (defun node-place (node)
   (format nil "~A:~D" (file-namestring (node-file node)) (node-line node)))
 
-(defun select (app node &key focus)
+(defun select (app node &key focus (size *focus-size*))
   (let ((visit (current-visit app)))
     (when visit
       (setf (visit-selected visit) node)
       ;; Inside a file or a definition all is in the window already.
-      (when focus (setf (app-focus app) (if (current-inside visit) nil node)))
+      (when focus
+        (setf (app-focus app) (if (current-inside visit) nil node)
+              (app-focus-size app) size))
       (when (visit-profile visit)
         (set-scope (visit-graph visit) (visit-profile visit) (scope-node visit)))
       (follow-selection app)

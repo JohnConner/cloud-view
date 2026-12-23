@@ -25,7 +25,7 @@ overview, the setup and the table of keys, and says where the data and cache dir
 - [Bookmarks](#bookmarks)
 - [Searching many projects](#searching-many-projects)
 - [Profiling](#profiling), and [playing a run back](#playing-a-run-back)
-- [What the tests reach](#what-the-tests-reach)
+- [What the tests reach](#what-the-tests-reach), and [running them](#running-the-tests)
 - [Attaching to a running Lisp](#attaching-to-a-running-lisp)
 - [Attaching to a saved image](#attaching-to-a-saved-image)
 - [Watching a function in a running Lisp](#watching-a-function-in-a-running-lisp)
@@ -33,6 +33,7 @@ overview, the setup and the table of keys, and says where the data and cache dir
 - [Running code under another account](#running-code-under-another-account)
 - [Checking the view against ASDF](#checking-the-view-against-asdf)
 - [Saving an image](#saving-an-image)
+- [Letting another program drive](#letting-another-program-drive)
 
 ## What you see
 
@@ -72,6 +73,9 @@ their own, such as [packages](#packages), explain them at the top.
 
 - **Amber**, at the top: the view may differ from what ASDF loads. See
   [Checking the view against ASDF](#checking-the-view-against-asdf).
+- **Violet**, at the lower right: other programs can drive the viewer. It has the last thing that
+  one did, and a click stops it. See
+  [Letting another program drive](#letting-another-program-drive).
 - **Blue**, at the bottom: code that took next to no time is hidden, and `h` shows it. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
 
@@ -436,6 +440,13 @@ missed. If a test fails, what was reached until then is shown, with the error. I
 never started, because one of their files didn't compile, nothing is marked, and a popup has
 what the compiler said.
 
+## Running the tests
+
+`C-c t` runs the test suite in a new Lisp without measuring anything, and shows the end of what it
+printed in a popup. The title says how many tests failed if the output does, in one of the ways
+that the usual test libraries have. Otherwise it only says that they ran to the end, and what
+they printed has to tell. `C-g` stops the run.
+
 ## Attaching to a running Lisp
 
 There is no command for this alone. The viewer asks which Lisp to use the first time
@@ -539,7 +550,7 @@ stops after five seconds. Printing uses the program's own `print-object` methods
 
 ## Running code under another account
 
-Opening a project and looking around in it never runs its code. `C-c p`, `r` and `C-c e` do, in
+Opening a project and looking around in it never runs its code. `C-c p`, `C-c t`, `r` and `C-c e` do, in
 another Lisp. That Lisp has your permissions, unless the project has an account of its own.
 
 ### The question before a run
@@ -680,3 +691,57 @@ other buttons and the line at the bottom are left out. Labels, legends, marks,
 timings and open popups are in it, and the size is that of the window. The suggested
 name is one that is free, in your desktop's directory for pictures if it has one. A file that
 exists is never written over.
+
+## Letting another program drive
+
+Another program under your account, like Claude Code, can see what the viewer shows and drive it.
+That is off until you turn it on, with `cloud-view --control` or with `C-c d`, and `C-c d` or
+closing the viewer ends it. As long as it is on, a violet notice says so. If several viewers have
+it on, the one where you turned it on last is driven.
+
+The other program runs `cloud-view --tell` with a command and perhaps an argument. It prints the
+answer, and ends with 0 if that went well, with 1 if not, and with 2 if no viewer lets itself be
+driven. `cloud-view --tell help` lists all commands.
+
+| To look | |
+|---|---|
+| `status` | the project, the view, the selection, timings, and what goes on |
+| `list [TEXT]` | what is on screen: kind, name, place, share of the time, and where in the window |
+| `source [NAME]` | the code of the selected or named definition or file |
+| `lines [NAME]` | what the lines on screen connect it with |
+| `popup` | the text of the popup that is open |
+| `picture [FILE.png]` | save a picture of the window, by default in the cache directory. It never replaces a file of yours |
+| `wait [SECONDS]` | wait until loading, runs and questions are over |
+
+| To drive | |
+|---|---|
+| `open PROJECT`, `back`, `forward`, `refresh` | the project |
+| `select NAME`, `zoom-on NAME` | find something, or also bring it to the middle, large |
+| `pan left`, `right`, `up` or `down`, `[PERCENT]` | look further to that side, by a quarter of the window or as much as you say |
+| `rotate clockwise` or `counterclockwise`, `[DEGREES]` | turn the picture. `C-l` or `fit` makes it upright again |
+| `turn left`, `right`, `up` or `down`, `[DEGREES]` | turn the cloud in space, like dragging |
+| `zoom-in`, `zoom-out`, `zoom PERCENT`, `fit` | the size |
+| `level packages`, `files`, `definitions`, `forms`, `less` or `more` | the [level of detail](#levels-of-detail) |
+| `enter [NAME]`, `out`, `top` | go into a file or definition, and back out |
+| `around [NAME]`, `wider`, `narrower`, `path NAME` | what is around a definition, or the way to another |
+| `show packages`, `classes`, `conditions`, `impact`, `unused` or `everything` | the other views |
+| `code`, `edit [NAME]` | show the source in a popup, or open it in Emacs |
+| `profile [NAME]` | measure CPU time and memory of the test suite, and then show NAME |
+| `test`, `coverage`, `check` | the same as `C-c t`, `r` and `C-c e` |
+| `memory`, `hide-unused`, `stop` | with timings: the other measure, what took no time, and the end of the run |
+
+A name can be written as it is said: `path reset` finds `path-reset`. The kind can come first, as
+in `file keys`, `function run` or `parameter count`, and a place like `main.lisp:12` works too.
+Where several things fit, nothing happens, and the answer lists them.
+
+**What it can't do.** A request is looked up in this list and nothing else. None of it is ever
+evaluated, and there is no command for keys, for an expression to run, for a running Lisp, for the
+account of a project or for quitting. When the viewer asks something, it takes no commands until
+you have answered in the window, so whether code runs under your account stays yours to say. It
+asks each time that another program wants to run something, even if you have said that you trust
+the project, unless the project has an account of its own.
+
+**Who can use it.** The requests go through a Unix socket in the viewer's cache directory, in a
+part that only your account can open. Any program that runs under your account could use it, but
+such a program can read your files anyway. What the other program gets to see leaves your
+computer if that program sends it somewhere, as Claude Code does with what it reads.

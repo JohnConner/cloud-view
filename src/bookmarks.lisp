@@ -105,13 +105,13 @@ between definitions that are named alike."
   "The BOOKMARK on NODE of the current project, or NIL."
   (and node (gethash (definition-of node) (bookmarked-nodes app (current-visit app)))))
 
-(defun go-to-node (app visit node)
+(defun go-to-node (app visit node &optional (size *focus-size*))
   "Select NODE of VISIT, which is on screen, and move there."
   (let ((circle (visit-circle visit)))
     (when (and circle (not (gethash node (circle-places circle))))
       (leave-circle visit)
       (reset-camera app)))
-  (select app node :focus t))
+  (select app node :focus t :size size))
 
 ;;; Commands
 

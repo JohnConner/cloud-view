@@ -371,15 +371,19 @@ own code, as shares."
     (values (/ (float all 1.0) total) (/ (float own 1.0) total))))
 
 (defun time-in-file (profile file)
-  "How much of the project's time was spent in the definitions of FILE with all they
+  "TIME-WHERE for the definitions in FILE."
+  (time-where profile (lambda (node) (equal file (node-file node)))))
+
+(defun time-where (profile test)
+  "How much of the project's time was spent in the definitions that pass TEST with all they
 called, as a share, and a list of (NODE . SHARE) for each of them, the busiest first. The
-third value is the share of the time in the code of FILE itself."
+third value is the share of the time in their own code."
   (let ((all 0) (own 0) (counts (make-hash-table :test 'eq)) (total (max 1 (profile-samples profile))))
     (flet ((share (count) (/ (float count 1.0) total)))
       (loop for (count . path) in (profile-paths profile)
             for here = (remove-if-not (lambda (node)
                                         (and (node-definition node)
-                                             (equal file (node-file node))))
+                                             (funcall test node)))
                                       (remove-duplicates path))
             do (when here
                  (incf all count)
@@ -606,6 +610,7 @@ can be found."
      (etypecase work
        (null '())
        ((eql :check) (list :check t))
+       ((eql :test) (list :test t))
        ((cons (eql :coverage)) ; and an expression, or NIL for the tests
         (list :coverage t :expression (second work)))
        (integer (list :watch work))
@@ -811,7 +816,7 @@ the original may be out of reach of the other account."
 
 (defun run-job (project work place on-start &optional (on-progress #'identity))
   "Profile PROJECT and return the runner's result. WORK is NIL for the test suite,
-a string to evaluate, :CHECK to only evaluate the .asd file, (:COVERAGE STRING-OR-NIL) to
+a string to evaluate, :TEST to run the test suite without measuring, :CHECK to only evaluate the .asd file, (:COVERAGE STRING-OR-NIL) to
 find out what that evaluation or the test suite reaches, a number of seconds to watch what
 the Lisp does by itself, or :WATCH to do that until stopped. PLACE is :NEW, :EMACS or a port. Calls ON-START with
 a function that stops the job, and ON-PROGRESS with each result so far."

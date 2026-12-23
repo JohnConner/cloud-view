@@ -6,6 +6,8 @@
 
 (defparameter *usual-account* "cloudview" "The name to suggest for the other account.")
 
+(defvar *driven* nil "True while another program drives the viewer, see control.lisp.")
+
 ;;; What the user has said about it. This must not be in CAST.sexp: that file can come with
 ;;; the project, which could then say of itself that it is trusted.
 
@@ -86,6 +88,8 @@ open goes away with the menu, unless the function opens another one."
   (ecase what
     (:profile (format nil "Profiling ~A compiles and runs its code, and that of what it ~
                            depends on." name))
+    (:test (format nil "Testing ~A compiles and runs its code, and that of what it depends on."
+                   name))
     (:coverage (format nil "Showing what is reached in ~A compiles and runs its code, and that ~
                             of what it depends on." name))
     (:check (format nil "Checking ~A evaluates its .asd file, and those of what it depends on. ~
@@ -98,7 +102,8 @@ open goes away with the menu, unless the function opens another one."
     (show-notice
      app "THIS CODE WOULD RUN WITH YOUR PERMISSIONS" '()
      (paragraphs
-      (describe-running what name)
+      (format nil "~:[~;Another program asks for this, not you. ~]~A" *driven*
+              (describe-running what name))
       (format nil "No other user account is set for ~A. So this code could do whatever you can: ~
                    read, change and delete your files, with your keys and other projects among ~
                    them, and send them somewhere." name)
@@ -106,15 +111,18 @@ open goes away with the menu, unless the function opens another one."
                    some commands that need your password once, and the viewer shows them to you."))
      *alarm-color*)
     (choose app (format nil "Run the code of ~A? " name)
-            (list (if (account-exists-p account)
-                      (cons (format nil "Run it as the account ~A" account)
-                            (lambda () (try-account app visit account function)))
-                      (cons "Set up another account for it (shows the commands)"
-                            (lambda () (ask-for-account app visit function))))
-                  (cons "Run it as me, this once" function)
-                  (cons (format nil "Run it as me from now on: I trust ~A and what it uses" name)
-                        (lambda () (set-trusted project t) (funcall function)))
-                  (cons "Don't run it" (lambda () (say app "Nothing was run")))))))
+            (remove
+             nil
+             (list (if (account-exists-p account)
+                       (cons (format nil "Run it as the account ~A" account)
+                             (lambda () (try-account app visit account function)))
+                       (cons "Set up another account for it (shows the commands)"
+                             (lambda () (ask-for-account app visit function))))
+                   (cons "Run it as me, this once" function)
+                   (unless *driven*
+                     (cons (format nil "Run it as me from now on: I trust ~A and what it uses" name)
+                           (lambda () (set-trusted project t) (funcall function))))
+                   (cons "Don't run it" (lambda () (say app "Nothing was run"))))))))
 
 (defun ask-permission-there (app visit place user function)
   "The same for a Lisp that is running already. USER is the account that the project should
@@ -141,10 +149,11 @@ have in a new one, or NIL."
 
 (defun call-with-permission (app visit place what function)
   "Call FUNCTION, which runs code of the project of VISIT at PLACE. If that would be with the
-user's own permissions, ask before. WHAT is :PROFILE, :COVERAGE or :CHECK."
+user's own permissions, ask before. WHAT is :PROFILE, :TEST, :COVERAGE or :CHECK. That the user trusts
+the project counts only for what they start themselves, not while another program drives."
   (let* ((project (visit-project visit)) (user (profile-user project)))
     (cond ((and user (eq place :new)) (funcall function))
-          ((and (null user) (trusted-p project)) (funcall function))
+          ((and (null user) (trusted-p project) (not *driven*)) (funcall function))
           ((eq place :new) (ask-permission app visit what function))
           (t (ask-permission-there app visit place user function)))))
 

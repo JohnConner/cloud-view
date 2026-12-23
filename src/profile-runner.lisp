@@ -589,6 +589,7 @@ the second subform, from 0, of toplevel form 4. ALL and RAN count the expression
 
 (defun run-work ()
   (cond ((job :coverage) (find-coverage) 1)
+        ((job :test) (just-test) 1)
         ((job :watch)
          (call-sampled (lambda ()
                          (if (eq t (job :watch)) (loop (sleep 60)) (sleep (job :watch)))))
@@ -596,16 +597,38 @@ the second subform, from 0, of toplevel form 4. ALL and RAN count the expression
         ((job :expression) (run-expression))
         (t (run-tests))))
 
+;;; Only the test suite, with what it says
+
+(defvar *output-kept* 20000 "How many characters of the end of the output to pass on.")
+(defvar *said* nil "A stream with what the tests have printed.")
+
+(defun said ()
+  (and *said*
+       (let ((text (get-output-stream-string *said*)))
+         (subseq text (max 0 (- (length text) *output-kept*))))))
+
+(defun just-test ()
+  (setf *said* (make-string-output-stream))
+  (let ((finished nil))
+    ;; Some test suites end the Lisp when they are done.
+    (push (lambda () (unless finished (write-result (result :ended t) (job :output))))
+          sb-ext:*exit-hooks*)
+    (unwind-protect
+         (let ((*standard-output* (make-broadcast-stream *standard-output* *said*))
+               (*error-output* (make-broadcast-stream *error-output* *said*)))
+           (test-system))
+      (setf finished t))))
+
 ;;; Entry points
 
-(defun result (&key failure details uncompiled (runs 0) (steps *unsent*))
+(defun result (&key failure details uncompiled ended (runs 0) (steps *unsent*))
   "What to write. Later results have the same traces in the same places, and more. Only the
 timeline has just the STEPS that are new, because it is long."
   (list :facts *facts* :failure failure :details details :uncompiled uncompiled
         :runs runs :seconds (float *seconds* 1.0) :samples *samples*
         :traces (reverse *trace-list*) :timeline (timeline steps)
         :memory (reverse *memory-list*) :memory-samples *memory-notes*
-        :coverage *coverage*))
+        :coverage *coverage* :said (said) :ended ended))
 
 (defun write-result (result file)
   "Write to another file first, so that the viewer never sees half a result."
@@ -637,7 +660,7 @@ it can close this. That also happens when the viewer itself is gone."
   (clrhash *traces*)
   (clrhash *memory*)
   (when (job :user) (stop-with-input))
-  (setf *compiler-output* nil)
+  (setf *compiler-output* nil *said* nil)
   (let* ((runs 0) (details nil) (uncompiled nil)
          (failure (handler-case
                       (progn

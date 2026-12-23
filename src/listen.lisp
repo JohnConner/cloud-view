@@ -120,17 +120,21 @@ message for the user once it is known how that went."
 
 (defstruct listener socket path inode thread)
 
+(defun read-request (stream)
+  "A line from STREAM, unless it is too long."
+  (with-output-to-string (out)
+    (loop for char = (read-char stream)
+          for count from 0
+          until (char= char #\Newline)
+          do (when (> count *request-limit*) (error "That is too long"))
+             (write-char char out))))
+
 (defun answer-request (app stream)
   "Read a request from STREAM, have the event loop carry it out, and say how that went."
   (let ((answer nil) (done (bt:make-semaphore)))
     (flet ((answer (text) (unless answer (setf answer text) (bt:signal-semaphore done))))
       (handler-case
-          (let ((line (with-output-to-string (out)
-                        (loop for char = (read-char stream)
-                              for count from 0
-                              until (char= char #\Newline)
-                              do (when (> count *request-limit*) (error "That is too long"))
-                                 (write-char char out)))))
+          (let ((line (read-request stream)))
             (multiple-value-bind (number name file) (parse-request line)
               (let ((path (uiop:probe-file* (uiop:parse-native-namestring file) :truename t)))
                 (when (or (null path) (uiop:directory-pathname-p path))
@@ -147,9 +151,11 @@ message for the user once it is known how that went."
                 stream)
     (finish-output stream)))
 
-(defun start-listener (app &optional (directory (socket-directory)))
-  "Listen for Emacs. A viewer that was listening before no longer gets the requests."
-  (let* ((path (format nil "~A/socket" (private-directory directory)))
+(defun start-listener (app &optional (directory (socket-directory))
+                       &key (name "socket") (answer #'answer-request))
+  "Listen for Emacs, or with another NAME and ANSWER for something else. A viewer that was
+listening before no longer gets the requests."
+  (let* ((path (format nil "~A/~A" (private-directory directory) name))
          (socket (make-instance 'sb-bsd-sockets:local-socket :type :stream)))
     (handler-case (sb-posix:unlink path) (sb-posix:syscall-error ()))
     (sb-bsd-sockets:socket-bind socket path)
@@ -165,9 +171,10 @@ message for the user once it is known how that went."
                     (when client
                       (ignore-errors
                        (unwind-protect
-                            (answer-request app (sb-bsd-sockets:socket-make-stream
+                            (funcall answer app (sb-bsd-sockets:socket-make-stream
                                                  client :input t :output t :timeout 2
-                                                        :external-format :utf-8
+                                                        :external-format
+                                                        '(:utf-8 :replacement #\?)
                                                         :buffering :full))
                          (sb-bsd-sockets:socket-close client :abort t)))))))
               :name "cloud-view listener"))))

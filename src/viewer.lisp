@@ -76,11 +76,20 @@
           (unless (region-at app start-x start-y)
             (case button
               (1 (cond (grip (drag-nodes app grip x y))
-                       (t (turn-camera app (* dx 0.5) (* dy 0.5)))))
-              ;; A focused node would go back to the middle.
-              (t (when (app-focus app) (setf (app-focus app) nil (app-auto-fit app) nil))
-               (incf (first (app-pan app)) dx)
-               (incf (second (app-pan app)) dy)))))))))
+                       (t (turn-with-mouse app dx dy))))
+              (t (pan app dx dy)))))))))
+
+(defun turn-with-mouse (app dx dy)
+  "Turn the cloud the way the mouse went, also when the picture is turned."
+  (let ((roll (* (app-roll app) (/ (float pi 1.0) 180))))
+    (turn-camera app (* 0.5 (+ (* (cos roll) dx) (* (sin roll) dy)))
+                 (* 0.5 (- (* (cos roll) dy) (* (sin roll) dx))))))
+
+(defun pan (app dx dy)
+  "Move the picture by so many pixels."
+  ;; A focused node would go back to the middle.
+  (when (app-focus app) (setf (app-focus app) nil (app-auto-fit app) nil))
+  (setf (app-pan app) (list (+ (first (app-pan app)) dx) (+ (second (app-pan app)) dy))))
 
 (defun handle-button-up (app button x y)
   (let ((drag (shiftf (app-drag app) nil)))
@@ -146,15 +155,21 @@
 
 (defvar *running-app* nil "The APP whose window opened last.")
 
+(defvar *control* nil "True if other programs may drive the next viewer from the start.")
+
 (defun run-viewer (app)
   (let ((listener (handler-case (start-listener app)
                     (error (condition)
                       (say app "Emacs can't reach this viewer: ~A" condition)
                       nil))))
+    (when *control*
+      (handler-case (start-control app)
+        (error (condition) (say app "Other programs can't drive this viewer: ~A" condition))))
     (unwind-protect (run-window app)
       (setf (app-window app) nil)
       (end-tracing app)
       (save-layouts app)
+      (stop-control app)
       (when listener (stop-listener listener)))))
 
 (defun run-window (app)
@@ -201,6 +216,7 @@
                  (update app)
                  (when (app-image app) (save-image app))
                  (draw-frame app)
+                 (when (app-picture app) (save-window app))
                  (sdl2:gl-swap-window win)
                  (sdl2:delay 10))
           (:quit ()
@@ -246,4 +262,7 @@ a directory, .asd file or .lisp file. Without one, ask in the window."
                                  (setf (app-quit *running-app*) t)
                                  (sb-ext:exit :code 143 :abort t))))
   (let ((argument (uiop:getenvp "CLOUD_VIEW_PROJECT")))
+    (setf *control* (equal "1" (uiop:getenvp "CLOUD_VIEW_CONTROL")))
+    ;; Not for viewers that are started from what this one starts.
+    #+sbcl (sb-posix:unsetenv "CLOUD_VIEW_CONTROL")
     (unless (run-option argument) (view argument))))

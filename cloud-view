@@ -1,6 +1,13 @@
 #!/bin/sh
 # Usage: cloud-view [SYSTEM | PACKAGE | DIRECTORY | FILE]
 #        cloud-view --install | --uninstall    in the desktop's applications, with an icon
+#        cloud-view --control [...]    the same, and let other programs of yours drive it
+#        cloud-view --tell COMMAND [ARGUMENT]    drive that viewer. --tell help lists the commands
 here=$(dirname "$(readlink -f "$0")")
-CLOUD_VIEW_PROJECT="$1" exec "${CLOUD_VIEW_SBCL:-sbcl}" --noinform --disable-debugger --load "$here/ast-cloud.lisp" \
+if [ "$1" = --tell ]; then
+  exec "${CLOUD_VIEW_SBCL:-sbcl}" --script "$here/src/control-client.lisp" "$@"
+fi
+control=
+if [ "$1" = --control ]; then control=1; shift; fi
+CLOUD_VIEW_CONTROL="$control" CLOUD_VIEW_PROJECT="$1" exec "${CLOUD_VIEW_SBCL:-sbcl}" --noinform --disable-debugger --load "$here/ast-cloud.lisp" \
   --eval '(ast-graph:main)' --quit

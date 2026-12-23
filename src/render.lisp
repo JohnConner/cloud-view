@@ -131,7 +131,7 @@ the camera stays, and only the picture changes."
                    (setf (values middle fit) (turned-bounds app graph)))
                  (incf (app-distance app) (* 0.08 (- fit (app-distance app))))
                  (incf (app-magnification app)
-                       (* 0.08 (- (if focus 2.5 1.0) (app-magnification app)))))
+                       (* 0.08 (- (if focus (app-focus-size app) 1.0) (app-magnification app)))))
                 ((< (app-distance app) (* 1.05 (app-radius app)))
                  ;; The user zoomed while the camera was still on its way out, or the cloud has
                  ;; grown. Back off until all is in front of the camera, at the same size.
@@ -156,6 +156,8 @@ the camera stays, and only the picture changes."
            (cb (coerce (cos b) 'single-float)) (sb (coerce (sin b) 'single-float))
            (w (/ (app-width app) 2.0)) (h (/ (app-height app) 2.0))
            (distance (app-distance app))
+           (roll (* (app-roll app) (/ pi 180.0)))
+           (cr (coerce (cos roll) 'single-float)) (sr (coerce (sin roll) 'single-float))
            (scale (/ h (slope app))))
       (destructuring-bind (pan-x pan-y) (app-pan app)
         (lambda (x y z)
@@ -165,8 +167,8 @@ the camera stays, and only the picture changes."
                  (y1 (- (* ca y) (* sa z1)))
                  (depth (- distance (+ (* sa y) (* ca z1)))))
             (when (> depth 0.1)
-              (values (+ w pan-x (/ (* scale x1) depth))
-                      (- (+ h pan-y) (/ (* scale y1) depth))
+              (values (+ w pan-x (/ (* scale (+ (* cr x1) (* sr y1))) depth))
+                      (- (+ h pan-y) (/ (* scale (- (* cr y1) (* sr x1))) depth))
                       depth))))))))
 
 (defun point-at (app x y depth)
@@ -179,8 +181,11 @@ the camera stays, and only the picture changes."
         (destructuring-bind (pan-x pan-y) (app-pan app)
           (let* ((w (/ (app-width app) 2.0)) (h (/ (app-height app) 2.0))
                  (size (/ (* depth (slope app)) h))
-                 (right (* size (- x w pan-x)))
-                 (up (* size (- (+ h pan-y) y)))
+                 (across (* size (- x w pan-x)))
+                 (high (* size (- (+ h pan-y) y)))
+                 (cr (turn (app-roll app))) (sr (nth-value 1 (turn (app-roll app))))
+                 (right (- (* cr across) (* sr high)))
+                 (up (+ (* sr across) (* cr high)))
                  (near (- (app-distance app) depth))
                  (back (- (* ca near) (* sa up))))
             (mapcar #'+ (app-center app)
@@ -209,13 +214,15 @@ the user has zoomed, so that this doesn't swing out of sight."
     (let ((x (/ (app-width app) 2.0)) (y (/ (app-height app) 2.0)))
       (point-at app x y (depth-near app x y)))))
 
-(defun turn-camera (app dx dy)
-  "Turn the cloud by so many degrees around APP-PIVOT, which stays where it is drawn."
+(defun turn-camera (app dx dy &optional (roll 0.0))
+  "Turn the cloud by so many degrees around APP-PIVOT, which stays where it is drawn. ROLL turns
+the picture itself, clockwise."
   (let ((pivot (app-pivot app)))
     (multiple-value-bind (x y depth)
         (and pivot (apply (make-projector app) pivot))
       (incf (app-rot-y app) dx)
       (incf (app-rot-x app) dy)
+      (setf (app-roll app) (float (mod (+ (app-roll app) roll) 360) 1.0))
       (when x
         (setf (app-center app)
               (mapcar (lambda (center pivot now) (+ center (- pivot now)))
@@ -235,6 +242,7 @@ the user has zoomed, so that this doesn't swing out of sight."
     (gl:matrix-mode :modelview)
     (gl:load-identity)
     (gl:translate 0.0 0.0 (- (app-distance app)))
+    (gl:rotate (- (app-roll app)) 0.0 0.0 1.0)
     (gl:rotate (app-rot-x app) 1.0 0.0 0.0)
     (gl:rotate (app-rot-y app) 0.0 1.0 0.0)
     (destructuring-bind (x y z) (app-center app)
@@ -707,6 +715,28 @@ there is none. The second value is true if it is hidden."
                           (lambda (app)
                             (unless (app-minibuffer app)
                               (run-command app (gethash "h" *keymap*))))))))))))
+
+(defun draw-control-notice (app)
+  "Say for as long as other programs can drive the viewer that they can, and what they did last.
+A click stops it."
+  (when (app-control app)
+    (let* ((font (app-font app))
+           (lines (list "OTHER PROGRAMS CAN DRIVE THIS.  C-c d stops it"
+                        (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46)))
+           (width (+ 28 (reduce #'max lines :key (lambda (line) (text-width font line)))))
+           (height (+ 8 (* *line-height* (length lines))))
+           (x (max 4 (- (app-width app) width 8)))
+           (y (- (app-height app) *echo-height* height 8 (if (current-playback app) 88 0)
+                 ;; Above the notice in the middle if that leaves no room beside it
+                 (if (< (app-width app) 1250) (+ height 8) 0))))
+      (draw-box x y width height '(0.80 0.64 1.0) (if (mouse-in-p app x y width height) 1.0 0.94))
+      (loop for line in lines
+            for top from (+ y 5) by *line-height*
+            do (draw-text font line (+ x 14) top '(0.06 0.0 0.12)))
+      (add-region app x y width height
+                  (lambda (app)
+                    (unless (app-minibuffer app)
+                      (run-command app (gethash "C-c d" *keymap*))))))))
 
 (defun hide-marks (app visit)
   "Take the marks in VISIT away, and the flat view that they belong to."
@@ -1463,6 +1493,7 @@ their own: a list of rows, each a list of (COLOR LABEL)."
   (when (app-tracing app) (draw-calls app (app-tracing app)))
   (when (app-popup app) (draw-popup app (app-popup app)))
   (unless *for-image*
+    (draw-control-notice app)
     (when (app-loading app) (draw-loading app (app-loading app)))
     (when (app-help-p app) (draw-help app))
     (draw-echo-area app)))

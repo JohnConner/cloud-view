@@ -2530,6 +2530,171 @@ to another shell."
           (is (null (probe-file path)))
           (uiop:delete-directory-tree directory :validate t))))))
 
+;;; Other programs that drive the viewer
+
+(defun call-with-control (app function)
+  "Call FUNCTION with a function that sends a request to APP and returns the lines of the answer."
+  (uiop:with-temporary-file (:pathname temporary)
+    (let ((directory (uiop:ensure-directory-pathname
+                      (format nil "~A-control" (uiop:native-namestring temporary)))))
+      (ast-graph::start-control app directory)
+      (let ((path (ast-graph::listener-path (ast-graph::app-control app))))
+        (unwind-protect
+             (funcall function
+                      (lambda (command &optional (argument ""))
+                        (ask-control app path (format nil "~A~C~A~%" command #\Tab argument)))
+                      path)
+          (ast-graph::stop-control app)
+          (uiop:delete-directory-tree directory :validate t))))))
+
+(defun ask-control (app path text)
+  (let ((socket (make-instance 'sb-bsd-sockets:local-socket :type :stream)) (answer nil))
+    (sb-bsd-sockets:socket-connect socket path)
+    (unwind-protect
+         (let ((stream (sb-bsd-sockets:socket-make-stream socket :input t :output t)))
+           (write-string text stream)
+           (finish-output stream)
+           (bt:make-thread (lambda ()
+                             (setf answer (loop for line = (read-line stream nil)
+                                                while line collect line))))
+           (wait-until app (lambda () answer))
+           answer)
+      (sb-bsd-sockets:socket-close socket))))
+
+(defun says-p (text answer) (some (lambda (line) (search text line)) answer))
+
+(test other-programs-see-the-viewer
+  (let ((app (app-at (outer))))
+    (is (null (ast-graph::app-control app)) "It is off unless the user turns it on")
+    (call-with-control
+     app
+     (lambda (ask path)
+       (is (= #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat path)))))
+       (is (equal '("ok" "Project: outer") (subseq (funcall ask "status") 0 2)))
+       (is (says-p "function  helper  main.lisp:5" (funcall ask "list" "help")))
+       (is (= 2 (length (funcall ask "list" "help"))))
+       (is (string= "error" (first (funcall ask "source"))))
+       (is (says-p "Selected: function  helper" (funcall ask "select" "helper")))
+       (is (string= "helper" (node-label (selected app))))
+       (is (equal '("(defun helper (x)" "  (incf *count* x))") (cddr (funcall ask "source"))))
+       (is (says-p "(defun run" (funcall ask "source" "run")))
+       (is (says-p "(in-package" (funcall ask "source" "file main")))
+       (is (says-p "*count*" (funcall ask "lines")))
+       (is (string= "error" (first (funcall ask "source" "inner"))))))
+    (is (null (ast-graph::app-control app)))))
+
+(test other-programs-drive-the-viewer
+  (let ((app (app-at (outer))))
+    (call-with-control
+     app
+     (lambda (ask path)
+       (declare (ignore path))
+       (flet ((ok (&rest request) (is (string= "ok" (first (apply ask request))) "~A" request))
+              (refused (&rest request)
+                (is (string= "error" (first (apply ask request))) "~A" request)))
+         (ok "level" "files")
+         (is (= 2 (ast-graph::visit-level (first (app-visits app)))))
+         (ok "level" "definitions")
+         (ok "zoom-on" "broken syntax")
+         (is (string= "broken-syntax" (node-label (ast-graph::app-focus app))))
+         (ok "pan" "right")
+         (is (null (ast-graph::app-focus app)))
+         (is (= (* -0.25 (ast-graph::app-width app)) (first (ast-graph::app-pan app))))
+         (ok "pan" "up 10%")
+         (is (= (* 0.1 (ast-graph::app-height app)) (second (ast-graph::app-pan app))))
+         (ok "rotate" "clockwise 90 degrees")
+         (ok "rotate" "counterclockwise 30")
+         (is (= 60 (ast-graph::app-roll app)))
+         (ok "zoom-in")
+         (is (plusp (ast-graph::app-zoom-left app)))
+         (ok "enter" "file main")
+         (is (says-p "inside" (funcall ask "status")))
+         (ok "out")
+         (ok "open" "inner")
+         (is (= 2 (length (app-visits app))))
+         (ok "back")
+         (refused "pan" "sideways")
+         (refused "rotate" "clockwise #.(quit)")
+         (refused "zoom" "1e9")
+         (refused "select" "nowhere-to-be-found")
+         (refused "edit" "inner")
+         ;; Nothing else can be asked for: no keys, no commands by name, no Lisp.
+         (dolist (name '("quit" "quit-viewer" "execute-command" "HELP" "(quit)" "" "key" "eval"))
+           (refused name "x"))
+         (refused "status" "x"))))))
+
+(test other-programs-cannot-answer-the-viewer
+  (let ((app (app-at (outer))) (asked '()))
+    (call-with-control
+     app
+     (lambda (ask path)
+       (declare (ignore path))
+       (dolist (request '("profile" "test" "coverage" "check"))
+         (is (says-p "WAITING FOR THE USER" (funcall ask request)) "~A" request)
+         (is (app-minibuffer app))
+         ;; Whatever drives the viewer can look, but not answer.
+         (is (string= "ok" (first (funcall ask "status"))))
+         (is (says-p "waits for an answer" (funcall ask "select" "run")))
+         (is (says-p "waits for an answer" (funcall ask request)))
+         (is (app-minibuffer app))
+         (is (null (ast-graph::app-job app)))
+         (is (null (ast-graph::app-checking app)))
+         (push (ast-graph::popup-lines (ast-graph::app-popup app)) asked)
+         (press app "C-g"))
+       (is (every (lambda (lines) (says-p "Another program asks" lines)) asked))))
+    ;; That the user trusts the project doesn't count for what other programs start.
+    (with-data-home (home)
+      (let ((called 0) (visit (first (app-visits app))))
+          (ast-graph::set-trusted (ast-graph::visit-project visit) t)
+          (flet ((start () (ast-graph::call-with-permission app visit :new :profile
+                                                          (lambda () (incf called)))))
+            (start)
+            (is (= 1 called))
+            (let ((ast-graph::*driven* t)) (start))
+            (is (= 1 called))
+            (is (app-minibuffer app))
+            (is (null (find "trust" (ast-graph::minibuffer-matches (app-minibuffer app))
+                            :test (lambda (word choice) (search word choice))))))))))
+
+(test names-as-they-are-said
+  (let* ((visit (first (app-visits (app-at (outer))))))
+    (flet ((named (text &optional (kind (constantly t)))
+             (mapcar #'node-label (ast-graph::nodes-named visit text kind))))
+      (is (equal '("broken-syntax") (named "broken syntax")))
+      (is (equal '("*count*") (named "count")))
+      (is (equal '("main.lisp") (named "main")))
+      (is (equal '("main.lisp") (named "main dot lisp")))
+      (is (equal '("helper") (named "main.lisp:5")))
+      (is (null (named "no such thing"))))
+    (let ((app (app-at (outer))))
+      (flet ((find-it (text) (ast-graph::node-kind (ast-graph::find-named app text))))
+        (is (eq :package (find-it "package outer")))
+        (is (eq :function (find-it "function run")))
+        (is (eq :variable (find-it "parameter count")))
+        (signals error (find-it "outer"))))))
+
+(test running-only-the-tests
+  (call-with-project-copy
+   (lambda (directory)
+     (with-open-file (out (uiop:subpathname directory "small.asd") :direction :output
+                                                                   :if-exists :supersede)
+       (format out "(defsystem \"small\" :components ((:file \"small\"))~@
+                    :perform (test-op (o c) (format t \"Pass: 3 Fail: 2~~%\")))"))
+     (let ((result (ast-graph::run-job
+                    (load-project (uiop:native-namestring (uiop:subpathname directory "small.asd")))
+                    :test :new #'identity)))
+       (is (null (getf result :failure)))
+       (is (search "Fail: 2" (getf result :said)))
+       (is (zerop (getf result :samples)))))))
+
+(test what-test-suites-say
+  (flet ((failures (text) (ast-graph::failures-in text)))
+    (is (null (failures "done")))
+    (is (= 0 (failures "Did 3 checks. Pass: 3 (100%) Fail: 0 ( 0%)")))
+    (is (= 2 (failures "Pass: 1 (33%)~% Fail: 2 (67%)")))
+    (is (= 4 (failures "12 passed, 4 tests failed")))
+    (is (= 0 (failures "All tests passed.")))))
+
 (test class-view
   (call-with-source
    (lambda (project)
