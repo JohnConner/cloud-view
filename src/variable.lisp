@@ -31,6 +31,21 @@
         (max 0 (min (+ (popup-first popup) lines)
                     (- (length (popup-lines popup)) (popup-shown popup))))))
 
+(defun say-failure (app result)
+  "Say why the run that gave RESULT failed. If the compiler had something to say, open a
+popup with that."
+  (let ((failure (failure-text result)) (details (getf result :details)))
+    (cond ((and (stringp details) (string/= "" details))
+           (say app "~A" (clip (format nil "It did not compile: ~A"
+                                       (substitute #\Space #\Newline details))
+                               150))
+           (setf (app-popup app)
+                 (make-popup :title "It did not compile"
+                             :header (wrap-lines failure *popup-columns*)
+                             :lines (wrap-lines details *popup-columns*)
+                             :x 60 :y 120)))
+          (t (say app "~A" (clip failure 150))))))
+
 (defun wrap-lines (text columns)
   "The lines of TEXT, with those longer than COLUMNS cut into pieces."
   (loop for line in (or (uiop:split-string (string-right-trim '(#\Newline) text)

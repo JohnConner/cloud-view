@@ -152,7 +152,7 @@ unless the user stops it before."
          (user (profile-user project)))
     (run-apart app project :check
                (lambda (result)
-                 (cond ((failure-text result) (say app "~A" (clip (failure-text result) 150)))
+                 (cond ((failure-text result) (say-failure app result))
                        (t
                         (note-facts (getf result :facts) (describe-lisp :new))
                         (cond ((not (known-visit-p app visit)))

@@ -246,6 +246,7 @@ then hides them. While timings are shown:
 Profiling there loads the project again, compiled with debug information, so
 `defparameter`s go back to their initial values. Its test suite runs there too.
 Compiled files go to the viewer's cache directory, apart from the usual ones.
+If a file doesn't compile, a popup shows what the compiler said.
 
 Times come from sampling every 2 ms, so quick runs show little. Sampling pauses
 for a moment at each update. Functions that the compiler inlined count as part of

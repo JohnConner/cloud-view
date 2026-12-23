@@ -142,7 +142,9 @@ to 1, or :UNKNOWN for what doesn't run, like a class, or was not compiled."
      (lambda (result)
        (let ((files (getf result :coverage)) (failure (failure-text result)))
          (if (null files)
-             (say app "~A" (clip (or failure "Nothing was compiled to look at") 150))
+             (if failure
+                 (say-failure app result)
+                 (say app "Nothing was compiled to look at"))
              (match-in-thread app visit files failure
                               (if expression (clip expression 40) "The test suite"))))))
     (say app "Compiling ~A, then running ~:[its tests~;it~]~@[ as ~A~] to see what is ~

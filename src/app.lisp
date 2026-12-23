@@ -414,7 +414,7 @@ before it is laid out, and THEN with the visit when it is on screen."
     (set-live app job nil)
     (setf (app-job app) nil)
     (let ((profile (and (job-shown-p job) (job-profile job))))
-      (cond ((and failure (null profile)) (say app "~A" (clip failure 150)))
+      (cond ((and failure (null profile)) (say-failure app result))
             ((null profile)
              (say app "Nothing in ~A ran for long enough to measure. ~
                        Try C-c p with an expression that calls it" name))

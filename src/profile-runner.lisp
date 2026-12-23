@@ -346,14 +346,17 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
       (sb-ext:restrict-compiler-policy 'debug before))))
 
 (defun call-with-own-cache (system function)
-  "Keep compiled files of SYSTEM made in FUNCTION out of the usual cache."
+  "Keep compiled files of SYSTEM made in FUNCTION out of the usual cache. All others stay
+where they were. ASDF:INITIALIZE-OUTPUT-TRANSLATIONS might move them: a newer UIOP that was
+loaded as a library names the usual cache in another way. ASDF would then compile and load
+every library again, which fails for some."
+  (asdf:ensure-output-translations)
+  ;; This variable is a list of one list of translations, and the first that matches counts.
   (let ((asdf/output-translations:*output-translations*
-          asdf/output-translations:*output-translations*))
-    (asdf:initialize-output-translations
-     `(:output-translations
-       (,(merge-pathnames "**/*.*" (asdf:system-source-directory system))
-        ,(merge-pathnames "**/*.*" (uiop:ensure-directory-pathname (job :cache))))
-       :inherit-configuration))
+          (list (cons (list (merge-pathnames "**/*.*" (asdf:system-source-directory system))
+                            (merge-pathnames "**/*.*" (uiop:ensure-directory-pathname
+                                                       (job :cache))))
+                      (first asdf/output-translations:*output-translations*)))))
     (funcall function)))
 
 (defun continue-if-constant-changed (condition)
@@ -399,7 +402,45 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
       (call-with-coverage function)
       (call-with-debug-information function)))
 
+;;; What the compiler said, because the error that ASDF signals names only the file.
+
+(defvar *compiler-output* nil "A stream with what was printed while loading, or NIL.")
+
+(defun call-noting-output (function)
+  (setf *compiler-output* (make-string-output-stream))
+  (let ((*error-output* (make-broadcast-stream *error-output* *compiler-output*)))
+    (funcall function)))
+
+(defun complaint-in (text)
+  "The last error or warning of the compiler in TEXT, without its margin, or NIL. After a
+file that didn't compile nothing else is compiled, so it is the one that counts."
+  (let ((found nil) (open nil))
+    (with-input-from-string (in text)
+      (loop for line = (read-line in nil)
+            while line
+            do (cond ((member line '("; caught ERROR:" "; caught WARNING:") :test #'string=)
+                      (setf found '() open t))
+                     ((not open))
+                     ;; What belongs to it is indented.
+                     ((and (uiop:string-prefix-p ";" line)
+                           (or (uiop:string-prefix-p ";   " line)
+                               (string= "" (string-trim "; " line)))
+                           (not (search "See also:" line)))
+                      (push (subseq line (min 4 (length line))) found))
+                     (t (setf open nil)))))
+    (when found
+      (let ((text (string-trim '(#\Space #\Newline) (format nil "~{~A~^~%~}" (reverse found)))))
+        (subseq text 0 (min 4000 (length text)))))))
+
+(defun complaint-behind (condition)
+  "What the compiler said if CONDITION is that a file didn't compile, or NIL."
+  (and *compiler-output* (typep condition 'uiop:compile-condition)
+       (complaint-in (get-output-stream-string *compiler-output*))))
+
 (defun load-project ()
+  (call-noting-output #'find-and-load-project))
+
+(defun find-and-load-project ()
   (find-everything)
   (handler-bind ((error #'continue-if-constant-changed))
     (if (job :system)
@@ -425,7 +466,10 @@ calls on the stack. DEBUG 3 would slow the code down and distort the timings."
 (defun test-system ()
   "With the same cache as before. Otherwise ASDF would think that the project is not
 compiled yet, and load it once more, compiled as usual."
-  (call-with-own-cache (job :system) (lambda () (asdf:test-system (job :system)))))
+  (call-with-own-cache (job :system)
+                       (lambda ()
+                         (call-noting-output
+                          (lambda () (asdf:test-system (job :system)))))))
 
 (defun run-tests ()
   "Run the test suite, sampling only the tests and not compiling and loading them."
@@ -524,10 +568,10 @@ the second subform, from 0, of toplevel form 4. ALL and RAN count the expression
 
 ;;; Entry points
 
-(defun result (&key failure (runs 0) (steps *unsent*))
+(defun result (&key failure details (runs 0) (steps *unsent*))
   "What to write. Later results have the same traces in the same places, and more. Only the
 timeline has just the STEPS that are new, because it is long."
-  (list :facts *facts* :failure failure :runs runs :seconds (float *seconds* 1.0) :samples *samples*
+  (list :facts *facts* :failure failure :details details :runs runs :seconds (float *seconds* 1.0) :samples *samples*
         :traces (reverse *trace-list*) :timeline (timeline steps)
         :memory (reverse *memory-list*) :memory-samples *memory-notes*
         :coverage *coverage*))
@@ -562,7 +606,8 @@ it can close this. That also happens when the viewer itself is gone."
   (clrhash *traces*)
   (clrhash *memory*)
   (when (job :user) (stop-with-input))
-  (let* ((runs 0)
+  (setf *compiler-output* nil)
+  (let* ((runs 0) (details nil)
          (failure (handler-case
                       (progn
                         (when sb-sprof::*profiling* (error "This Lisp is being profiled already."))
@@ -571,8 +616,10 @@ it can close this. That also happens when the viewer itself is gone."
                                  (setf runs (run-work))))
                         nil)
                     (error (condition)
+                      (setf details (complaint-behind condition))
                       (substitute #\Space #\Newline (princ-to-string condition))))))
     (write-result (result :failure failure :runs runs
+                          :details details
                           :steps (loop for step being the hash-keys of *timeline* collect step))
                   (job :output))))
 

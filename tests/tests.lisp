@@ -1676,6 +1676,56 @@ files are known."
              (funcall function directory))
         (uiop:delete-directory-tree directory :validate t)))))
 
+(test why-a-project-does-not-compile
+  (call-with-systems
+   (lambda (directory)
+     (declare (ignore directory))
+     (let* ((project (load-project "cv-broken"))
+            (result (ast-graph::run-job project "(f)" :new #'identity))
+            (app (app-at project)))
+       (is (search "broken" (getf result :failure)))
+       (is (search "unknown block" (getf result :details)))
+       (is (not (search "caught" (getf result :details))))
+       (ast-graph::say-failure app result)
+       (is (search "It did not compile: " (app-message app)))
+       (is-true (ast-graph::popup-lines (ast-graph::app-popup app)))
+       (press app "C-g")
+       (is (null (ast-graph::app-popup app)))
+       (ast-graph::say-failure app '(:failure "It stopped" :details nil))
+       (is (string= "It stopped" (app-message app)))
+       (is (null (ast-graph::app-popup app)))))
+   '("cv-broken.asd" "(defsystem \"cv-broken\" :depends-on (\"uiop\")"
+     "  :components ((:file \"fine\") (:file \"broken\")))")
+   '("fine.lisp" "(defpackage :cv-broken (:use :cl))" "(in-package :cv-broken)" "(defun g () 1)")
+   '("broken.lisp" "(in-package :cv-broken)" "(defun f () (return-from \"g\" 1))")))
+
+;; This is in a function, because the runner's package doesn't exist before that is loaded.
+(defun call-with-runner (function)
+  (unless (find-package :cloud-view-runner) (load ast-graph::*profile-runner*))
+  (funcall function))
+
+(test only-the-project-is-compiled-elsewhere
+  ;; A library may have changed how ASDF names the usual cache. What is loaded stays valid.
+  (call-with-runner
+   (lambda ()
+     (asdf:ensure-output-translations)
+     (let* ((job (find-symbol "*JOB*" :cloud-view-runner))
+            (usual (asdf:apply-output-translations (fixture "inner/a.fasl")))
+            (cache (uiop:ensure-directory-pathname (nowhere "cache")))
+            (odd (list (list (list (merge-pathnames "**/*.*" (fixture ""))
+                                   (merge-pathnames "**/*.*" (pathname (nowhere "odd/")))))))
+            (asdf/output-translations:*output-translations* odd))
+       (is (not (equal usual (asdf:apply-output-translations (fixture "inner/a.fasl")))))
+       (progv (list job) (list (list :cache (uiop:native-namestring cache)))
+         (uiop:symbol-call
+          :cloud-view-runner :call-with-own-cache "cloud-view"
+          (lambda ()
+            (is (uiop:subpathp (asdf:apply-output-translations
+                                (asdf:system-relative-pathname "cloud-view" "src/a.fasl"))
+                               cache)))))
+       ;; It is put back, and was not made anew.
+       (is (eq odd asdf/output-translations:*output-translations*))))))
+
 (defun current-marks (app) (ast-graph::visit-marks (first (app-visits app))))
 
 (defun shown-node (app label) (node (ast-graph::current-graph app) label))
