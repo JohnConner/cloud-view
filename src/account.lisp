@@ -469,8 +469,8 @@ another project, only adds what is missing."
                            yours. It can still use the network, read what every account here ~
                            can read, and connect to servers on this computer. A Swank server ~
                            that is open would run what it is sent, as you."
-                      account (project-name project))
-              ""))
+                      account (project-name project)))
+             (list ""))
      (wrap-lines commands *popup-columns*)
      *notice-color*)
     (choose app "Set up the account: "
@@ -494,8 +494,8 @@ another project, only adds what is missing."
      (append (paragraphs
               (format nil "They remove ~A, its files, and what it was allowed to read, for all ~
                            projects. A project that is set to run as ~:*~A doesn't run then, ~
-                           until you choose something else with C-c u." account)
-              "")
+                           until you choose something else with C-c u." account))
+             (list "")
              (wrap-lines commands *popup-columns*))
      *notice-color*)))
 

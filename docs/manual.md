@@ -522,7 +522,11 @@ don't trust, use a new Lisp.
 
 Choose it in the question or with `C-c u`, and take the suggested name with `RET`. The viewer
 shows the commands with the names on your computer. The first choice copies them. Paste them
-into a terminal, all at once. They look like this:
+into a terminal, all at once.
+
+![The commands in a popup, with the choices to copy them and to check the account below](pictures/account.png)
+
+They look like this, with the names on your computer in place of the words in capitals:
 
     sh /dev/fd/3 3<<'CLOUD_VIEW'
     set -e
