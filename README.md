@@ -116,6 +116,8 @@ explained under [Safety](#safety).*
 
 ### Understanding structure
 
+- **Going into a file or a definition** (a click on a file, or `z`): only what is in it,
+  from left to right, and `^` goes back out a level at a time.
 - **What is around a definition** (`f`): only what it uses and what uses it, as many
   steps out as you like.
 - **The way from one definition to another** (`p`), numbered step by step.
@@ -173,10 +175,17 @@ nothing in the project could catch.*
   with a Swank server.
 - **Memory** (`C-c m`): the same lines for what was allocated.
 - **Following one call.** Clicking a definition scales the lines to the time beneath it.
+- **Going down to the busy code.** Inside a file or a function (`z`), only what took time
+  is shown. `h` brings back the rest.
 - **Recent time only** (`C-c r`), and **counting from zero** (`C-c z`).
 - **Saving** (`C-x C-s`), **opening** (`C-c o`) and **comparing** (`C-c c`) runs, to see if
   a change helped.
 - **Playback** (`m`): the run again on a time bar, to see which code was busy when.
+
+![The busy functions of project.lisp from left to right](docs/pictures/inside.png)
+
+*Inside one file of Cloud View while it reads a project. The other 70 or so definitions
+took next to no time and are left out.*
 
 ![CL-PPCRE with thick orange lines where time was spent](docs/pictures/profile.png)
 
@@ -235,7 +244,7 @@ Meta, as in Emacs, so it does not close the window.
 | `C-n`, `C-p` | next, previous definition |
 | `M-<`, `M->` | first, last definition |
 | `C-f`, `C-b` | next, previous cube |
-| `RET` or `M-.` | open the selection |
+| `RET` or `M-.` | open the selection: a definition in Emacs, a file or cube here |
 | `C-s`, `C-r` | search by name |
 | `s`, `l` | search many projects, choose which |
 | `b`, `x`, `j` | bookmark the selection with a note, remove that, go to a bookmark |
@@ -244,6 +253,8 @@ Meta, as in Emacs, so it does not close the window.
 
 | Keys | |
 |---|---|
+| `z`, `^` | go into the selected file or definition, go back out |
+| `h` | inside, show or hide what took no time |
 | `v` | the arguments, docstring and code of the selection |
 | `f`, `w`, `n` | only what is around the selection; widen, narrow |
 | `p` | how the selection reaches another definition |
@@ -438,6 +449,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/project.lisp` finds definitions, dependencies, and what uses what
 - `src/graph.lisp` builds the cloud and lays it out
 - `src/app.lisp` holds the state and moves between projects
+- `src/inside.lisp` goes into a file or a definition
 - `src/circle.lisp` shows a definition with only what is around it
 - `src/marks.lisp` makes some definitions stand out, and `src/path.lisp` finds the way
   from one to another

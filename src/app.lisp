@@ -423,7 +423,7 @@ before it is laid out, and THEN with the visit when it is on screen."
   (let ((graph (visit-graph visit)) (profile (visit-profile visit)))
     (show-counts graph (visit-project visit) profile)
     ;; The selection may have had no time to show until now.
-    (set-scope graph profile (visit-selected visit))
+    (set-scope graph profile (scope-node visit))
     (update-inherited-timings app visit)))
 
 (defun show-progress (app job result)
@@ -477,7 +477,7 @@ VISIT's own takes precedence."
                 (profile-recent old) (profile-recent from)
                 (profile-live old) (profile-live from))
           (show-traces graph project old traces)
-          (set-scope graph old (visit-selected visit)))))))
+          (set-scope graph old (scope-node visit)))))))
 
 (defun update-inherited-timings (app visit)
   "VISIT has new timings. Pass them on to the projects opened from it."
@@ -616,9 +616,10 @@ one that its timings come from. Signals an error when there is none."
   (let ((visit (current-visit app)))
     (when visit
       (setf (visit-selected visit) node)
-      (when focus (setf (app-focus app) node))
+      ;; Inside a file or a definition all is in the window already.
+      (when focus (setf (app-focus app) (if (current-inside visit) nil node)))
       (when (visit-profile visit)
-        (set-scope (visit-graph visit) (visit-profile visit) node))
+        (set-scope (visit-graph visit) (visit-profile visit) (scope-node visit)))
       (follow-selection app)
       (when node
         (say app "~A~@[  ~A~]~@[  ~A~]~@[  ~A~]~@[  ~A~]" (node-label node)
@@ -679,14 +680,33 @@ one that its timings come from. Signals an error when there is none."
                         (string= name "sbcl") name (sbcl-source-advice)))
          (:missing (say app "~A is not installed. Try (ql:quickload ~S)" name name)))))))
 
+(defun goes-in-p (app node)
+  "True if a click on NODE goes into it."
+  (let* ((visit (current-visit app)) (inside (current-inside visit)))
+    (cond ((and inside (eq node (inside-center inside))) nil)
+          ((eq :file (node-kind node))
+           ;; In other drawings of files, the first click says what there is to say.
+           (or inside (null (flat-view visit)) (eq node (selected app))))
+          (t (and inside (visit-profile visit) (node-definition node) (null (node-owner node))
+                  ;; Or there is nothing to see.
+                  (plusp (time-at (visit-profile visit) node))
+                  (goes-on-p visit node))))))
+
+(defun goes-on-p (visit node)
+  "True if the profile of VISIT has time in something that NODE calls."
+  (loop for (nil . path) in (profile-paths (visit-profile visit))
+          thereis (rest (member node path))))
+
 (defun activate (app node)
   "What clicking NODE does. While timings are on screen, the first click on a
-definition shows the time beneath it, and the next one opens Emacs."
+definition shows the time beneath it, and the next one opens Emacs. A click on a file
+goes into it."
   (cond ((null node)
          (when (visit-profile (current-visit app)) (select app nil)))
         ((cube-p node) (select app node) (open-cube app node))
         ((outside-class-p node) (select app node) (open-class app node))
+        ((goes-in-p app node) (go-in app node))
         ((and (visit-profile (current-visit app)) (not (eq node (selected app))))
          (select app node))
         (t (select app node)
-           (when (end-node-p node) (edit-node app node)))))
+           (when (or (end-node-p node) (eq :file (node-kind node))) (edit-node app node)))))

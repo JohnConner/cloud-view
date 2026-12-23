@@ -80,6 +80,29 @@ arguments, docstring and code. While it is open it follows the selection, so `C-
 and `C-p` leaf through the project. `C-v`, `M-v` and the wheel scroll it. `v` again,
 `C-g` or a click elsewhere closes it.
 
+## Going into a file or a definition
+
+A click on a file, or `RET` on it, shows only what is in that file. `z` does the same for
+a selected definition, with what it uses directly. `^` goes back out, one level at a time,
+to the same view as before. The names at the top say where you are.
+
+The drawing reads from left to right: each definition is to the right of what uses it.
+What leads out of the file ends in the last column, at the other file or the cube of the
+other project, and a click goes on there.
+
+While timings are shown:
+
+- Only what took at least 0.5% of the time is there, with the busiest at the top. `h`
+  shows everything, and `h` again only the busy code. Where nothing took that long,
+  everything is there from the start.
+- In a file, the shares are of the whole time. In a definition, they are of the time
+  beneath it.
+- A click on a definition, or `RET`, goes into it if it calls something that took time.
+  On the definition that you are in, it opens Emacs.
+- During a run, code that gets busy is added.
+
+Without timings, a click on a definition opens it in Emacs as always.
+
 ## Showing what is around a definition
 
 `f` shows only the selected definition or cube with what it uses and what uses it,
@@ -206,8 +229,8 @@ project's code was seen running leaves no timings. While timings are shown:
 - Clicking a definition, or moving to it with the keys, scales the lines to the
   time spent beneath it. Clicking it again, or `RET`, opens it in Emacs. Click an
   empty spot or press `C-g` for the whole project.
-- Clicking a file shows its share of the time and its busiest definitions in the line at
-  the bottom. Click one of those definitions to go further down.
+- Clicking a file goes into it and shows only its code that took time. See
+  [Going into a file or a definition](#going-into-a-file-or-a-definition).
 - Opening a dependency shows the time that the project you came from spent in it,
   with lines from the gold cube to what it called. This works during a run too.
   `C-c p` there profiles the dependency by itself instead.

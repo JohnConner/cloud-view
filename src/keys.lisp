@@ -309,7 +309,13 @@ While some definitions are marked, that is the next one of those."
       (let* ((marks (visit-marks (current-visit app)))
              (nodes (if (and marks (not (eq test #'cube-p)))
                         (coerce (remove-if #'cube-p (marks-order marks)) 'vector)
-                        (remove-if-not test (graph-nodes graph))))
+                        (remove-if-not (if (and (current-inside (current-visit app))
+                                                (not (eq test #'cube-p)))
+                                           ;; Other files are part of the way there.
+                                           (lambda (node)
+                                             (not (or (cube-p node) (node-owner node))))
+                                           test)
+                                       (graph-nodes graph))))
              (count (length nodes))
              (place (position (selected app) nodes)))
         (if (zerop count)
@@ -350,10 +356,10 @@ While some definitions are marked, that is the next one of those."
   (step-selection app -1 #'definition-node-p))
 
 (defcommand find-definition ("RET" "M-.") (app)
-  "Open the selection: a cube here, a definition in Emacs"
+  "Open the selection: a cube or a file here, a definition in Emacs"
   (let ((node (selected app)))
     (cond ((null node) (say app "Nothing is selected"))
-          ((or (cube-p node) (end-node-p node)) (activate app node))
+          ((or (cube-p node) (end-node-p node) (eq :file (node-kind node))) (activate app node))
           ((node-file node) (edit-node app node))
           (t (say app "~A has no source of its own" (node-label node))))))
 

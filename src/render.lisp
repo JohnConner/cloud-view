@@ -28,7 +28,7 @@
 
 (defun flat-bounds (app graph)
   "The middle of GRAPH, a flat view, and how far away the camera has to be to see it all."
-  (let ((bounds (list nil nil nil nil)))
+  (let ((bounds (list nil nil nil nil)) (room 1.35))
     (flet ((widen (index value function)
              (setf (nth index bounds)
                    (if (nth index bounds) (funcall function value (nth index bounds)) value))))
@@ -37,8 +37,10 @@
                (widen 2 (node-y node) #'min) (widen 3 (node-y node) #'max)))
     (destructuring-bind (left right bottom top) bounds
       ;; The bars at the top and the names at the right need some room.
+      (when (current-inside (current-visit app))
+        (setf right (+ right (* 0.2 (- right left))) room 1.12))
       (values (list (/ (+ left right) 2.0) (+ (/ (+ bottom top) 2.0) (* 0.07 (- top bottom))) 0.0)
-              (max 5.0 (/ (* 1.35 (max (- top bottom)
+              (max 5.0 (/ (* room (max (- top bottom)
                                        (/ (* (- right left) (app-height app)) (app-width app))))
                           (* 2.0 *slope*)))))))
 
@@ -438,12 +440,20 @@ Returns true if there is anything to say about it."
       (draw-behind (+ x 4) y (text-width font text))
       (draw-text font text (+ x 4) (+ y 3) '(1.0 1.0 1.0))
       (incf x (+ 18 (text-width font text)))
-      (loop for (label command) in (if (circle-key circle)
+      (loop for (label command) in (cond
+                                     ((current-inside visit)
+                                      (list* '("Back  ^" go-out)
+                                             (cond ((plusp (inside-others (current-inside visit)))
+                                                    '(("All  h" show-others)))
+                                                   ((and (visit-profile visit)
+                                                         (inside-all (current-inside visit)))
+                                                    '(("Busy only  h" show-others))))))
+                                     ((circle-key circle)
                                        (list (list (format nil "All  ~A" (circle-key circle))
-                                                   'show-whole))
-                                       '(("Wider  w" widen-circle)
-                                         ("Narrower  n" narrow-circle)
-                                         ("All  f" show-whole)))
+                                                   'show-whole)))
+                                     (t '(("Wider  w" widen-circle)
+                                          ("Narrower  n" narrow-circle)
+                                          ("All  f" show-whole))))
             do (let ((command command))
                  (setf x (draw-button app label x y 24
                                       (lambda (app)
@@ -487,6 +497,8 @@ Returns true if there is anything to say about it."
                 (ecase (third (marked-p (current-visit app) node))
                   ((nil) 1.5) (:dim 1.6) (:plain 8)))
                ((or (cube-p node) (eq :project (node-kind node))) 3)))
+        ((and (current-inside (current-visit app)) (not (cube-p node)) (null (node-owner node)))
+         (if (> (abs (node-share app node)) *inside-least*) 1.5 5))
         ;; The busiest code is what a profile is for.
         ((and (visit-profile (current-visit app)) (node-definition node)
               (> (abs (node-share app node)) 0.03))
@@ -642,7 +654,9 @@ busiest, or else the nearest."
                   "click: edit in Emacs"
                   "click: time beneath it, twice: edit in Emacs")
               (and (variable-node-p node) "C-click: its value in a running Lisp")))
-       (t (list (node-label node) (string-downcase (node-kind node))))))))
+       (t (list (node-label node) (string-downcase (node-kind node))
+                (describe-share node share profile)
+                (and (eq :file (node-kind node)) "click: go into it")))))))
 
 (defun draw-node-box (app node)
   (let* ((font (app-font app)) (bookmark (bookmark-of app node))

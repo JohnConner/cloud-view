@@ -29,6 +29,7 @@ With a SCOPE they are of the time spent beneath that definition."
   (traces '())
   (paths '())                          ; the same as nodes: (COUNT . NODES), outermost first
   (scope nil)                          ; a definition's NODE, or NIL for the whole project
+  (view nil)                           ; function to use instead of COUNT-SAMPLES, or NIL
   (entry nil)                          ; the cube the time comes from, in a dependency
   (edges (make-hash-table :test 'eq))  ; EDGE -> share of the time inside that call
   (nodes (make-hash-table :test 'eq))  ; NODE -> share of the time inside that node
@@ -170,6 +171,8 @@ that FIND-NODE is for are left out."
 (defun count-samples (graph profile paths)
   "How many samples of PATHS are in each edge and in each node, as two tables, and how
 many there are, all within the scope of PROFILE."
+  (when (profile-view profile)
+    (return-from count-samples (funcall (profile-view profile) paths)))
   (let ((edges (make-hash-table :test 'eq)) (nodes (make-hash-table :test 'eq))
         (scope (profile-scope profile))
         (entries (make-hash-table :test 'eq))
@@ -432,7 +435,7 @@ is for, to look at the time that this project spent in a dependency."
 (defun forget-nodes (profile)
   "Keep only the samples of PROFILE, to show them on another graph or once more."
   (setf (profile-finder profile) nil (profile-index profile) nil (profile-added profile) '()
-        (profile-scope profile) nil (profile-paths profile) '()
+        (profile-scope profile) nil (profile-view profile) nil (profile-paths profile) '()
         (profile-nodes profile) (make-hash-table :test 'eq)
         (profile-edges profile) (make-hash-table :test 'eq)
         (profile-shown profile) (make-hash-table :test 'eq)))

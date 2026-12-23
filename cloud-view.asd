@@ -37,6 +37,7 @@
                (:file "coverage")
                (:file "impact")
                (:file "packages")
+               (:file "inside")
                (:file "errors")
                (:file "layout")
                (:file "playback")
