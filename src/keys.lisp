@@ -610,15 +610,15 @@ found there shows, even if it took no time."
       t)))
 
 (defcommand zoom-in ("C-v" "<next>") (app)
-  "Move closer, or scroll down in a popup"
+  "Zoom in, or scroll down in a popup"
   (or (scroll-page app 1) (zoom app 1.25)))
 
 (defcommand zoom-out ("M-v" "<prior>") (app)
-  "Move away, or scroll up in a popup"
+  "Zoom out, or scroll up in a popup"
   (or (scroll-page app -1) (zoom app 0.8)))
 
 (defcommand recenter ("C-l") (app)
-  "Fit the whole project in the window"
+  "Fit what is shown in the window"
   (reset-camera app))
 
 (defcommand toggle-pause ("SPC") (app)

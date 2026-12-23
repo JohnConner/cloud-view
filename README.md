@@ -89,8 +89,10 @@ Then:
 
 1. Drag to rotate, and turn the wheel to zoom. What you point at stays under the
    pointer.
-2. Click a dot to open that definition in Emacs, or a cube to open that dependency.
-3. Press `?` for the keys, or `C-h r` for the same list in your web browser.
+2. Click a dot to open that definition in Emacs, a gray file dot to go into that file, or a
+   cube to open that dependency.
+3. Look at the lower left for what the colors of dots and lines mean.
+4. Press `?` for the keys, or `C-h r` for the same list in your web browser.
 
 ## Features
 
@@ -98,6 +100,8 @@ Then:
 
 - **One project at a time.** Only the project you chose is shown. Each dependency is a
   cube, tied to the definitions that use it.
+- **A steady zoom**, like in a map. What you point at stays where it is.
+- **A legend** for every color of dot and line that is on screen.
 - **A trail back.** Opening a cube makes that dependency the main view. The project you
   came from becomes a bright gold cube, and the trail is also at the top of the window.
 - **Emacs keys** for everything, one chord for each command.
@@ -111,7 +115,7 @@ Then:
 
 ![flexi-streams after coming from Hunchentoot, which is now a gold cube](docs/pictures/trail.png)
 
-*flexi-streams, opened from Hunchentoot. The gold cube leads back. The amber notice is
+*flexi-streams, opened from Hunchentoot. The gold cube and line lead back. The amber notice is
 explained under [Safety](#safety).*
 
 ![A popup with the docstring and code of a function](docs/pictures/source.png)
@@ -194,15 +198,15 @@ nothing in the project could catch.*
   a change helped.
 - **Playback** (`m`): the run again on a time bar, to see which code was busy when.
 
-![37 definitions and cubes, with thick lines between the busiest](docs/pictures/top-level.png)
+![35 definitions and cubes, with thick lines between the busiest](docs/pictures/top-level.png)
 
-*The top level of Cloud View with timings. The other 973 definitions and cubes took next to no
+*The top level of Cloud View with timings. The other 989 definitions and cubes took next to no
 time and are left out.*
 
 ![The busy functions of project.lisp from left to right](docs/pictures/inside.png)
 
-*Inside one file of Cloud View while it reads a project. The other 70 or so definitions
-took next to no time and are left out.*
+*Inside one file of Cloud View while it reads a project. The other 74 definitions and
+cubes took next to no time and are left out.*
 
 ![What Cloud View calls in Eclector, from the gold cube to the busy files](docs/pictures/inside-dependency.png)
 
@@ -213,13 +217,13 @@ took next to no time and are left out.*
 *Inside `read-maybe-nothing (recursive)`: the loop that reads nested lists, with dotted
 curves back to where it begins, and at the right what it calls.*
 
-![CL-PPCRE with thick orange lines where time was spent](docs/pictures/profile.png)
+![The busy part of CL-PPCRE, with thick orange lines where time was spent](docs/pictures/profile.png)
 
 *`C-c p`: where CL-PPCRE's test suite spends its time.*
 
-![The same run, paused at two seconds, with a bar for the whole run](docs/pictures/playback.png)
+![The same run, paused partway, with a bar for the whole run](docs/pictures/playback.png)
 
-*`m`: the same run, paused about two seconds in.*
+*`m`: playing a run back, paused 0.76 seconds in.*
 
 ### Looking into a running Lisp
 
@@ -263,7 +267,8 @@ Meta, as in Emacs, so it does not close the window.
 | `C-x k` | close this project and go back |
 | `g` | read the source again |
 
-**Moving and finding**
+**Moving and finding.** The arrow keys do the same as `C-n`, `C-p`, `C-f` and `C-b`, and the
+page keys the same as `C-v` and `M-v`.
 
 | Keys | |
 |---|---|
@@ -294,7 +299,7 @@ Meta, as in Emacs, so it does not close the window.
 | `r` | run the tests and dim what they never reach |
 | `t` | the calls of a function in a running Lisp |
 | `+`, `-` | show, hide the syntax tree of a definition |
-| `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit |
+| `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit what is shown in the window |
 | `SPC` | freeze or resume the layout |
 | `o` | arrange the cloud anew |
 
@@ -488,6 +493,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/app.lisp` holds the state and moves between projects
 - `src/recursion.lisp` finds code that calls itself in a profile
 - `src/inside.lisp` goes into a file or a definition
+- `src/busy.lisp` leaves out what took no time at the top level
 - `src/circle.lisp` shows a definition with only what is around it
 - `src/marks.lisp` makes some definitions stand out, and `src/path.lisp` finds the way
   from one to another
@@ -540,5 +546,5 @@ It grew out of a viewer for the syntax tree of a single file, made with Google G
 which is the first commit in the history.
 
 The labels use the DejaVu Sans Mono font, under [its own license](assets/DejaVu-LICENSE.txt).
-The pictures show the open-source libraries Hunchentoot, flexi-streams, CL-PPCRE and
-Serapeum.
+The pictures show the open-source libraries Hunchentoot, flexi-streams, CL-PPCRE, Serapeum
+and Eclector, and Cloud View itself.

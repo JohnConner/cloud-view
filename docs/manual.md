@@ -6,11 +6,12 @@ overview, the setup and the table of keys, and says where the data and cache dir
 
 ## Contents
 
-- [What you see](#what-you-see)
+- [What you see](#what-you-see): [lines](#the-colors-of-lines), [notices](#notices), [version](#the-version)
 - [Loading](#loading)
 - [Mouse](#mouse)
 - [Arranging the cloud](#arranging-the-cloud)
 - [Reading the source](#reading-the-source)
+- [Going into a file or a definition](#going-into-a-file-or-a-definition), and [recursion](#recursion)
 - [Showing what is around a definition](#showing-what-is-around-a-definition)
 - [The way from one definition to another](#the-way-from-one-definition-to-another)
 - [Classes](#classes)
@@ -22,7 +23,7 @@ overview, the setup and the table of keys, and says where the data and cache dir
 - [Going through what is marked](#going-through-what-is-marked)
 - [Bookmarks](#bookmarks)
 - [Searching many projects](#searching-many-projects)
-- [Profiling](#profiling)
+- [Profiling](#profiling), and [playing a run back](#playing-a-run-back)
 - [What the tests reach](#what-the-tests-reach)
 - [Attaching to a running Lisp](#attaching-to-a-running-lisp)
 - [Attaching to a saved image](#attaching-to-a-saved-image)
@@ -33,21 +34,48 @@ overview, the setup and the table of keys, and says where the data and cache dir
 
 ## What you see
 
-- Dots are definitions, colored by kind. Blue lines tie them to their file and
-  package. Green lines mean one uses the other.
-- Dim blue cubes are dependencies, tied to the definitions that use them.
-  Clicking one opens it in place of the current project. Cubes drawn as
-  outlines have no source to open: they are part of the Lisp system, or not
-  installed. The `sbcl` cube opens the source of SBCL itself, if you have it.
-- Bright gold cubes are the trail: the project you just came from, then the one
-  before it. Click one to go back. The trail is also at the top of the window.
-- Clicking a definition opens it in a new Emacs frame. Press `g` in the viewer
-  after editing to read the source again.
+- **Dots** are definitions, colored by kind. Larger gray and white ones are files, packages
+  and the project.
+- **Dim blue cubes** are dependencies, tied to the definitions that use them. Clicking one
+  opens it in place of the current project. Cubes drawn as outlines have no source to open:
+  they are part of the Lisp system, or not installed. The `sbcl` cube opens the source of
+  SBCL itself, if you have it.
+- **Bright gold cubes** are the trail: the project you just came from, then the one before
+  it. Click one to go back. The trail is also at the top of the window.
 
-Lines have a legend at the lower left, which lists only what is on screen. Blue ones lead
-from a file to what is in it, and from a generic function to its methods. Green is one
-definition using another, violet the use of a dependency, and gold the way you came. At the
-definition that you point at or select, green leads to what it uses and pink to what uses it.
+Clicking a definition opens it in a new Emacs frame. Press `g` in the viewer after editing to
+read the source again. While timings are shown, clicks do more: see [Profiling](#profiling).
+
+### The colors of lines
+
+The legend at the lower left lists the lines that are on screen:
+
+| Line | Meaning |
+|---|---|
+| Blue | belongs to its file, package or generic function |
+| Green | one definition uses another |
+| Violet | uses a dependency |
+| Gold | the way you came |
+| Orange, from thin and dark to thick and bright | time or memory, while timings are shown |
+| Bright dotted curve | back to where a [loop](#recursion) begins |
+
+At the definition that you point at or select, green leads to what it uses and pink to what
+uses it. In the view of [classes](#classes), green means "inherits from". Views with colors of
+their own, such as [packages](#packages), explain them at the top.
+
+### Notices
+
+- **Amber**, at the top: the view may differ from what ASDF loads. See
+  [Checking the view against ASDF](#checking-the-view-against-asdf).
+- **Blue**, at the bottom: code that took next to no time is hidden, and `h` shows it. See
+  [Going into a file or a definition](#going-into-a-file-or-a-definition).
+
+### The version
+
+The upper right corner and the window's title have the version and the git commit of the code
+that runs, for example `0.2.0 3a51540`. A `+` after it means that files had been changed since
+that commit. It is noted when the viewer starts, so after an update the old one stays there
+until you start the viewer again.
 
 ## Loading
 
@@ -63,7 +91,7 @@ that node instead: see [Arranging the cloud](#arranging-the-cloud). The wheel
 zooms in and out like in a map: each step changes the size of the whole picture by the same
 factor, and what you point at stays under the pointer. `C-v` and `M-v` zoom around the middle
 of the window. Once you have zoomed, dragging turns the cloud around what is in the middle
-of the window, and `C-l` shows the whole project again. To change how much a step zooms, set
+of the window. `C-l` fits everything that is shown into the window again. To change how much a step zooms, set
 `ast-graph::*zoom-step*`.
 
 ## Arranging the cloud
@@ -282,8 +310,8 @@ that, `q` hides them, and `q` once more shows them again. Within two seconds aft
 ended by itself, `q` only says so, in case you meant to stop it. A stop before any of the
 project's code was seen running leaves no timings. While timings are shown:
 
-- Clicking a definition, or moving to it with the keys, scales the lines to the
-  time spent beneath it. Clicking it again, or `RET`, opens it in Emacs. Click an
+- At the top level, clicking a definition, or moving to it with the keys, scales the lines
+  to the time spent beneath it. Clicking it again, or `RET`, opens it in Emacs. Click an
   empty spot or press `C-g` for the whole project.
 - Clicking a file goes into it and shows only its code that took time. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
