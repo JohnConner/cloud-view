@@ -29,6 +29,7 @@ With a SCOPE they are of the time spent beneath that definition."
   (traces '())
   (paths '())                          ; the same as nodes: (COUNT . NODES), outermost first
   (repeated '())                       ; for PROFILE-RECURSIONS: list of (NODE . COUNT)
+  (notes-calls t)                      ; false for timings from before REPEATED was noted
   (recursions-cache nil)               ; for PROFILE-RECURSIONS
   (scope nil)                          ; a definition's NODE, or NIL for the whole project
   (view nil)                           ; function to use instead of COUNT-SAMPLES, or NIL
@@ -910,6 +911,7 @@ a function that stops the job, and ON-PROGRESS with each result so far."
       (with-standard-io-syntax
         (let ((*print-readably* nil))
           (prin1 (list :cloud-view-timings 1
+                       :notes-calls (profile-notes-calls profile)
                        :project (project-designator project)
                        :date (date-text)
                        :work (profile-work profile)
@@ -923,6 +925,14 @@ a function that stops the job, and ON-PROGRESS with each result so far."
                                               (max 1 (reduce #'+ all-memory :key #'car))))
                  out)
           (terpri out))))))
+
+(defun notes-calls-p (saved)
+  "True if SAVED, from READ-SAVED-PROFILE, says which definitions were called again before
+they returned. The first versions didn't note that."
+  (or (getf saved :notes-calls)
+      (loop for (nil . frames) in (getf saved :traces)
+              thereis (loop for (frame caller) on frames
+                              thereis (and caller (equal frame caller))))))
 
 (defun read-saved-profile (file)
   (unless (probe-file file)

@@ -28,7 +28,7 @@
 
 (defun flat-bounds (app graph)
   "The middle of GRAPH, a flat view, and how far away the camera has to be to see it all."
-  (let ((bounds (list nil nil nil nil)) (room 1.35))
+  (let ((bounds (list nil nil nil nil)) (room 1.35) (tall 1.35) (shift 0.07))
     (flet ((widen (index value function)
              (setf (nth index bounds)
                    (if (nth index bounds) (funcall function value (nth index bounds)) value))))
@@ -41,12 +41,18 @@
         (let ((width (- right left)))
           (incf right (* 0.27 width))
           ;; A cube is wider than a point.
+          (dolist (curve (inside-curves (current-inside (current-visit app))))
+            (setf top (max top (curve-top curve))))
+          (loop for node across (graph-nodes graph)
+                when (cube-p node)
+                  do (setf top (max top (+ (node-y node) 1.3))
+                           bottom (min bottom (- (node-y node) 1.3))))
           (when (cube-p (inside-center (current-inside (current-visit app))))
             (decf left (* 0.08 width)))
-          (setf room 1.12)))
-      (values (list (/ (+ left right) 2.0) (+ (/ (+ bottom top) 2.0) (* 0.07 (- top bottom))) 0.0)
-              (max 5.0 (/ (* room (max (- top bottom)
-                                       (/ (* (- right left) (app-height app)) (app-width app))))
+          (setf room 1.12 tall 1.32 shift 0.1)))
+      (values (list (/ (+ left right) 2.0) (+ (/ (+ bottom top) 2.0) (* shift (- top bottom))) 0.0)
+              (max 5.0 (/ (max (* tall (- top bottom))
+                               (/ (* room (- right left) (app-height app)) (app-width app)))
                           (* 2.0 *slope*)))))))
 
 (defparameter *aim-speed* 0.03
@@ -533,8 +539,91 @@ changed."
 (defun recursion-mark (visit node)
   "What to say beside NODE about code that calls itself, or NIL."
   (let ((inside (current-inside visit)))
-    (cond ((recursive-p (visit-profile visit) node) "recursive")
-          ((and inside (gethash node (inside-returns inside))) "calls it again"))))
+    (cond ((and inside (in-part-p inside node)) "in the loop")
+          ((recursive-p (visit-profile visit) node)
+           (recursion-word (visit-profile visit) (recursion-of (visit-profile visit) node))))))
+
+;;; Curves that lead back in a loop, as dots
+
+(defparameter *loop-color* '(0.25 1.0 1.0))
+
+(defun loops-to-itself-p (visit node)
+  "True if NODE should have a curve of its own: it calls itself, and nothing on screen shows
+how."
+  (let ((inside (current-inside visit)))
+    (and inside (recursive-p (visit-profile visit) node) (not (in-part-p inside node))
+         (not (and (eq node (inside-center inside)) (inside-curves inside))))))
+
+(defun draw-dot (x y radius)
+  (gl:begin :triangle-fan)
+  (dotimes (i 10)
+    (let ((angle (* i 0.2 (coerce pi 'single-float))))
+      (gl:vertex (+ x (* radius (cos angle))) (+ y (* radius (sin angle))))))
+  (gl:end))
+
+(defun draw-dotted (points &key (radius 2.2) (gap 8.0))
+  "Dots along the line through POINTS, a list of (X Y) in the window, and an arrow at its end."
+  (destructuring-bind (r g b) *loop-color* (gl:color r g b 1.0))
+  (let ((next 0.0))
+    (loop for ((x y) other) on points
+          while other
+          do (destructuring-bind (to-x to-y) other
+               (let ((length (sqrt (+ (expt (- to-x x) 2) (expt (- to-y y) 2)))))
+                 (loop while (< next length)
+                       do (let ((part (/ next length)))
+                            (draw-dot (+ x (* part (- to-x x))) (+ y (* part (- to-y y))) radius))
+                          (incf next gap))
+                 (decf next length)))))
+  (destructuring-bind ((x y) (from-x from-y)) (list (first (last points)) (first (last points 2)))
+    (let* ((dx (- x from-x)) (dy (- y from-y))
+           (length (max 0.001 (sqrt (+ (* dx dx) (* dy dy)))))
+           (dx (/ dx length)) (dy (/ dy length)))
+      (gl:begin :triangles)
+      (gl:vertex x y)
+      (gl:vertex (- x (* 11 dx) (* 5 dy)) (+ (- y (* 11 dy)) (* 5 dx)))
+      (gl:vertex (+ (- x (* 11 dx)) (* 5 dy)) (- y (* 11 dy) (* 5 dx)))
+      (gl:end))))
+
+(defun curve-points (curve)
+  "Places along CURVE in the drawing: up, back to the left, and down."
+  (let* ((x (node-x (curve-from curve))) (y (node-y (curve-from curve)))
+         (to-x (node-x (curve-to curve))) (to-y (node-y (curve-to curve)))
+         ;; The curve goes three quarters of the way to the points that pull it.
+         (pull (+ (/ (+ y to-y) 2) (* 4/3 (- (curve-top curve) (/ (+ y to-y) 2))))))
+    (loop for i from 0 to 40
+          for part = (/ i 40.0)
+          for rest = (- 1 part)
+          collect (flet ((mix (a b c d)
+                           (+ (* rest rest rest a) (* 3 rest rest part b)
+                              (* 3 rest part part c) (* part part part d))))
+                    (list (mix x x to-x to-x) (mix y pull pull to-y))))))
+
+(defun draw-loops (app)
+  "How the code on screen leads back to where a recursion begins."
+  (let* ((visit (current-visit app)) (inside (current-inside visit)))
+    (when inside
+      (let ((project (make-projector app)))
+        (dolist (curve (inside-curves inside))
+          (let ((points (loop for (x y) in (curve-points curve)
+                              for place = (multiple-value-list (funcall project x y 0.0))
+                              when (first place) collect (subseq place 0 2))))
+            (when (rest points) (draw-dotted points))))
+        (loop for node across (graph-nodes (current-graph app))
+              when (loops-to-itself-p visit node)
+                do (multiple-value-bind (x y)
+                       (funcall project (node-x node) (node-y node) (node-z node))
+                     (when x
+                       (draw-dotted (loop for i from 1 to 23
+                                          for angle = (+ (/ pi 2) (* i pi 1/12))
+                                          collect (list (+ x (* 13 (cos angle)))
+                                                        (+ y -15 (* 13 (sin angle)))))
+                                    :radius 1.7 :gap 6.0))))))))
+
+(defun loops-shown-p (app)
+  (let* ((visit (current-visit app)) (inside (current-inside visit)))
+    (and inside (or (inside-curves inside)
+                    (find-if (lambda (node) (loops-to-itself-p visit node))
+                             (graph-nodes (current-graph app)))))))
 
 (defun own-percent (app node)
   "The percentage of the profiled time in the code of NODE itself, or NIL if there is none
@@ -653,8 +742,9 @@ busiest, or else the nearest."
                (and (profile-scope profile) (node-label (profile-scope profile)))
                (and (not (cube-p node)) (* 100 (gethash node (profile-own profile) 0.0))))))
 
-(defun describe-node (node share profile selected)
-  "Lines for the box beside the mouse. SHARE is its part of the time in PROFILE."
+(defun describe-node (node share profile selected &optional inside)
+  "Lines for the box beside the mouse. SHARE is its part of the time in PROFILE. INSIDE says
+what a click does inside something: :GOES-IN or :EDITS."
   (let ((dependency (node-dependency node)) (definition (node-definition node)))
     (remove
      nil
@@ -685,9 +775,9 @@ busiest, or else the nearest."
               (node-place node)
               (describe-share node share profile)
               (describe-recursion profile node)
-              (if (or (null profile) (eq node selected))
-                  "click: edit in Emacs"
-                  "click: time beneath it, twice: edit in Emacs")
+              (cond ((eq :goes-in inside) "click: what it calls")
+                    ((or inside (null profile) (eq node selected)) "click: edit in Emacs")
+                    (t "click: time beneath it, twice: edit in Emacs"))
               (and (variable-node-p node) "C-click: its value in a running Lisp")))
        (t (list (node-label node) (string-downcase (node-kind node))
                 (describe-share node share profile)
@@ -696,7 +786,9 @@ busiest, or else the nearest."
 (defun draw-node-box (app node)
   (let* ((font (app-font app)) (bookmark (bookmark-of app node))
          (lines (append (describe-node node (node-share app node)
-                                       (visit-profile (current-visit app)) (selected app))
+                                       (visit-profile (current-visit app)) (selected app)
+                                       (and (current-inside (current-visit app))
+                                            (if (goes-in-p app node) :goes-in :edits)))
                         (let ((line (describe-mark (current-visit app) node)))
                           (and line (list line)))
                         (and bookmark (null (note-text bookmark)) (list "* bookmark"))
@@ -732,7 +824,16 @@ busiest, or else the nearest."
             do (draw-box x (- y 14) 14 2 color)
                (draw-text font label (+ x 19) (- y 22) *dim-text*))
       (decf y 24))
+    (when (loops-shown-p app)
+      (destructuring-bind (r g b) *loop-color* (gl:color r g b 1.0))
+      (dotimes (i 3) (draw-dot (+ 11 (* i 5)) (- y 13) 1.7))
+      (draw-text font "back to where the loop begins" 28 (- y 22) *dim-text*)
+      (decf y 24))
     (let ((profile (visit-profile (current-visit app))))
+      (when (and profile (not (profile-notes-calls profile)))
+        (draw-text font (format nil "Timings from an earlier version show recursion only in part. ~
+                                     C-c p runs them again")
+                   12 (+ *bar-height* 62) *warning-color*))
       (when profile (draw-timing-legend app profile (- y 58))))))
 
 (defun bytes-text (bytes)
@@ -1032,6 +1133,7 @@ busiest, or else the nearest."
   (gl:load-identity)
   (setf (app-regions app) '())
   (when (current-graph app)
+    (draw-loops app)
     (draw-labels app)
     (when (visit-marks (current-visit app))
       (loop for node being the hash-keys of (marks-warnings (visit-marks (current-visit app)))

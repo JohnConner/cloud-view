@@ -69,13 +69,23 @@ that calls itself is there twice in a row, also when it does so through code tha
 known, and it is there only once when it calls another function that is part of it. SEEN is
 a table of the names so far. DOUBTFUL is true for the two innermost calls in a sample:
 while a call is only just starting, the stack can show its caller twice."
-  (let ((again (gethash name seen)) (same (equal frame (first frames))))
+  (let* ((again (gethash name seen)) (frame (or (method-around name frame frames) frame))
+         (same (equal frame (first frames))))
     ;; Local functions can be there twice because something calls them back.
     (unless (and (consp name) (member (first name) '(lambda flet labels)))
       (setf (gethash name seen) t))
     (cond ((and same (or doubtful (not again) (equal frame (second frames)))) frames)
           ((and again (not same)) (list* frame frame frames))
           (t (cons frame frames)))))
+
+(defun method-around (name frame frames)
+  "The one of FRAMES for the method that the local function NAME is in. Its name only says
+the generic function, which FRAME describes, so its time would seem to be spent there."
+  (and (consp name) (null (cddr frame)) (ignore-errors (member :in name))
+       (find-if (lambda (other)
+                  (and (cddr other) (equal (first other) (first frame))
+                       (equal (second other) (second frame))))
+                frames)))
 
 (defun symbol-name* (thing) (and (symbolp thing) (symbol-name thing)))
 

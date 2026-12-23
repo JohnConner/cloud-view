@@ -107,7 +107,7 @@ While timings are shown:
   including what it uses of the Lisp system, and these do add up, apart from what is left
   out and what other projects took. `own` is missing where it is less than half a percent.
 - A click on a definition, or `RET`, goes into it if it calls something that took time.
-  On the definition that you are in, it opens Emacs.
+  Otherwise, and on the definition that you are in, it opens Emacs.
 - During a run, code that gets busy is added.
 - Going into something that you came through already goes back to it.
 
@@ -119,17 +119,32 @@ With timings, code that calls itself is marked `(recursive)`. That comes from wh
 from reading the source: a definition was called again before its first call returned.
 
 Often it does so through others, `a` calling `b` and `b` calling `a`, maybe across files.
-Such a loop is shown as one name, that of the function it recurses on, instead of leading
-from file to file and back. A loop within one file is one name inside that file. Its numbers
-are those of the whole loop.
+Such a loop is shown as one name with a small dotted ring, that of the function it recurses
+on, instead of leading from file to file and back. A loop within one file is one name inside
+that file. Its numbers are those of the whole loop. A function that calls itself directly has
+the ring, too.
 
-A click on it shows the loop itself: the functions in it from left to right, and in the last
-column what they call outside it. The line at the top says how many functions are in the
-loop and how deep it went, and `(calls it again)` is beside those that close it. The lines
-back to the start are left out. `h` shows the files and functions without loops.
+A click on it shows the loop itself: the functions in it from left to right, each with its
+time, or memory after `C-c m`, and in the last column what they call outside it. **Bright
+dotted curves lead back to where the loop begins**, from each function that starts it again.
+Other lines that lead back within the loop are left out. The line at the top says how many
+functions are in the loop and how deep it went. `h` shows the files and functions without
+loops.
+
+In the loop, a click on a function shows what it calls, with the numbers, if that includes
+something outside the loop. Otherwise the click opens it in Emacs. What is marked
+`(in the loop)` there leads back to the drawing of the loop, never around once more.
+
+`(loop)` instead of `(recursive)` means that following the calls leads back, but nothing was
+seen to be called again before it returned. That is so when a function gives another one a
+lambda, which that calls.
+
+Files that use each other don't lead around either: what is used from a file that you came
+through shows as itself and not as that file.
 
 A function that only calls a local function of its own again and again is not marked.
-Timings saved by an earlier version don't have what this needs. Run them again to see it.
+Timings saved by an earlier version don't have all that this needs. A yellow note at the top
+says so. Run them again to see it.
 
 ## Showing what is around a definition
 

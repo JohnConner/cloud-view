@@ -1,15 +1,16 @@
 (in-package :ast-graph)
 
-;;; Which code calls itself, also around several corners, as seen in a profile: in a
-;;; sample of it a definition was called again before it returned, and all that is between
-;;; two of its places on the stack belongs to the same loop. A function that is there twice
-;;; only because something calls a lambda of it back doesn't call itself: the runner tells
-;;; these apart, see ADD-FRAME.
+;;; Which code calls itself, also around several corners, as seen in a profile. Definitions
+;;; that lead to each other are one loop, so that following the calls never goes around in
+;;; circles. It is recursion if one of them was called again before it returned. A function
+;;; can also be on the stack twice because something calls a lambda of it back: the runner
+;;; tells these apart, see ADD-FRAME.
 
 (defstruct recursion
   head      ; the node that is most often there again
   members   ; the nodes of all definitions in it, the head first
-  (depth 1)) ; how often the head was on the stack at most
+  (depth 1) ; how often the head was on the stack at most
+  called-again) ; true if a member was called again before it returned
 
 (defun profile-recursions (profile)
   "Node -> the RECURSION that it is part of, for the samples that PROFILE shows."
@@ -32,45 +33,22 @@
   "A table from nodes to RECURSIONs for PATHS, a list of (COUNT . NODES) with the outermost
 first. REPEATED says in how many samples nodes were called again before they returned, as a list
 of (NODE . COUNT)."
-  (let ((above (make-hash-table :test 'eq)) (table (make-hash-table :test 'eq))
+  (let ((next (make-hash-table :test 'eq)) (nodes '()) (table (make-hash-table :test 'eq))
         (paths (loop for (count . path) in paths collect (cons count (remove-if #'cube-p path)))))
-    (labels ((root (node)
-               (let ((next (gethash node above)))
-                 (cond ((null next) nil)
-                       ((eq next node) node)
-                       (t (setf (gethash node above) (root next))))))
-             (note (node) (unless (gethash node above) (setf (gethash node above) node)))
-             (join (a b)
-               (note a) (note b)
-               (setf (gethash (root b) above) (root a))))
-      (mapc #'note (mapcar #'car repeated))
-      (loop for (nil . path) in paths
-            do (join-repeated path repeated #'join))
-      (let ((groups (make-hash-table :test 'eq)))
-        (loop for node in (loop for node being the hash-keys of above collect node)
-              do (push node (gethash (root node) groups)))
-        (loop for members being the hash-values of groups
-              for recursion = (make-recursion :members members)
-              do (dolist (node members) (setf (gethash node table) recursion))))
-      (choose-heads paths repeated table)
-      table)))
-
-(defun join-repeated (path repeated join)
-  "Call JOIN with each two neighbors in PATH that are between two places of one node of
-REPEATED."
-  (let ((last (make-hash-table :test 'eq))
-        (reach (make-array (length path) :initial-element 0)))
-    ;; How far the loops that start at each place go
-    (loop for node in path
-          for place from 0
-          for before = (and (assoc node repeated) (gethash node last))
-          do (when before (setf (aref reach before) place))
-             (setf (gethash node last) place))
-    (loop with end = 0
-          for (node next) on path
-          for place from 0
-          do (setf end (max end (aref reach place)))
-             (when (< place end) (funcall join node next)))))
+    (loop for (nil . path) in paths
+          do (loop for (node callee) on path
+                   do (multiple-value-bind (callees known) (gethash node next)
+                        (unless known (push node nodes) (setf (gethash node next) '()))
+                        (when (and callee (not (eq callee node)) (not (member callee callees)))
+                          (push callee (gethash node next))))))
+    (dolist (members (components (nreverse nodes) (lambda (node) (gethash node next))))
+      (when (or (rest members) (assoc (first members) repeated))
+        (let ((recursion (make-recursion
+                          :members members
+                          :called-again (some (lambda (node) (assoc node repeated)) members))))
+          (dolist (node members) (setf (gethash node table) recursion)))))
+    (choose-heads paths repeated table)
+    table))
 
 (defun choose-heads (paths repeated table)
   "Find the heads of the RECURSIONs in TABLE, and how deep they go."
@@ -83,7 +61,13 @@ REPEATED."
                      (push recursion loops)
                      (incf (gethash node entries 0) count))))))
     (flet ((entered (node) (gethash node entries 0))
-           (repeats (node) (or (cdr (assoc node repeated)) 0)))
+           (repeats (node)
+             (if repeated
+                 (or (cdr (assoc node repeated)) 0)
+                 ;; Earlier versions didn't note that, so take all that is there twice.
+                 (loop for (count . path) in paths
+                       when (rest (member node path))
+                         sum (if (member node (rest (member node path))) count 0)))))
       (dolist (recursion (remove-duplicates (loop for recursion being the hash-values of table
                                                   collect recursion)))
         (let* ((members (stable-sort (sort (copy-list (recursion-members recursion)) #'string<
@@ -107,6 +91,15 @@ REPEATED."
   (let ((recursion (recursion-of profile node)))
     (and recursion (eq node (recursion-head recursion)))))
 
+(defun depth-of (recursion)
+  "How deep RECURSION went, or NIL if it isn't known to go any deeper."
+  (and (recursion-called-again recursion) (< 1 (recursion-depth recursion))
+       (recursion-depth recursion)))
+
+(defun recursion-word (profile recursion)
+  "What to call RECURSION in PROFILE, in one word."
+  (if (and (profile-notes-calls profile) (recursion-called-again recursion)) "recursive" "loop"))
+
 (defun describe-recursion (profile node)
   "How NODE calls itself, in words, or NIL."
   (let ((recursion (recursion-of profile node)))
@@ -114,8 +107,10 @@ REPEATED."
       (destructuring-bind (head &rest others) (recursion-members recursion)
         (cond ((null others) "calls itself")
               ((eq node head)
-               (format nil "calls itself through ~{~A~^, ~}~@[ and ~D more~]~@[, up to ~D deep~]"
+               (format nil "~:[in a loop with~;calls itself through~] ~{~A~^, ~}~
+                            ~@[ and ~D more~]~@[, up to ~D deep~]"
+                       (recursion-called-again recursion)
                        (mapcar #'node-label (subseq others 0 (min 3 (length others))))
                        (and (nthcdr 3 others) (- (length others) 3))
-                       (and (< 1 (recursion-depth recursion)) (recursion-depth recursion))))
+                       (depth-of recursion)))
               (t (format nil "in the loop of ~A" (node-label head))))))))

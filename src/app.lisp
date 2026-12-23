@@ -475,7 +475,8 @@ VISIT's own takes precedence."
           (setf (profile-measure old) (profile-measure from)
                 (profile-seconds old) (profile-seconds from)
                 (profile-recent old) (profile-recent from)
-                (profile-live old) (profile-live from))
+                (profile-live old) (profile-live from)
+                (profile-notes-calls old) (profile-notes-calls from))
           (show-traces graph project old traces)
           (set-scope graph old (scope-node visit)))))))
 
@@ -573,6 +574,7 @@ one that its timings come from. Signals an error when there is none."
              (remove-profile visit)
              (setf (visit-selected visit) nil (visit-hidden visit) nil)
              (let ((profile (make-profile :all-traces (getf saved :traces) :all-seconds seconds
+                                          :notes-calls (notes-calls-p saved)
                                           :all-memory (getf saved :memory)
                                           :memory-samples (getf saved :memory-samples 0)
                                           :work (getf saved :work)
@@ -684,9 +686,11 @@ one that its timings come from. Signals an error when there is none."
          (:missing (say app "~A is not installed. Try (ql:quickload ~S)" name name)))))))
 
 (defun goes-in-p (app node)
-  "True if a click on NODE goes into it."
+  "True if a click on NODE goes into it, or back to the loop that it is part of."
   (let* ((visit (current-visit app)) (inside (current-inside visit)))
-    (cond ((and inside (in-center-p inside node)) nil)
+    (cond ((and inside (eq node (inside-center inside))) nil)
+          ((and inside (in-center-p inside node)) (leaves-loop-p visit node))
+          ((and inside (in-part-p inside node)) t)
           ((eq :file (node-kind node))
            ;; In other drawings of files, the first click says what there is to say.
            (or inside (null (flat-view visit)) (eq node (selected app))))
@@ -700,16 +704,26 @@ one that its timings come from. Signals an error when there is none."
   (loop for (nil . path) in (profile-paths (visit-profile visit))
           thereis (rest (member node path))))
 
+(defun leaves-loop-p (visit node)
+  "True if the profile of VISIT has time in something that NODE calls outside its loop."
+  (let* ((profile (visit-profile visit)) (recursion (recursion-of profile node)))
+    (loop for (nil . path) in (profile-paths profile)
+            thereis (loop for (caller callee) on path
+                            thereis (and callee (eq caller node)
+                                         (not (eq recursion (recursion-of profile callee))))))))
+
 (defun activate (app node)
   "What clicking NODE does. While timings are on screen, the first click on a
-definition shows the time beneath it, and the next one opens Emacs. A click on a file
-goes into it."
+definition shows the time beneath it, and the next one opens Emacs. Inside something, a
+click goes on to what the definition calls, or else opens Emacs. A click on a file goes into
+it."
   (cond ((null node)
          (when (visit-profile (current-visit app)) (select app nil)))
         ((cube-p node) (select app node) (open-cube app node))
         ((outside-class-p node) (select app node) (open-class app node))
         ((goes-in-p app node) (go-in app node))
-        ((and (visit-profile (current-visit app)) (not (eq node (selected app))))
+        ((and (visit-profile (current-visit app)) (not (eq node (selected app)))
+              (null (current-inside (current-visit app))))
          (select app node))
         (t (select app node)
            (when (or (end-node-p node) (eq :file (node-kind node))) (edit-node app node)))))

@@ -18,12 +18,18 @@
   signature                             ; see PROFILE-SIGNATURE
   (others 0)                            ; how many nodes are left out
   (names (make-hash-table :test 'eq))   ; see LONGER-NAMES and SHORTEN-METHODS
-  (returns (make-hash-table :test 'eq)) ; what calls the center again, in a loop
   inner                                 ; function: whether a node belongs to it
   place                                 ; function: the node that stands for a node, or NIL
   loop                                  ; the RECURSION that the center belongs to, or NIL
+  part                                  ; or the one that it was gone into from
+  (curves '())                          ; list of CURVEs, for lines that lead back in a loop
   (loops '())                           ; see LOOP-SIGNATURE
   (edges (make-hash-table :test 'eq)))  ; node -> list of (NODE . EDGE) for lines from it
+
+(defstruct curve
+  "A line from a node back to one further left, in an arc above the rest."
+  from to
+  top) ; how high it goes
 
 (defstruct level
   "What was on screen before going in."
@@ -52,6 +58,11 @@
   "True if NODE is what INSIDE shows, or part of the loop that it shows."
   (or (eq node (inside-center inside))
       (and (inside-loop inside) (member node (recursion-members (inside-loop inside))) t)))
+
+(defun in-part-p (inside node)
+  "True if INSIDE shows only one definition of a loop, and NODE is another one."
+  (and (inside-part inside) (not (eq node (inside-center inside)))
+       (member node (recursion-members (inside-part inside))) t))
 
 (defun in-file-p (node file)
   (and (node-definition node) (null (node-owner node)) (equal (node-file node) (node-file file))))
@@ -94,9 +105,9 @@ in a project that has several files of that name."
 (defun prepare-inside (inside graph profile)
   "Find out what belongs to INSIDE, and what stands for the rest."
   (setf (inside-names inside) (longer-names graph)
-        (inside-loop inside) (loop-of profile (inside-center inside))
+        (values (inside-loop inside) (inside-part inside)) (loop-shown inside profile)
         (inside-loops inside) (loop-signature profile))
-  (let ((center (inside-center inside)) (home (home-files graph)))
+  (let ((center (inside-center inside)) (home (home-unless-open inside graph)))
     (multiple-value-bind (inner place)
         (ecase (group-of center)
           (:file
@@ -123,6 +134,25 @@ in a project that has several files of that name."
                                     (and node (not (eq node center)) (not (cube-p node))
                                          (funcall inner node)))
             (inside-place inside) place))))
+
+(defun loop-shown (inside profile)
+  "The RECURSION in PROFILE that INSIDE shows, or as a second value the one that it shows only
+one definition of, because the user came from the loop."
+  (let* ((center (inside-center inside)) (recursion (loop-of profile center)))
+    (cond ((null recursion) nil)
+          ((and (not (eq center (recursion-head recursion)))
+                (find-if (lambda (level) (member (level-center level) (recursion-members recursion)))
+                         (inside-levels inside)))
+           (values nil recursion))
+          (t recursion))))
+
+(defun home-unless-open (inside graph)
+  "Like HOME-FILES, but what is in a file that the user came through stands for itself. Files
+often use each other, and going back and forth between them would never end."
+  (let ((home (home-files graph)) (open (mapcar #'level-center (inside-levels inside))))
+    (lambda (node)
+      (let ((file (funcall home node)))
+        (if (and file (member file open) (node-definition node)) node file)))))
 
 (defun with-loops (center profile inner place)
   "INNER and PLACE from PREPARE-INSIDE, changed so that code in PROFILE that calls itself
@@ -417,13 +447,26 @@ OUTSIDE-P are in the last one. SHARES is a table from lines to the time in them.
          (<= (node-x (edge-to edge)) (node-x (edge-from edge))))))
 
 (defun forward-lines (inside lines columns)
-  "Those of LINES that lead to the right in COLUMNS. INSIDE notes which nodes call the
-center again."
+  "Those of LINES that lead to the right in COLUMNS. INSIDE gets a CURVE for each that leads
+back to where the loop begins."
   (flet ((column (node) (position node columns :test #'member)))
-    (dolist (line lines)
-      (when (eq (edge-to line) (inside-center inside))
-        (setf (gethash (edge-from line) (inside-returns inside)) t)))
+    (setf (inside-curves inside)
+          (loop for line in (sort (remove (inside-center inside) lines
+                                          :key #'edge-to :test-not #'eq)
+                                  #'< :key (lambda (line) (column (edge-from line))))
+                collect (make-curve :from (edge-from line) :to (edge-to line))))
     (remove-if-not (lambda (line) (< (column (edge-from line)) (column (edge-to line)))) lines)))
+
+(defun raise-curves (inside places)
+  "Have the curves go above all that is in the loop at PLACES, each higher than the one
+before."
+  (let ((top (loop for (node nil y) in places
+                   when (in-center-p inside node) maximize y))
+        (room (max 1.0 (/ (- (reduce #'max places :key #'third) (reduce #'min places :key #'third))
+                          12.0))))
+    (loop for curve in (inside-curves inside)
+          for height from (* 1.4 room) by (* 0.9 room)
+          do (setf (curve-top curve) (+ top height)))))
 
 (defun shorten-methods (inside nodes profile)
   "Leave the specializers out of the names of methods where that is clear, and for what
@@ -443,22 +486,28 @@ the view is about: the center, and what a loop is named after."
                                                             (node-label other))))))
           (setf (gethash node (inside-names inside)) (short node)))))))
 
-(defun flow-places (columns &optional (step 1/3))
-  "Places as a list of lists like (NODE X Y) for COLUMNS, the first of each at the top. Of
-three columns, each is lower than the one before by STEP rows."
+(defun flow-places (columns &optional (loop-p (constantly nil)))
+  "Places as a list of lists like (NODE X Y) for COLUMNS, the first of each at the top. What
+passes LOOP-P has more room, because all in a loop is busy and close together."
   (let ((parts (loop for column in columns
                      append (loop while column
                                   collect (loop repeat *inside-rows*
-                                                while column collect (pop column))))))
-    (flet ((height (node) (if (cube-p node) 2.6 1.0)))
-      (let* ((tallest (reduce #'max parts :key (lambda (part) (reduce #'+ part :key #'height))))
-             (gap (/ (* 1.6 (max 8.0 tallest)) (max 2 (1- (length parts))))))
+                                                while column collect (pop column)))))
+        (room 1.0))
+    (labels ((height (node)
+               (cond ((cube-p node) 2.6) ((funcall loop-p node) room) (t 1.0)))
+             (tallest () (reduce #'max parts :key (lambda (part) (reduce #'+ part :key #'height)))))
+      (setf room (max 1.0 (/ (tallest) 12.0)))
+      (let ((gap (/ (* 1.6 (max 8.0 (tallest))) (max 2 (1- (length parts))))))
         (loop for part in parts
               for x from 0.0 by gap
               for number from 0
+              for looping = (funcall loop-p (first part))
               ;; A long name should not run into the node to its right.
-              for lower = (float (* step (mod number 3)) 1.0)
+              for lower = (* (mod number 3) (if looping room 1/3))
               append (let ((y (- (/ (reduce #'+ part :key #'height) 2.0) lower)))
+                       ;; Leave room for the legend below.
+                       (when looping (incf y (* 3 room)))
                        (loop for node in part
                              collect (list node x (- y (/ (height node) 2.0)))
                              do (decf y (height node)))))))))
@@ -472,9 +521,10 @@ three columns, each is lower than the one before by STEP rows."
               (node-label (inside-center inside)))
           (let ((recursion (inside-loop inside)))
             (and recursion
-                 (format nil "calls itself, ~D functions~@[, up to ~D deep~]"
+                 (format nil "~:[loop~;calls itself~], ~D functions~@[, up to ~D deep~]"
+                         (recursion-called-again recursion)
                          (length (recursion-members recursion))
-                         (and (< 1 (recursion-depth recursion)) (recursion-depth recursion)))))
+                         (depth-of recursion))))
           (cond ((plusp (inside-others inside))
                  (format nil "~D shown, ~D with less than ~,1F% left out" shown
                          (inside-others inside) (* 100 *inside-least*)))
@@ -527,8 +577,12 @@ what the project behind the cube CENTER uses here."
         (when (inside-loop inside) (setf lines (forward-lines inside lines columns)))
         (shorten-methods inside nodes profile)
         (show-view visit *inside-key*
-                   ;; The columns of a loop are short, and all in it is busy.
-                   (if (inside-loop inside) (flow-places columns 1) (flow-places columns)) lines
+                   (let ((places (flow-places columns (if (inside-loop inside)
+                                                          (lambda (node) (in-center-p inside node))
+                                                          (constantly nil)))))
+                     (raise-curves inside places)
+                     places)
+                   lines
                    :title (inside-title inside (1- (length nodes)) profile
                                         (and profile (< (hash-table-count shares) 2)))
                    :again (lambda (visit)
@@ -592,20 +646,23 @@ what the project behind the cube CENTER uses here."
 that the user came from."
   (let* ((visit (current-visit app)) (inside (current-inside visit))
          (chosen (current-node visit (and node (definition-of node))))
-         ;; A loop is shown from where it starts, whichever part of it was chosen.
          (recursion (loop-of (visit-profile visit) chosen))
-         (node (if recursion (recursion-head recursion) chosen))
+         (in-loop (and inside (inside-loop inside) (in-center-p inside chosen)))
+         ;; A loop is shown from where it starts, whichever part of it was chosen, and only
+         ;; from there one goes on to what a part of it calls.
+         (node (if (and recursion (not in-loop)) (recursion-head recursion) chosen))
          (outer (and inside (find node (inside-levels inside) :key #'level-center))))
-    (cond ((not (can-go-in-p node)) (error "Select a file or a definition"))
-          ((and inside (in-center-p inside chosen)
-                (not (eq chosen (inside-center inside))))
-           (say app "~A is part of the loop that is on screen" (node-label chosen)))
-          ((and inside (eq node (inside-center inside)))
+    (cond ((not (can-go-in-p chosen)) (error "Select a file or a definition"))
+          ((and inside (eq chosen (inside-center inside)))
            (say app "This is ~:[what is in~;used by~] ~A. ^ goes back out"
-                (eq :trail (node-kind node)) (node-label node)))
+                (eq :trail (node-kind chosen)) (node-label chosen)))
+          ((and in-loop (not (leaves-loop-p visit chosen)))
+           (say app "~A calls nothing outside the loop that is on screen. RET opens it in Emacs"
+                (node-label chosen)))
           ;; The user came through here, so going on would lead around in circles.
           (outer
            (return-to-level app visit outer)
+           (when (find chosen (graph-nodes (shown-graph visit))) (select app chosen))
            (say app "Back in ~A, which you came through" (node-label node)))
           (t
            (let ((level (current-level app visit)))

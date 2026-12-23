@@ -181,7 +181,7 @@ nothing in the project could catch.*
 - **Own time beside the total.** `tokens.lisp 29%, own 12%` means 29% with all it calls, and
   12% in its own code.
 - **Recursion as one step.** Functions that call each other in a loop show as the one that
-  they recurse on. A click shows the loop, and what it calls.
+  they recurse on. A click shows the loop, with bright dotted curves back to where it begins.
 - **Recent time only** (`C-c r`), and **counting from zero** (`C-c z`).
 - **Saving** (`C-x C-s`), **opening** (`C-c o`) and **comparing** (`C-c c`) runs, to see if
   a change helped.
@@ -198,8 +198,8 @@ took next to no time and are left out.*
 
 ![The functions of Eclector's reader that call each other in a loop](docs/pictures/recursion.png)
 
-*Inside `read-maybe-nothing (recursive)`: the loop that reads nested lists, and at the right
-what it calls.*
+*Inside `read-maybe-nothing (recursive)`: the loop that reads nested lists, with dotted
+curves back to where it begins, and at the right what it calls.*
 
 ![CL-PPCRE with thick orange lines where time was spent](docs/pictures/profile.png)
 

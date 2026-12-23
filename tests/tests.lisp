@@ -511,6 +511,7 @@
       ;; In the file, one name stands for the loop.
       (ast-graph::activate app (node graph "main.lisp"))
       (is (equal '("inner" "main.lisp" "run") (shown-labels app)))
+      (is-true (ast-graph::loops-to-itself-p visit run))
       (is (near 1.0 (gethash run (ast-graph::profile-nodes profile))))
       (is (near 0.6 (gethash run (ast-graph::profile-own profile))) "Of the whole loop")
       (is (= 60 (ast-graph::own-percent app run)))
@@ -519,7 +520,18 @@
       (is (equal '("helper" "inner" "run") (shown-labels app)))
       (is (search "run (calls itself, 2 functions, up to 2 deep)"
                   (ast-graph::circle-title (ast-graph::visit-circle visit))))
-      (is (string= "calls it again" (ast-graph::recursion-mark visit helper)))
+      ;; A curve leads back to where the loop begins.
+      (let ((curves (ast-graph::inside-curves (ast-graph::current-inside visit))))
+        (is (= 1 (length curves)))
+        (is (eq helper (ast-graph::curve-from (first curves))))
+        (is (eq run (ast-graph::curve-to (first curves))))
+        (is (> (ast-graph::curve-top (first curves)) (ast-graph::node-y run)))
+        (let ((points (ast-graph::curve-points (first curves))))
+          (is (near (node-x helper) (first (first points))))
+          (is (near (node-x run) (first (first (last points)))))
+          (is (near (ast-graph::curve-top (first curves))
+                    (second (nth 20 points))))))
+      (is (null (ast-graph::loops-to-itself-p visit run)) "One curve is enough")
       (is (near 0.5 (gethash helper (ast-graph::profile-own profile))))
       (is (null (find-if (lambda (edge) (eq run (edge-to edge)))
                          (graph-edges (ast-graph::current-graph app))))
@@ -527,7 +539,7 @@
       ;; Going on in the loop would only lead around in it.
       (ast-graph::select app helper)
       (press app "z")
-      (is (search "part of the loop" (app-message app)))
+      (is (search "nothing outside the loop" (app-message app)))
       (is (eq run (ast-graph::inside-center (ast-graph::current-inside visit))))
       ;; From file to file, the loop shows instead of the files.
       (press app "y")
@@ -542,6 +554,76 @@
       (ast-graph::activate app run)
       (is (equal '("helper" "inner" "run") (shown-labels app))))))
 
+(defmacro with-opened-code ((opened) &body body)
+  "Run BODY, with the nodes that it would open in Emacs in OPENED, the latest first."
+  `(let ((,opened '()) (original #'ast-graph::edit-node))
+     (unwind-protect
+          (progn (setf (fdefinition 'ast-graph::edit-node)
+                       (lambda (app node) (declare (ignore app)) (push node ,opened)))
+                 ,@body)
+       (setf (fdefinition 'ast-graph::edit-node) original))))
+
+(test clicks-in-a-loop
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))) (job (ast-graph::make-job))
+         (graph (ast-graph::visit-graph visit)) (run (node graph "run"))
+         (helper (node graph "helper")) (counter (node graph "*count*")))
+    (setf (ast-graph::job-visit job) visit (ast-graph::app-job app) job)
+    ;; HELPER also leads to *COUNT*, which calls nothing.
+    (receive app job (cons '(2 ("OUTER" "*COUNT*") ("OUTER" "HELPER") ("OUTER" "RUN"))
+                           *looping-traces*)
+             #'ast-graph::show-progress)
+    (with-opened-code (opened)
+      (ast-graph::go-in app run)
+      ;; It calls something outside the loop, so a click shows that.
+      (ast-graph::activate app helper)
+      (is (null opened))
+      (is (equal '("*count*" "helper" "run") (shown-labels app)))
+      (is (string= "in the loop" (ast-graph::recursion-mark visit run)))
+      (is (null (ast-graph::inside-curves (ast-graph::current-inside visit))))
+      ;; What leads on in the loop goes back to it, and not around once more.
+      (ast-graph::activate app run)
+      (is (eq run (ast-graph::inside-center (ast-graph::current-inside visit))))
+      (is (= 1 (length (ast-graph::inside-levels (ast-graph::current-inside visit)))))
+      ;; What calls nothing opens in Emacs with one click.
+      (ast-graph::activate app counter)
+      (is (equal (list counter) opened)))
+    ;; HELPER calls only RUN here.
+    (receive app job *looping-traces* #'ast-graph::show-progress)
+    (with-opened-code (opened)
+      (ast-graph::activate app helper)
+      (is (equal (list helper) opened))
+      (is (eq run (ast-graph::inside-center (ast-graph::current-inside visit)))))))
+
+(test files-that-use-each-other
+  ;; Coming from other.lisp, what main.lisp uses there shows as itself.
+  (let* ((app (app-at (outer))) (visit (first (app-visits app)))
+         (graph (ast-graph::visit-graph visit)) (helper (node graph "helper"))
+         (file #p"/elsewhere/other.lisp")
+         (other (ast-graph::make-node :kind :file :file file :label "other.lisp")))
+    (setf (ast-graph::node-file helper) file)
+    (vector-push-extend other (graph-nodes graph))
+    (ast-graph::go-in app (node graph "main.lisp"))
+    (is (member "other.lisp" (shown-labels app) :test #'string=))
+    (press app "y")
+    (ast-graph::go-in app other)
+    (ast-graph::go-in app (node graph "main.lisp"))
+    (is (member "helper" (shown-labels app) :test #'string=))
+    (is (not (member "other.lisp" (shown-labels app) :test #'string=)))))
+
+(test timings-without-recursion
+  (is (null (ast-graph::notes-calls-p '(:traces ((1 ("A" "F") ("A" "G")))))))
+  (is-true (ast-graph::notes-calls-p '(:traces ((1 ("A" "F") ("A" "F"))))))
+  (is-true (ast-graph::notes-calls-p '(:notes-calls t :traces ())))
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))) (job (ast-graph::make-job))
+         (run (node (ast-graph::visit-graph visit) "run")))
+    (setf (ast-graph::job-visit job) visit (ast-graph::app-job app) job)
+    (receive app job (loop for (count . frames) in *looping-traces*
+                           collect (cons count (loop for (a b) on frames
+                                                     unless (equal a b) collect a)))
+             #'ast-graph::show-progress)
+    (setf (ast-graph::profile-notes-calls (ast-graph::visit-profile visit)) nil)
+    (is (string= "loop" (ast-graph::recursion-mark visit run)) "Still one step")))
+
 (test going-in-again-goes-back
   (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
     (let* ((graph (ast-graph::visit-graph visit)) (file (node graph "main.lisp")))
@@ -554,11 +636,17 @@
 
 (test calling-back-is-not-recursion
   ;; Without the second call that the runner notes, F is there twice for a lambda of it.
+  ;; Following the calls leads around all the same, so it is a loop.
   (let ((f (ast-graph::make-node :kind :function :label "f"))
         (g (ast-graph::make-node :kind :function :label "g")))
-    (is (zerop (hash-table-count (ast-graph::find-recursions (list (list 1 f g f)) '()))))
-    (is (= 2 (hash-table-count (ast-graph::find-recursions (list (list 1 f g f))
-                                                           (list (cons f 1))))))
+    (flet ((recursion (repeated)
+             (gethash g (ast-graph::find-recursions (list (list 1 f g f)) repeated))))
+      (is (null (ast-graph::recursion-called-again (recursion '()))))
+      (is-true (ast-graph::recursion-called-again (recursion (list (cons f 1)))))
+      (is (= 2 (length (ast-graph::recursion-members (recursion '()))))))
+    ;; In different samples, too
+    (is (= 2 (hash-table-count (ast-graph::find-recursions (list (list 1 f g) (list 1 g f)) '()))))
+    (is (zerop (hash-table-count (ast-graph::find-recursions (list (list 1 f g)) '()))))
     (is (= 1 (hash-table-count (ast-graph::find-recursions (list (list 1 f g))
                                                            (list (cons f 1)))))))
   (unless (find-package :cloud-view-runner) (load ast-graph::*profile-runner*))
@@ -572,6 +660,8 @@
     (is (equal '("OUTER" "OUTER") (frames 'outer 'outer 'outer)))
     (is (equal '("OUTER") (frames 'outer '(lambda (x) :in outer))) "Its own lambda")
     (is (equal '("OUTER" "NODE" "OUTER") (frames 'outer 'node '(lambda (x) :in outer))))
+    ;; A local function of a method belongs to that and not to the generic function.
+    (is (equal '("OUTER") (frames '(sb-pcl::fast-method outer (t)) '(labels walk :in outer))))
     (is (equal '("OUTER" "OUTER" "NODE" "OUTER") (frames 'outer 'node 'outer)))))
 
 (test the-icon
