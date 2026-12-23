@@ -108,10 +108,10 @@
 (defun handle-wheel (app amount &optional (precise amount))
   "AMOUNT is in whole steps, and PRECISE has the parts of a step that a touchpad sends."
   (let ((popup (app-popup app)))
-    (cond ((and (app-minibuffer app) (minibuffer-matches (app-minibuffer app)))
-           (move-match app (- amount)))
-          ((and popup (popup-at-p popup (app-mouse-x app) (app-mouse-y app)))
+    (cond ((and popup (popup-at-p popup (app-mouse-x app) (app-mouse-y app)))
            (scroll-popup popup (* -3 amount)))
+          ((and (app-minibuffer app) (minibuffer-matches (app-minibuffer app)))
+           (move-match app (- amount)))
           ((and (app-tracing app)
                 (box-at-p (tracing-box (app-tracing app)) (app-mouse-x app) (app-mouse-y app)))
            (scroll-calls (app-tracing app) (* -3 amount)))

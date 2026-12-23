@@ -29,6 +29,7 @@ overview, the setup and the table of keys, and says where the data and cache dir
 - [Attaching to a saved image](#attaching-to-a-saved-image)
 - [Watching a function in a running Lisp](#watching-a-function-in-a-running-lisp)
 - [Values of variables](#values-of-variables)
+- [Running code under another account](#running-code-under-another-account)
 - [Checking the view against ASDF](#checking-the-view-against-asdf)
 - [Saving an image](#saving-an-image)
 
@@ -343,7 +344,8 @@ project's code was seen running leaves no timings. While timings are shown:
   the end, the times of one run are compared. Otherwise, only how each run divided its
   time can be, and the legend says so. `C-c c` again shows the plain timings.
 
-`C-c p` asks two questions, and `RET` twice takes the defaults:
+`C-c p` asks two questions, and `RET` twice takes the defaults. If the code would then run
+under your own account, it [asks about that](#the-question-before-a-run), too:
 
 1. Where to run. The default is a new Lisp, started for the purpose. The others
    are a Lisp that is running already: the one Emacs is connected to with SLIME
@@ -493,6 +495,120 @@ scrolls it.
 It is the global value, not one that a thread has bound for itself. The program
 goes on meanwhile. Only the start of a very large value is shown, and printing
 stops after five seconds. Printing uses the program's own `print-object` methods.
+
+## Running code under another account
+
+Opening a project and looking around in it never runs its code. `C-c p`, `r` and `C-c e` do, in
+another Lisp. That Lisp has your permissions, unless the project has an account of its own.
+
+### The question before a run
+
+Without another account, the viewer asks before each run, with these choices:
+
+- **Set up another account for it.** See below. If the account is there already, this says
+  **Run it as the account** instead, and checks first that it can.
+- **Run it as me, this once.**
+- **Run it as me from now on: I trust it.** The viewer doesn't ask about this project again. You
+  trust what it depends on with that, too, and what is added to it later.
+- **Don't run it**, or `C-g`.
+
+`C-c u` shows who runs the project now and changes it, back to asking each time as well.
+
+A Lisp that is running already keeps the permissions of whoever started it, and an account from
+`C-c u` changes nothing there. Profiling in one asks a question of its own. For code that you
+don't trust, use a new Lisp.
+
+### Setting up the account
+
+Choose it in the question or with `C-c u`, and take the suggested name with `RET`. The viewer
+shows the commands with the names on your computer. The first choice copies them. Paste them
+into a terminal, all at once. They look like this:
+
+    sh /dev/fd/3 3<<'CLOUD_VIEW'
+    set -e
+    command -v setfacl > /dev/null || { echo 'First run: sudo apt install acl'; exit 1; }
+    trap 'test $? = 0 || echo "STOPPED: the last step failed, and nothing after it was done."' EXIT
+    account=cloudview
+
+    # 1. The account. It has no password, and nobody can log in to it.
+    id "$account" > /dev/null 2>&1 ||
+      sudo useradd --system --user-group --create-home \
+           --shell "$(sudo sh -c 'command -v nologin')" "$account"
+
+    # 2. Let you run SBCL as that account without a password, and nothing else.
+    rule=$(mktemp)
+    echo 'YOU ALL=(cloudview) NOPASSWD: SBCL' > "$rule"
+    sudo visudo -cf "$rule" > /dev/null
+    rules=$(sudo env LC_ALL=C visudo -c | sed -n '1s/: parsed OK$//p').d
+    test -d "$rules"
+    sudo install -o root -g root -m 440 "$rule" "$rules/cloud-view-$account"
+    rm "$rule"
+    sudo visudo -c > /dev/null
+
+    # 3. Let it read the project and the libraries, but change nothing.
+    setfacl -m "u:$account:rX" QUICKLISP
+    setfacl -m "u:$account:rX" PROJECT
+
+    # 4. Let it pass through the directories above those without seeing what is in them,
+    #    and close everything else there.
+    entry() { getfacl -cpE -- "$1" 2> /dev/null | sed -n "s/^user:$2://p"; }
+    pass() {
+      case "$(entry "$1" "$account")" in ??x) ;; *) setfacl -m "u:$account:x" -- "$1" ;; esac
+      test "$(entry "$1" "$account")" = --x || return 0
+      find "$1" -mindepth 1 -maxdepth 1 ! -type l -user "$(id -u)" -exec sh -c '
+        for path do
+          getfacl -cp -- "$path" | grep -q "^user:$0:" ||
+            setfacl -n -m "u:$0:---" -- "$path" 2> /dev/null || setfacl -m "u:$0:---" -- "$path"
+        done' "$account" {} +
+    }
+    pass HOME
+    pass DIRECTORY
+
+    echo "Done. Go back to Cloud View and let it check the account."
+    CLOUD_VIEW
+
+What they do:
+
+1. They make an account that nobody can log in to. It is in no group of yours.
+2. They let you start SBCL, and only SBCL, as that account without a password. The rule is
+   checked before it is put in place, because a broken one would stop `sudo` from working.
+3. They let the account read the project and Quicklisp. If files in there are closed to other
+   accounts, each one is opened for this account, and that includes any with passwords in them.
+4. They let it pass through the directories on the way, like your home directory, without
+   listing them. Everything else directly in those is closed to it.
+
+Then choose **I have run them: check the account**. The viewer starts SBCL under the account
+and looks whether it can read what the project needs. If something is missing, it says what,
+and shows the commands again. Doing them twice does no harm.
+
+The account has its own home directory, where its compiled files go. The first run takes longer,
+because it compiles the libraries for itself.
+
+### What the account can and can't do
+
+It can't change your files, and it can't read what is elsewhere in your home directory. But it
+is no complete cage:
+
+- It can use the network, and it can read the project and send it somewhere.
+- It can read what every account on the computer can read, for example in the directory for
+  temporary files.
+- It can connect to servers on this computer. **A Swank server that is open runs whatever it is
+  sent, with your permissions.** Don't leave one open while you run code that you don't trust.
+- It keeps the access to each project that you have set up for it. So code of one project can
+  read the others that use the same account. Give a project a name of its own for the account
+  if that matters.
+- What you add later directly to your home directory isn't closed to it until you do the
+  commands again. It can't list the directory, but it could guess a name.
+- It can use as much of the processor and memory as you can.
+
+Tests that write files into the project fail under this account.
+
+### Removing it
+
+**Remove the account** in `C-c u`, or **Copy the commands that undo all of this** below the
+commands, copies what takes everything back: the rule, the access to files in all projects, and
+the account with its home directory. Projects that are set to run as that account don't run
+after this, until you choose something else with `C-c u`.
 
 ## Checking the view against ASDF
 

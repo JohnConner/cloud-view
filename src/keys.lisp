@@ -175,6 +175,14 @@
         (1+ (or (position-if-not #'alphanumericp text :end end :from-end t) -1))
         0)))
 
+(defun scroll-under-menu (app lines)
+  "Scroll the popup that a short list of choices is about. Returns NIL if there is none."
+  (let ((popup (app-popup app)))
+    (when (and popup (> (length (popup-lines popup)) (popup-shown popup))
+               (< (length (minibuffer-matches (app-minibuffer app))) 10))
+      (scroll-popup popup lines)
+      t)))
+
 (defun minibuffer-key (app key)
   (let* ((mini (app-minibuffer app))
          (text (minibuffer-text mini))
@@ -191,8 +199,8 @@
         ((key-p "TAB" "C-i") (complete-text app))
         ((key-p "C-n" "<down>") (move-match app 1))
         ((key-p "C-p" "<up>") (move-match app -1))
-        ((key-p "C-v" "<next>") (move-match app 10))
-        ((key-p "M-v" "<prior>") (move-match app -10))
+        ((key-p "C-v" "<next>") (or (scroll-under-menu app 10) (move-match app 10)))
+        ((key-p "M-v" "<prior>") (or (scroll-under-menu app -10) (move-match app -10)))
         ((key-p "DEL" "C-h") (when (plusp point) (edit-minibuffer app (1- point) point "")))
         ((key-p "C-d" "<delete>")
          (when (< point (length text))
@@ -509,24 +517,9 @@ found there shows, even if it took no time."
                  (main-package-name (visit-project visit)) (not (eq place :new)))
      (lambda (text)
        (push (cons name text) (app-profile-work app))
-       (profile-visit app visit (parse-work text) place))
+       (call-with-permission app visit place :profile
+                             (lambda () (profile-visit app visit (parse-work text) place))))
      :text before :point (length before))))
-
-(defcommand choose-profile-user ("C-c u") (app)
-  "Choose the user account that this project is run under"
-  (let* ((visit (or (current-visit app) (error "Open a project first")))
-         (project (visit-project visit))
-         (user (or (getf (read-settings project) :profile-user) "")))
-    (when (project-live-p project) (error "SBCL itself is not run to profile it"))
-    (read-from-minibuffer app (format nil "Compile and run ~A as the user (empty: yourself): "
-                                      (project-name project))
-                          (lambda (text)
-                            (set-profile-user project (if (string= text "") nil text))
-                            (say app "A new Lisp will run ~A as ~:[you~;~:*~A~]. This is in ~A"
-                                 (project-name project) (profile-user project)
-                                 (uiop:native-namestring (settings-file project))))
-                          :text (princ-to-string user)
-                          :point (length (princ-to-string user)))))
 
 (defcommand quit-profile ("q") (app)
   "Stop profiling, or hide the timings, or show them again"

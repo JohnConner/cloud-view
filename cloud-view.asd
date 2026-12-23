@@ -30,6 +30,7 @@
                (:static-file "tracer.lisp")
                (:file "trace")
                (:file "preview")
+               (:file "account")
                (:file "bookmarks")
                (:file "search")
                (:file "path")

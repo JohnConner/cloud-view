@@ -142,10 +142,15 @@ unless the user stops it before."
 (defcommand check-project ("C-c e") (app)
   "Evaluate the .asd file in a separate Lisp, and correct the view"
   (let* ((visit (or (current-visit app) (error "Open a project first")))
-         (project (visit-project visit))
          (system (or (visit-system visit)
-                     (error "~A has no .asd file to evaluate" (project-name project))))
-         (user (profile-user project)))
+                     (error "~A has no .asd file to evaluate"
+                            (project-name (visit-project visit))))))
+    (call-with-permission app visit :new :check
+                          (lambda () (evaluate-definition app visit system)))))
+
+(defun evaluate-definition (app visit system)
+  "Have a separate Lisp evaluate the .asd file of SYSTEM, which VISIT shows."
+  (let* ((project (visit-project visit)) (user (profile-user project)))
     (run-apart app project :check
                (lambda (result)
                  (cond ((failure-text result) (say-failure app result))

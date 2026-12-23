@@ -39,8 +39,8 @@ Some features need more, and the rest works without it:
 
 - Marking changes since a commit (`d`) needs `git`.
 - The help page (`C-h r`) needs `xdg-open` and a web browser.
-- Running code under another account (`C-c u`) needs `sudo`, an account and, for the setup
-  below, `setfacl` from the package `acl`.
+- Running code under another account (`C-c u`) needs `sudo` and the package `acl`. It was tried
+  with the usual `sudo` 1.9 and with `sudo-rs` 0.2, which newer versions of Ubuntu have.
 - Opening the `sbcl` cube needs the source of your version of SBCL.
 
 No directory is written into the program. It asks the running SBCL and the desktop's
@@ -250,7 +250,14 @@ made with `save-lisp-and-die`. The manual says
   what and where.
 - **A clear notice.** Where reading alone can't tell what ASDF would load, an amber
   notice says so until `C-c e` or a run has checked it.
-- **Another user account** (`C-c u`) can run a project's code, set for each project.
+- **A warning before code runs as you.** It says what would run and with what permissions.
+  You can then set up another account, run it as yourself once or from now on, or leave it.
+- **Another user account** (`C-c u`) can run a project's code, set for each project. The viewer
+  shows the commands that create it, ready to copy, and checks that it works.
+
+![The question before a profile run, in an amber box, with the choices below it](docs/pictures/permissions.png)
+
+*`C-c p` on a project that has no other account.*
 
 ## Keys
 
@@ -314,7 +321,7 @@ page keys the same as `C-v` and `M-v`.
 | `C-c c` | compare with earlier timings, or stop comparing |
 | `m` | play the run back, or end that; `SPC` pauses it |
 | `<`, `>` | play back slower, faster |
-| `C-c u` | choose the user account to run this project under |
+| `C-c u` | choose the user account to run this project under, or set one up |
 
 **Everything else**
 
@@ -387,43 +394,34 @@ definitions, and takes 10 to 20 seconds to open the first time.
 
 ### Another user account for running code
 
-`C-c u` sets the user account that a new Lisp compiles and runs this project
-under, for `C-c p`, `r` and `C-c e`. It is off to begin with, so a project runs under your own account. The
-setting is in `CAST.sexp` next to the project's `.asd` file:
+Code that runs under your own account can do whatever you can. Before `C-c p`, `r` or `C-c e`
+runs a project that way, the viewer warns you and asks. The first choice is to set up another
+account for it:
+
+1. Press RET on that choice, or press `C-c u` at any time, and give the account a name.
+2. The viewer shows the commands to run, filled in for your computer and this project. Copy
+   them with RET and paste them into a terminal. `sudo` asks for your password there. The
+   viewer doesn't run them.
+3. Back in the viewer, press RET again. It checks that the account works, remembers it for this
+   project, and goes on with what you had started.
+
+For the next project, choose the account there. If it can't read that project yet, the viewer
+shows the commands again, and they add what is missing. `C-c u` also has the commands that
+remove the account and all that belongs to it.
+
+The [manual](docs/manual.md#running-code-under-another-account) shows the commands, and says what
+the account can and can't do.
+
+The setting is in `CAST.sexp` next to the project's `.asd` file:
 
     (:PROFILE-USER "cloudview")
 
-The viewer adds `CAST.sexp` to the `.gitignore` of the project's repository. If
-the file can't be read, or the switch to the account fails, nothing is run. A Lisp
-that is running already keeps its own account, whatever this says.
+The viewer adds `CAST.sexp` to the `.gitignore` of the project's repository. If the file can't
+be read, or the switch to the account fails, nothing is run.
 
-The viewer uses `sudo`, which has to allow it. These commands do that once, for an account
-called `cloudview`. They ask your system where things are, so run them in one shell, from
-the directory of the project that the account should run:
-
-    account=cloudview
-    sbcl=$(sbcl --noinform --no-userinit --non-interactive \
-           --eval '(write-string (sb-ext:native-namestring sb-ext:*runtime-pathname*))')
-    quicklisp=$(sbcl --noinform --non-interactive \
-                --eval '(write-string (sb-ext:native-namestring ql:*quicklisp-home*))')
-    rules=$(sudo sudo -V | sed -n 's/^Sudoers path: //p').d
-
-    sudo useradd --create-home --shell "$(sudo which nologin)" "$account"
-    echo "$(id -un) ALL=($account) NOPASSWD: $sbcl" | sudo tee "$rules/cloud-view"
-    sudo chmod 440 "$rules/cloud-view"
-    sudo visudo -c
-
-The rule must name the `sbcl` that runs the viewer, which is what the second line finds.
-Then let the account read, but not change, what it needs:
-
-    setfacl -m "u:$account:x" "$HOME"
-    setfacl -R -m "u:$account:rX" "$quicklisp"
-    setfacl -R -m "u:$account:rX" -m "d:u:$account:rX" "$PWD"
-
-The first line lets the account pass through your home directory. It can then read
-any file there that all users may read, if the directories on the way allow it.
-Files that only you may read stay closed. Tests that write files into the project
-fail under this account. It can still use the network.
+If you trust a project, you can say so in the same question, and the viewer doesn't ask about it
+again. That is kept in the viewer's data directory and not in the project, so that no project
+can say it of itself.
 
 What the two accounts share for a run is in the directory for temporary files, which
 `TMPDIR` names. If the other account can't get to that, nothing is run, and a message says so.
@@ -442,7 +440,7 @@ set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSE
 | SBCL and its source | the running SBCL, see [above](#the-source-of-sbcl) |
 | Quicklisp | `ql:*quicklisp-home*` |
 | The viewer itself | ASDF, or the script's own place |
-| Bookmarks, saved timings, layouts, the search list | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
+| Bookmarks, saved timings, layouts, the search list, projects that may run as you | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
 | The entry among your applications, after `--install` | `(uiop:xdg-data-home "applications/")` |
 | Compiled files, the socket for Emacs | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
 | Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
@@ -468,7 +466,8 @@ are for.
 
 ### What runs, and where
 
-Code runs only when you ask for it, and never in the viewer's own Lisp:
+Code runs only when you ask for it, and never in the viewer's own Lisp. If it would run under
+your account, the viewer asks once more, unless you have said that you trust the project:
 
 | When | What runs | Where |
 |---|---|---|
@@ -514,6 +513,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/unused.lisp` marks what nothing refers to, and `src/changes.lisp` what git says is
   new
 - `src/version.lisp` finds out which version is running
+- `src/account.lisp` asks before code runs as you, and sets up another account
 - `src/bookmarks.lisp` keeps bookmarks and notes
 - `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes

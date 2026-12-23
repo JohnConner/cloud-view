@@ -1665,6 +1665,234 @@ waits for a report that passes a test, and the file whose absence ends the trace
            (signals error (ast-graph::run-job project "1" :new #'identity)))
          (is (null cl-user::*sprung*)))))))
 
+;;; Asking before code runs with the user's permissions
+
+(defmacro noting-runs ((runs) &body body)
+  "Run BODY with nothing started for real. RUNS has what would have been."
+  `(let ((,runs '()) (functions '(ast-graph::profile-visit ast-graph::run-apart)) (originals '()))
+     (unwind-protect
+          (progn (setf originals (mapcar #'fdefinition functions))
+                 (dolist (function functions)
+                   (let ((function function))
+                     (setf (fdefinition function)
+                           (lambda (&rest arguments) (declare (ignore arguments))
+                             (push function ,runs)))))
+                 ,@body)
+       (mapc (lambda (function original) (setf (fdefinition function) original))
+             functions originals))))
+
+(defun popup-text (app)
+  (let ((popup (ast-graph::app-popup app)))
+    (format nil "~A~%~{~A ~}" (ast-graph::popup-title popup)
+            (append (ast-graph::popup-header popup) (ast-graph::popup-lines popup)))))
+
+(defun prompt (app)
+  (let ((mini (app-minibuffer app))) (and mini (ast-graph::minibuffer-prompt mini))))
+
+(test asked-before-code-runs-as-the-user
+  (with-data-home (home)
+    (noting-runs (runs)
+      (let* ((app (app-at (load-project (uiop:native-namestring (fixture "inner/inner.asd")))))
+             (project (shown app)))
+        ;; Each way to run code in a new Lisp asks, and RET doesn't run it.
+        (dolist (keys '(("C-c" "p" "RET" "RET") ("r" "RET") ("C-c" "e")))
+          (apply #'press app keys)
+          (is (search "Run the code of inner" (prompt app)))
+          (is (search "WITH YOUR PERMISSIONS" (popup-text app)))
+          (is (search "depends on" (popup-text app)))
+          (press app "C-g")
+          (is (null (ast-graph::app-popup app)))
+          (apply #'press app keys)
+          (type-text app "don't")
+          (press app "RET")
+          (is (search "Nothing was run" (app-message app)))
+          (apply #'press app keys)
+          (type-text app "what?")
+          (press app "RET")
+          (is (null runs)))
+        ;; Once is once.
+        (press app "C-c" "p" "RET" "RET")
+        (allow app)
+        (is (equal '(ast-graph::profile-visit) runs))
+        (press app "C-c" "p" "RET" "RET")
+        (is (search "Run the code" (prompt app)))
+        (is (= 1 (length runs)))
+        (type-text app "I trust")
+        (press app "RET")
+        (is (= 2 (length runs)))
+        (is (ast-graph::trusted-p project))
+        (press app "C-c" "e")
+        (is (= 3 (length runs)) "It doesn't ask any more")
+        (press app "C-c" "u")
+        (is (search "without a question" (popup-text app)))
+        (type-text app "ask each")
+        (press app "RET")
+        (is (not (ast-graph::trusted-p project)))
+        (press app "C-c" "e")
+        (is (= 3 (length runs)))))))
+
+(test asked-before-code-runs-in-a-running-lisp
+  (with-data-home (home)
+    (call-with-project-copy
+     (lambda (directory)
+       (noting-runs (runs)
+         (let* ((app (app-at (load-project (uiop:native-namestring directory))))
+                (visit (ast-graph::current-visit app)))
+           (flet ((ask ()
+                    (ast-graph::call-with-permission app visit 4005 :profile
+                                                     (lambda () (push :there runs)))))
+             (ask)
+             (is (search "RUNNING ALREADY" (popup-text app)))
+             (is (search "whoever started it" (popup-text app)))
+             (press app "RET")
+             (is (null runs) "The first choice is not to run it")
+             ;; The account of the project has no say there, so its user must know.
+             (ast-graph::set-profile-user (shown app) "nobody")
+             (ask)
+             (is (search "nobody, which is set for" (popup-text app)))
+             (is (notany (lambda (match) (search "from now on" match))
+                         (ast-graph::minibuffer-matches (app-minibuffer app))))
+             (type-text app "this once")
+             (press app "RET")
+             (is (equal '(:there) runs))
+             ;; In a new Lisp, that account runs it without a question.
+             (ast-graph::call-with-permission app visit :new :profile
+                                              (lambda () (push :new runs)))
+             (is (equal '(:new :there) runs)))))))))
+
+(test a-project-can-not-trust-itself
+  (with-data-home (home)
+    (call-with-project-copy
+     (lambda (directory)
+       (let ((project (load-project (uiop:native-namestring directory))))
+         (with-open-file (out (uiop:subpathname directory "CAST.sexp") :direction :output)
+           (format out "(:trusted (~S) :account (\"root\"))" (uiop:native-namestring directory)))
+         (is (not (ast-graph::trusted-p project)))
+         (is (string= "cloudview" (ast-graph::known-account)))
+         ;; What can't be read is no permission.
+         (ast-graph::set-trusted project t)
+         (is (ast-graph::trusted-p project))
+         (dolist (text '("(" "(:trusted t)" "(:trusted #.(error \"evaluated\"))" "5"))
+           (with-open-file (out (ast-graph::permissions-file) :direction :output
+                                                              :if-exists :supersede)
+             (write-string text out))
+           (is (not (ast-graph::trusted-p project)))))))))
+
+(defun shell-accepts-p (commands)
+  "Whether the shell can read COMMANDS, which are not run, and what is in the text they give
+to another shell."
+  (let* ((lines (uiop:split-string commands :separator '(#\Newline)))
+         (script (format nil "~{~A~%~}" (rest (remove "CLOUD_VIEW" lines :test #'string=)))))
+    (flet ((accepts-p (text)
+             (with-input-from-string (in text)
+               (zerop (nth-value 2 (uiop:run-program '("sh" "-n") :input in
+                                                                  :ignore-error-status t))))))
+      (and (string= "CLOUD_VIEW" (first (last (remove "" lines :test #'string=))))
+           (accepts-p commands) (accepts-p script)))))
+
+(test commands-for-another-account
+  (call-with-project-copy
+   (lambda (directory)
+     (let* ((odd (uiop:ensure-directory-pathname
+                  (sb-ext:parse-native-namestring
+                   (format nil "~Ait's $(touch sprung) `x`; #" (uiop:native-namestring directory)))))
+            (file (merge-pathnames "small.lisp" odd)))
+       (ensure-directories-exist file)
+       (with-open-file (out file :direction :output) (print '(defun small ()) out))
+       (sb-posix:chmod (uiop:native-namestring file) #o644)
+       (sb-posix:chmod (uiop:native-namestring odd) #o700)
+       (let* ((project (load-project (uiop:native-namestring odd)))
+              (setup (ast-graph::setup-commands project "cloudview"))
+              (undo (ast-graph::undo-commands project "cloudview")))
+         (is (shell-accepts-p setup))
+         (is (shell-accepts-p undo))
+         (is (search (format nil "ALL=(cloudview) NOPASSWD: ~A'" (ast-graph::lisp-program)) setup))
+         ;; Names from the project are only names.
+         (is (search "it'\\''s $(touch sprung) `x`; #/'" setup))
+         ;; Only what is closed gets each file opened.
+         (is (null (search "setfacl -R" setup)))
+         (sb-posix:chmod (uiop:native-namestring file) #o600)
+         (is (search "setfacl -R" (ast-graph::setup-commands project "cloudview")))))))
+  (is (string= "/a/b-c.d/" (ast-graph::shell-quote "/a/b-c.d/")))
+  (is (string= "'a b'" (ast-graph::shell-quote "a b")))
+  (dolist (code '(10 13 27 0 #x9b #x202e))
+    (signals error (ast-graph::shell-quote (format nil "a~Ab" (code-char code)))))
+  (dolist (name '("root" "-x" "a b" "Cloud" "a.b" "" "a;b"))
+    (signals error (ast-graph::check-new-account name)))
+  (signals error (ast-graph::check-new-account (ast-graph::user-name)))
+  (is (string= "no-such-account" (ast-graph::check-new-account "no-such-account")))
+  (is (search "no account called" (ast-graph::account-problem (outer) "no-such-account")))
+  (is (equal '("/" "/a/" "/a/b/") (ast-graph::parents "/a/b/c")))
+  (is (equal '("/" "/a/") (ast-graph::parents "/a/b/"))))
+
+(test checking-another-account
+  ;; Here the check runs without sudo, as whoever runs the tests.
+  (let ((project (outer)) (command #'ast-graph::account-command)
+        (files #'ast-graph::needed-files))
+    (is (equal '("sudo" "-n" "-H" "-u" "nobody" "--")
+               (subseq (funcall command "nobody" "1") 0 6)))
+    (unwind-protect
+         (progn
+           (setf (fdefinition 'ast-graph::account-command)
+                 (lambda (account text) (nthcdr 6 (funcall command account text))))
+           (is (null (ast-graph::account-problem project "nobody")))
+           (setf (fdefinition 'ast-graph::needed-files)
+                 (lambda (project)
+                   (append (funcall files project)
+                           (loop for number below 9
+                                 collect (nowhere (format nil "a rather long name ~D" number))))))
+           (let ((problem (ast-graph::account-problem project "nobody")))
+             (is (search "nobody can't read" problem))
+             (is (search "long name 0, and 8 more files" problem)))
+           (setf (fdefinition 'ast-graph::account-command)
+                 (lambda (account text) (declare (ignore account text))
+                   (list "sh" "-c" "echo sudo: a password is required >&2; exit 1")))
+           (is (search "sudo doesn't let you" (ast-graph::account-problem project "nobody"))))
+      (setf (fdefinition 'ast-graph::account-command) command
+            (fdefinition 'ast-graph::needed-files) files))))
+
+(test the-home-directory-is-not-opened
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((project (load-project (uiop:native-namestring directory)))
+           (original #'ast-graph::home-path))
+       (unwind-protect
+            (progn
+              (setf (fdefinition 'ast-graph::home-path)
+                    (lambda () (ast-graph::real-path directory)))
+              (signals error (ast-graph::needed-places project)))
+         (setf (fdefinition 'ast-graph::home-path) original))))))
+
+(test setting-up-an-account-in-the-window
+  (with-data-home (home)
+    (noting-runs (runs)
+      (let ((app (app-at (load-project (uiop:native-namestring (fixture "inner/inner.asd")))))
+            (copied nil) (original #'ast-graph::copy-text))
+        (unwind-protect
+             (progn
+               (setf (fdefinition 'ast-graph::copy-text) (lambda (text) (setf copied text)))
+               (press app "C-c" "u")
+               (type-text app "another")
+               (press app "RET")
+               (is (search "Name for the other account" (prompt app)))
+               (press app "C-a" "C-k")
+               (type-text app "no-such-account")
+               (press app "RET")
+               (is (search "HOW TO SET UP THE ACCOUNT NO-SUCH-ACCOUNT" (popup-text app)))
+               (press app "RET")
+               (is (search "account=no-such-account" copied))
+               (is (search "COPIED" (popup-text app)))
+               (press app "RET")        ; checks it now
+               (is (wait-until app (lambda () (app-minibuffer app))))
+               (is (search "NOT READY" (popup-text app)))
+               (is (search "There is no account called no-such-account" (popup-text app)))
+               (type-text app "undo")
+               (press app "RET")
+               (is (search "userdel" copied))
+               (is (null (ast-graph::profile-user (shown app))))
+               (is (null runs)))
+          (setf (fdefinition 'ast-graph::copy-text) original))))))
+
 ;;; Opening projects
 
 (defun wait-until (app test)
@@ -1764,6 +1992,12 @@ waits for a report that passes a test, and the file whose absence ends the trace
     (is (null (doubts "inner/")))
     (is (null (doubts "outer/")))))
 
+(defun allow (app)
+  "Answer the question before a run with yes, for this once."
+  (is (search "Run the code of" (ast-graph::minibuffer-prompt (app-minibuffer app))))
+  (type-text app "this once")
+  (press app "RET"))
+
 (test checking-in-a-separate-lisp
   (setf cl-user::*sprung* nil)
   (remhash "trap" ast-graph::*facts*)
@@ -1772,6 +2006,8 @@ waits for a report that passes a test, and the file whose absence ends the trace
     (is (definition (shown app) "featured"))
     (is (ast-graph::doubt-text app))
     (press app "C-c" "e")
+    (is (null (ast-graph::app-checking app)) "It asks first")
+    (allow app)
     (is (ast-graph::app-checking app))
     (is (loop repeat 60
               thereis (wait-until app (lambda () (or (ast-graph::project-checked (shown app))

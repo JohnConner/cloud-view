@@ -647,10 +647,14 @@ can be found."
     table)
   "Reads lists, strings, numbers and symbols. Without # nothing can be run or made.")
 
+(defun read-data (source)
+  "What is in SOURCE, a stream or string, as data."
+  (with-standard-io-syntax
+    (let ((*read-eval* nil) (*readtable* *data-readtable*))
+      (if (stringp source) (read-from-string source) (read source)))))
+
 (defun read-result (file)
-  (with-open-file (in file :external-format :utf-8)
-    (with-standard-io-syntax
-      (let ((*read-eval* nil) (*readtable* *data-readtable*)) (read in)))))
+  (with-open-file (in file :external-format :utf-8) (read-data in)))
 
 (defun write-data-file (file list)
   "Write the property list LIST, for READ-RESULT. The items of lists in it get lines of
@@ -735,7 +739,8 @@ may say not to run the project under the user's own account."
   (unless (and (stringp name) (ppcre:scan "\\A[A-Za-z_][A-Za-z0-9_.-]*\\z" name))
     (error "~S is not the name of a user account" name))
   (let ((account (ignore-errors (sb-posix:getpwnam name))))
-    (cond ((null account) (error "This computer has no user account called ~A" name))
+    (cond ((null account) (error "This computer has no user account called ~A. C-c u sets one ~
+                                         up or chooses another" name))
           ((zerop (sb-posix:passwd-uid account))
            (error "~A could do anything here. Choose an account that can do less" name))))
   name)
@@ -791,9 +796,13 @@ the original may be out of reach of the other account."
     (sb-posix:chmod results #o1733)
     runner))
 
+(defun lisp-program ()
+  "The program of the running SBCL. The rule for sudo names it in just this way."
+  (uiop:native-namestring (or #+sbcl sb-ext:*runtime-pathname* "sbcl")))
+
 (defun new-lisp-command (runner job user)
   (append (and user (list "sudo" "-n" "-H" "-u" user "--"))
-          (list (uiop:native-namestring (or #+sbcl sb-ext:*runtime-pathname* "sbcl"))
+          (list (lisp-program)
                 "--noinform" "--disable-debugger"
                 "--load" (uiop:native-namestring runner)
                 "--eval" (print-form `(funcall (intern "RUN" "CLOUD-VIEW-RUNNER")
@@ -854,8 +863,8 @@ a function that stops the job, and ON-PROGRESS with each result so far."
                                (not (probe-file output)))
                       (let ((lines (last-lines log)))
                         (when (search "sudo: " lines)
-                          (error "~A was not run: can't switch to ~A. The README says how ~
-                                  to allow it. ~A"
+                          (error "~A was not run: can't switch to ~A. C-c u shows how to ~
+                                  allow it. ~A"
                                  (project-name project) user lines))
                         (error "The Lisp being profiled~@[ as ~A~] stopped: ~A" user lines)))
                     (sleep 0.2))

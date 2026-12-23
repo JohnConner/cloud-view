@@ -192,4 +192,7 @@ to 1, or :UNKNOWN for what doesn't run, like a class, or was not compiled."
             app (format nil "Show what is reached in ~A by (empty: its test suite): "
                         (project-name project))
             (lambda (text)
-              (find-reached app visit (if (string= "" (string-trim " " text)) nil text))))))))
+              (call-with-permission
+               app visit :new :coverage
+               (lambda ()
+                 (find-reached app visit (if (string= "" (string-trim " " text)) nil text))))))))))

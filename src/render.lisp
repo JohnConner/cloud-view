@@ -1270,16 +1270,19 @@ their own: a list of rows, each a list of (COLOR LABEL)."
   "The value of a variable near where it was clicked, or the source of a definition."
   (let* ((font (app-font app)) (lines (popup-lines popup))
          (header (popup-header popup))
+         (menu (if (app-minibuffer app) ; the matches at the bottom stay in sight
+                   (* *line-height* (min *rows* (length (minibuffer-matches (app-minibuffer app)))))
+                   0))
          (above (1+ (length header)))      ; lines above the value
          (rows (max 1 (min (length lines) *popup-rows*
-                           (- (floor (- (app-height app) 120) *line-height*) above))))
+                           (- (floor (- (app-height app) 120 menu) *line-height*) above))))
          (more (> (length lines) rows))
          (width (min (- (app-width app) 8)
                      (+ 24 (reduce #'max (list* (popup-title popup) (append header lines))
                                    :key (lambda (line) (text-width font line))))))
          (height (+ 22 (* *line-height* (+ above (if lines rows 0) (if more 1 0)))))
          (x (max 4 (min (popup-x popup) (- (app-width app) width 4))))
-         (y (max (+ *bar-height* 4) (min (popup-y popup) (- (app-height app) height 30)))))
+         (y (max (+ *bar-height* 4) (min (popup-y popup) (- (app-height app) height menu 36)))))
     (setf (popup-box popup) (list x y width height)
           (popup-shown popup) rows)
     (scroll-popup popup 0)
