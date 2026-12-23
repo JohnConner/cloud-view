@@ -581,6 +581,15 @@ busiest, or else the nearest."
                     (left (if (plusp rank)
                               (label-place lefts top width height used)
                               (first lefts))))
+               ;; Inside something, busy code should not go without a name, so try higher and
+               ;; lower. Where names are close together, that would name the wrong node.
+               (when (and (null left) (eql rank 1.5) (current-inside (current-visit app))
+                          (not (inside-all (current-inside (current-visit app)))))
+                 (loop for aside in '(-0.9 0.9 -1.3 1.3)
+                       for there = (+ top (* aside height))
+                       until left
+                       do (setf left (label-place lefts there width height used))
+                          (when left (setf top there))))
                (when left
                  (push (list left top width) used)
                  (incf drawn)
