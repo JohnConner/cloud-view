@@ -354,7 +354,9 @@ For this, SBCL's `sb-cover` compiles the project so that it keeps track of what
 runs. The compiled files stay apart from all others. Classes and variables keep their
 usual colors, because there is nothing in them to run, and macros do unless the
 tests have used one. A function that was inlined into the tests themselves counts as
-missed. If a test fails, what was reached until then is shown, with the error.
+missed. If a test fails, what was reached until then is shown, with the error. If the tests
+never started, because one of their files didn't compile, nothing is marked, and a popup has
+what the compiler said.
 
 ## Attaching to a running Lisp
 

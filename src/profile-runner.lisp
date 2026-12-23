@@ -598,10 +598,11 @@ the second subform, from 0, of toplevel form 4. ALL and RAN count the expression
 
 ;;; Entry points
 
-(defun result (&key failure details (runs 0) (steps *unsent*))
+(defun result (&key failure details uncompiled (runs 0) (steps *unsent*))
   "What to write. Later results have the same traces in the same places, and more. Only the
 timeline has just the STEPS that are new, because it is long."
-  (list :facts *facts* :failure failure :details details :runs runs :seconds (float *seconds* 1.0) :samples *samples*
+  (list :facts *facts* :failure failure :details details :uncompiled uncompiled
+        :runs runs :seconds (float *seconds* 1.0) :samples *samples*
         :traces (reverse *trace-list*) :timeline (timeline steps)
         :memory (reverse *memory-list*) :memory-samples *memory-notes*
         :coverage *coverage*))
@@ -637,7 +638,7 @@ it can close this. That also happens when the viewer itself is gone."
   (clrhash *memory*)
   (when (job :user) (stop-with-input))
   (setf *compiler-output* nil)
-  (let* ((runs 0) (details nil)
+  (let* ((runs 0) (details nil) (uncompiled nil)
          (failure (handler-case
                       (progn
                         (when sb-sprof::*profiling* (error "This Lisp is being profiled already."))
@@ -646,10 +647,11 @@ it can close this. That also happens when the viewer itself is gone."
                                  (setf runs (run-work))))
                         nil)
                     (error (condition)
-                      (setf details (complaint-behind condition))
+                      (setf details (complaint-behind condition)
+                            uncompiled (typep condition 'uiop:compile-condition))
                       (substitute #\Space #\Newline (princ-to-string condition))))))
     (write-result (result :failure failure :runs runs
-                          :details details
+                          :details details :uncompiled uncompiled
                           :steps (loop for step being the hash-keys of *timeline* collect step))
                   (job :output))))
 

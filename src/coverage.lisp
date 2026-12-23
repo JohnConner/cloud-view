@@ -10,6 +10,7 @@
 
 (defstruct coverage
   work   ; what ran, for the title
+  failed ; true if it stopped with an error
   (counts (make-hash-table :test 'equal))) ; DEFINITION-KEY -> (ALL RAN) expressions
 
 (defun definition-paths (file definitions)
@@ -41,10 +42,17 @@ of DEFINITIONS, which are the ones in it."
                              always (and (consp path) (every #'count-p path)
                                          (count-p all) (count-p ran) (<= ran all))))))))
 
-(defun match-coverage (project files work)
+(defun never-ran-p (result)
+  "True if RESULT, of a run that failed, says nothing about what the work reaches, because
+that never started: a file of the tests didn't compile, or not one expression ran."
+  (or (getf result :uncompiled)
+      (loop for (nil . records) in (getf result :coverage)
+            never (loop for (nil nil ran) in records thereis (plusp ran)))))
+
+(defun match-coverage (project files work &optional failed)
   "The COVERAGE that FILES tell about PROJECT, which should be read anew."
   (unless (valid-coverage-p files) (error "The other Lisp gave no usable answer"))
-  (let* ((coverage (make-coverage :work work)) (counts (coverage-counts coverage)))
+  (let* ((coverage (make-coverage :work work :failed failed)) (counts (coverage-counts coverage)))
     (dolist (file (project-files project) coverage)
       (let ((records (rest (assoc (uiop:native-namestring (or (probe-file file) file))
                                   files :test #'string=))))
@@ -117,8 +125,10 @@ to 1, or :UNKNOWN for what doesn't run, like a class, or was not compiled."
            (some (+ all-functions partly-functions))
            (marks (make-marks
                    :key "r"
-                   :title (format nil "~A reached ~D of ~D functions and methods"
-                                  (coverage-work coverage) some (+ some (length never)))
+                   :title (format nil "~A reached ~D of ~D functions and methods~:[~; before ~
+                                               the error~]"
+                                  (coverage-work coverage) some (+ some (length never))
+                                  (coverage-failed coverage))
                    :legend (list (list *reached-color* (format nil "~D fully" all-functions))
                                  (list *partly-color* (format nil "~D partly" partly-functions))
                                  (list *unreached-color* (format nil "~D never" (length never))))
@@ -141,12 +151,12 @@ to 1, or :UNKNOWN for what doesn't run, like a class, or was not compiled."
      app project (list :coverage expression)
      (lambda (result)
        (let ((files (getf result :coverage)) (failure (failure-text result)))
-         (if (null files)
-             (if failure
-                 (say-failure app result)
-                 (say app "Nothing was compiled to look at"))
-             (match-in-thread app visit files failure
-                              (if expression (clip expression 40) "The test suite"))))))
+         (cond ((and failure (or (null files) (not (valid-coverage-p files))
+                                 (never-ran-p result)))
+                (say-failure app result (if expression "It did not run" "The tests did not run")))
+               ((null files) (say app "Nothing was compiled to look at"))
+               (t (match-in-thread app visit files failure
+                                   (if expression (clip expression 40) "The test suite")))))))
     (say app "Compiling ~A, then running ~:[its tests~;it~]~@[ as ~A~] to see what is ~
               reached... (C-g stops it)" name expression user)))
 
@@ -154,7 +164,8 @@ to 1, or :UNKNOWN for what doesn't run, like a class, or was not compiled."
   (bt:make-thread
    (lambda ()
      (let* ((name (project-designator (visit-project visit)))
-            (coverage (handler-case (match-coverage (load-project name) files work)
+            (coverage (handler-case (match-coverage (load-project name) files work
+                                                    (and failure t))
                         (error (condition) (princ-to-string condition)))))
        (run-in-viewer
         app

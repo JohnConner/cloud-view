@@ -1350,6 +1350,55 @@ waits for a report that passes a test, and the file whose absence ends the trace
     (is (not (ast-graph::valid-coverage-p '(("a.lisp" ((1) 1 3))))))
     (is (ast-graph::valid-coverage-p '(("a.lisp" ((1 2) 3 1)))))))
 
+(test tests-that-never-start
+  ;; Compiled for coverage, but the tests didn't compile. That is not a result.
+  (let* ((app (app-at (outer))) (visit (first (app-visits app)))
+         (files '(("a.lisp" ((0) 3 0) ((1) 2 1)))) (then nil)
+         (run-apart #'ast-graph::run-apart))
+    (is-true (ast-graph::never-ran-p (list :uncompiled t :coverage files)))
+    (is-false (ast-graph::never-ran-p (list :coverage files)))
+    (is-true (ast-graph::never-ran-p '(:coverage (("a.lisp" ((0) 3 0))))))
+    (unwind-protect
+         (progn
+           (setf (fdefinition 'ast-graph::run-apart)
+                 (lambda (app project work function)
+                   (declare (ignore app project work))
+                   (setf then function)))
+           (ast-graph::find-reached app visit nil)
+           (funcall then (list :failure "COMPILE-FILE-ERROR" :details "HELPER is there twice."
+                               :uncompiled t :coverage files))
+           (is (null (ast-graph::visit-marks visit)))
+           (is (string= "The tests did not run: HELPER is there twice." (app-message app)))
+           (is (search "The tests did not run" (ast-graph::popup-title (ast-graph::app-popup app))))
+           (is (equal '("HELPER is there twice.")
+                      (ast-graph::popup-lines (ast-graph::app-popup app))))
+           (setf (ast-graph::app-popup app) nil)
+           (ast-graph::find-reached app visit "(run)")
+           (funcall then '(:failure "No such function" :coverage (("a.lisp" ((0) 3 0)))))
+           (is (null (ast-graph::app-popup app)))
+           (is (string= "It did not run: No such function" (app-message app))))
+      (setf (fdefinition 'ast-graph::run-apart) run-apart))
+    (is (search "before the error"
+                (ast-graph::marks-title
+                 (ast-graph::coverage-marks
+                  (ast-graph::match-coverage (ast-graph::visit-project visit) '() "Tests" t)
+                  visit))))))
+
+(test the-tests-define-nothing-twice
+  ;; SBCL warns about that, and ASDF then doesn't run the tests. Quicklisp doesn't mind.
+  (let* ((text (ast-graph::file-text
+                (asdf:system-relative-pathname "cloud-view" "tests/tests.lisp")))
+         (names (loop for form in (ast-graph::read-forms text)
+                     for (operator name) = (mapcar (lambda (child)
+                                                     (subseq text (ast-graph::cst-start child)
+                                                             (ast-graph::cst-end child)))
+                                                   (ast-graph::cst-children form))
+                     when (member operator '("defun" "defmacro" "test") :test #'equal)
+                       collect name)))
+    (is (< 100 (length names)))
+    (is (null (loop for (name . more) on names
+                    when (member name more :test #'equal) collect name)))))
+
 (test saving-an-image
   (let ((app (app-at (outer))))
     (uiop:with-temporary-file (:pathname taken :type "png")
@@ -1674,9 +1723,6 @@ waits for a report that passes a test, and the file whose absence ends the trace
       (is (= 1 (share "helper"))))))
 
 ;;; Showing only a part
-
-(defun shown-labels (app)
-  (sort (map 'list #'node-label (graph-nodes (ast-graph::current-graph app))) #'string<))
 
 (test a-circle-around-a-definition
   (let* ((app (app-at (outer))) (visit (first (app-visits app)))
