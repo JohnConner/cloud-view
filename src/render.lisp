@@ -744,7 +744,7 @@ and that the microphone is on. A click stops it."
                              (:claude "WHAT YOU SAY GOES TO CLAUDE.")))))
           (cond (heard (format nil "Heard: ~A" heard))
                 (t (ecase (voice-mode voice)
-                     (:waiting "Say: view command, or: Claude")
+                     (:waiting "Say: view command, or: Claude.  C-c i: microphone")
                      (:commands "Say for example: zoom in on, and a name")
                      (:claude "Say what it should do, or: view command")))))))
 
@@ -1414,6 +1414,9 @@ their own: a list of rows, each a list of (COLOR LABEL)."
                     (+ *bar-height* 11) '(0.45 0.85 0.55)))))))
 
 (defun draw-popup (app popup)
+  (if (microphone-panel-p popup) (draw-microphone-panel app popup) (draw-text-popup app popup)))
+
+(defun draw-text-popup (app popup)
   "The value of a variable near where it was clicked, or the source of a definition."
   (let* ((font (app-font app)) (lines (popup-lines popup))
          (header (popup-header popup))

@@ -819,6 +819,26 @@ everyone in the room, and a video too, so whether code may run is only answered 
 or the mouse. That question comes each time, also for a project that you trust, unless it has an
 account of its own.
 
+### Choosing the microphone
+
+`C-c i` opens a panel with all microphones, a meter and the input volume.
+
+![The panel with three choices, a green meter past its white line, and what was heard](pictures/microphone.png)
+
+- **The microphone**: up and down, or a click, choose one, and the viewer listens to it at once. "What
+  the system uses" follows the choice in your desktop's sound settings. If the one that you chose
+  isn't plugged in when the viewer starts, it takes that one and says so.
+- **The level** moves while you speak. It has to pass the white line for the viewer to notice that
+  someone speaks, and turns bright green then. In silence it should stay below. The line moves up if
+  the room is loud.
+- **The volume**: `-` and `+`, or a click on the bar, set it from 10% to 800%. It makes what the viewer
+  hears louder or quieter, and changes nothing for other programs. If the sound is already too loud
+  when it arrives, a line says so. Only the sound settings of the system can help then.
+- **What was heard** is below, so you can speak a test sentence. While the panel is open, nothing that
+  you say does anything or goes to Claude.
+
+`RET` or `C-g` closes the panel. Your choices are kept for the next time.
+
 ### Setting up speech
 
 This needs the program `whisper-cli` and one of its models. If they are missing,

@@ -225,6 +225,8 @@
   "KEY is one key in Emacs notation: \"C-x\", \"RET\", \"b\"."
   (cond
     ((app-minibuffer app) (minibuffer-key app key))
+    ((and (null (app-prefix app)) (microphone-panel-p (app-popup app))
+          (microphone-panel-key app (app-popup app) key)))
     ;; ESC followed by a key is Meta.
     ((and (equal "ESC" (first (app-prefix app))) (string/= key "ESC") (string/= key "C-g")
           (not (uiop:string-prefix-p "M-" key)))

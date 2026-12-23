@@ -273,7 +273,8 @@ to, and you can switch between them as often as you like:
 
 Whisper writes down what you say, on your own computer. What you say to Claude is sent to Claude as
 text, and so is what it looks at in the viewer. Before either word, nothing that is said does
-anything. A notice shows who is listening, and `C-c v` turns the microphone off and on. The
+anything. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
+chooses the microphone and sets the input volume, with a meter that shows whether you are heard. The
 [manual](docs/manual.md#speaking-to-it) lists all phrases.
 
 ### Letting Claude drive
@@ -382,6 +383,7 @@ page keys the same as `C-v` and `M-v`.
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
 | `i` | save the view as a PNG image |
 | `C-c v` | listen for "view command" and "Claude", or turn the microphone off |
+| `C-c i` | choose the microphone and set the input volume |
 | `C-c d` | let other programs of yours, like Claude Code, see and drive the viewer, or stop that |
 | `M-x` | run a command by name |
 | `C-g` | cancel |
@@ -494,7 +496,7 @@ set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSE
 | SBCL and its source | the running SBCL, see [above](#the-source-of-sbcl) |
 | Quicklisp | `ql:*quicklisp-home*` |
 | The viewer itself | ASDF, or the script's own place |
-| Bookmarks, saved timings, layouts, the search list, projects that may run as you, the speech model, whether to listen | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
+| Bookmarks, saved timings, layouts, the search list, projects that may run as you, the speech model, whether to listen, the microphone and its volume | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
 | The entry among your applications, after `--install` | `(uiop:xdg-data-home "applications/")` |
 | Compiled files, the sockets for Emacs and for programs that drive the viewer | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
 | Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
@@ -580,6 +582,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/test-run.lisp` runs the tests and shows what they say
 - `src/control.lisp` lets other programs see and drive the viewer, and `src/control-client.lisp` is
   what `--tell` runs
+- `src/microphone.lisp` is the panel that chooses the microphone and the input volume
 - `src/voice.lisp` listens and has Whisper write down what was said, and `src/phrases.lisp` knows
   what that means
 - `src/claude.lisp` runs Claude Code for a spoken request. `src/mcp-server.lisp`, with

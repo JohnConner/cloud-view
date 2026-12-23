@@ -2769,6 +2769,95 @@ to another shell."
 
 (load (asdf:system-relative-pathname "cloud-view" "src/json.lisp"))
 
+(defun call-with-voice-file (function)
+  (uiop:with-temporary-file (:pathname file)
+    (delete-file file)
+    (with-replaced (ast-graph::voice-settings-file (lambda () file)) (funcall function file))))
+
+(test the-microphone-is-chosen
+  (call-with-voice-file
+   (lambda (file)
+     (let ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))
+       (with-replaced (ast-graph::microphone-names (lambda () (list "Webcam" "Headset")))
+         (flet ((saved (key) (getf (ast-graph::voice-settings) key))
+                (panel () (ast-graph::app-popup app)))
+           ;; Without a file, and with the microphone off
+           (is (equal '(:on nil 100) (mapcar #'saved '(:listen :microphone :volume))))
+           (press app "C-c" "i")
+           (is (equal '(nil "Webcam" "Headset") (ast-graph::microphone-panel-names (panel))))
+           (press app "<down>" "C-n" "n")
+           (is (equal "Headset" (saved :microphone)))
+           (press app "<up>" "+" "+" "-")
+           (is (equal '("Webcam" 125) (mapcar #'saved '(:microphone :volume))))
+           (press app "RET")
+           (is (null (panel)))
+           ;; With it on, it changes at once.
+           (setf (ast-graph::app-voice app) voice
+                 (ast-graph::voice-microphone voice) "Old one"
+                 (ast-graph::voice-volume voice) 100)
+           (press app "C-c" "i")
+           (is (equal '(nil "Webcam" "Headset" "Old one")
+                      (ast-graph::microphone-panel-names (panel))))
+           (press app "<up>")
+           (is (equal "Headset" (ast-graph::voice-microphone voice)))
+           (loop repeat 30 do (press app "-"))
+           (is (= 10 (ast-graph::voice-volume voice) (saved :volume)))
+           (loop repeat 30 do (press app "+"))
+           (is (= 800 (ast-graph::voice-volume voice) (saved :volume)))
+           ;; What is said meanwhile is only shown.
+           (ast-graph::take-text app voice "Zoom in on helper.")
+           (is (null (selected app)))
+           (is (equal "Zoom in on helper." (ast-graph::voice-heard voice)))
+           (press app "C-g")
+           (ast-graph::take-text app voice "Zoom in on helper.")
+           (is (string= "helper" (node-label (selected app))))
+           ;; Turning it off and on keeps the choice.
+           (ast-graph::save-voice-settings :listen :off)
+           (is (equal '(:off "Headset" 800) (mapcar #'saved '(:listen :microphone :volume))))
+           ;; The file can't bring anything odd.
+           (with-open-file (out file :direction :output :if-exists :supersede)
+             (write-string "(:listen 7 :microphone 12 :volume -5)" out))
+           (is (equal '(:on nil 100) (mapcar #'saved '(:listen :microphone :volume))))))))))
+
+(test how-loud-it-is
+  (flet ((frame (value) (make-array 480 :element-type '(signed-byte 16) :initial-element value)))
+    (let ((voice (ast-graph::make-voice)) (ear (ast-graph::make-ear)))
+      (flet ((after (value volume)
+               (setf (ast-graph::voice-volume voice) volume)
+               (let ((frame (frame value)))
+                 (ast-graph::measure-sound voice ear frame)
+                 (aref frame 0)))
+             (advice () (multiple-value-list (ast-graph::describe-sound voice))))
+        (is (search "Waiting" (first (advice))))
+        (is (= 1000 (after 1000 100)))
+        (is (= 2500 (after 1000 250)))
+        (is (= -100 (after -1000 10)))
+        (is (search "Speak now" (first (advice))))
+        (setf (ast-graph::voice-state voice) :hearing)
+        (is (search "Good" (first (advice))))
+        (is (= 32767 (after 10000 800)))
+        (is (search "with -" (first (advice))))
+        (is (= 32767 (after 32767 100)))
+        (is (search "system's" (first (advice))))
+        (is-true (second (advice)))
+        (setf (ast-graph::voice-cut-off voice) 0 (ast-graph::voice-cut-off-here voice) 0)
+        (decf (ast-graph::voice-last-sound voice) 60)
+        (after 0 100)
+        (is (search "muted" (first (advice))))))
+    (is (= 0.0 (ast-graph::meter-place 0) (ast-graph::meter-place 5)))
+    (is (< 0.3 (ast-graph::meter-place 250) (ast-graph::meter-place 3000) 0.99))
+    (is (= 1.0 (ast-graph::meter-place 40000)))))
+
+(test a-microphone-that-is-gone
+  (let ((app (app-at (outer))) (opened '()))
+    (with-replaced (ast-graph::open-microphone (lambda (&optional name)
+                                                 (push name opened)
+                                                 (if name (error "No such device") 7)))
+      (is (= 7 (ast-graph::open-chosen-microphone app "Headset")))
+      (is (equal '(nil "Headset") opened))
+      (ast-graph::run-results app)
+      (is (search "Headset is not there" (ast-graph::app-message app))))))
+
 (test who-is-spoken-to
   (flet ((to (text who rest)
            (is (equal (list who rest) (ast-graph::split-address text)) "~A" text)))
@@ -2925,23 +3014,25 @@ to another shell."
   ;; A stand-in for Whisper that says what it was given
   (call-with-project-copy
    (lambda (directory)
-     (let ((program (uiop:native-namestring (uiop:subpathname directory "stand-in")))
-           (before (uiop:getenv "CLOUD_VIEW_SPEECH")))
-       (with-open-file (out program :direction :output)
-         (format out "#!/bin/sh~%shift 3~%wc -c < \"$1\"~%echo \"$7\"~%"))
-       (sb-posix:chmod program #o700)
-       (unwind-protect
-            (progn
-              (setf (uiop:getenv "CLOUD_VIEW_SPEECH") program)
-              (is (string= "2044 $(id) `id`; id"
-                           (ast-graph::write-down
-                            (make-array 1000 :element-type '(signed-byte 16) :initial-element -5)
-                            #p"model" "$(id) `id`; id"))))
-         (if before
-             (setf (uiop:getenv "CLOUD_VIEW_SPEECH") before)
-             (sb-posix:unsetenv "CLOUD_VIEW_SPEECH")))
-       (is (null (uiop:directory-files (ast-graph::private-directory (ast-graph::socket-directory))
-                                       "said-*.wav")))))))
+     ;; In a directory of its own, because a viewer that is open may be listening too
+     (with-replaced (ast-graph::socket-directory (lambda () (uiop:subpathname directory "said/")))
+       (let ((program (uiop:native-namestring (uiop:subpathname directory "stand-in")))
+             (before (uiop:getenv "CLOUD_VIEW_SPEECH")))
+         (with-open-file (out program :direction :output)
+           (format out "#!/bin/sh~%shift 3~%wc -c < \"$1\"~%echo \"$7\"~%"))
+         (sb-posix:chmod program #o700)
+         (unwind-protect
+              (progn
+                (setf (uiop:getenv "CLOUD_VIEW_SPEECH") program)
+                (is (string= "2044 $(id) `id`; id"
+                             (ast-graph::write-down
+                              (make-array 1000 :element-type '(signed-byte 16) :initial-element -5)
+                              #p"model" "$(id) `id`; id"))))
+           (if before
+               (setf (uiop:getenv "CLOUD_VIEW_SPEECH") before)
+               (sb-posix:unsetenv "CLOUD_VIEW_SPEECH")))
+         (is (null (uiop:directory-files (ast-graph::private-directory (ast-graph::socket-directory))
+                                         "said-*.wav"))))))))
 
 (test running-only-the-tests
   (call-with-project-copy

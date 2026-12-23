@@ -29,6 +29,13 @@
   (claude (make-claude))
   (last-word 0)    ; when something was last said to Claude, or by it
   (opened nil)     ; true if saying Claude is what lets it drive the viewer
+  (microphone nil) ; the name of the one to use, or NIL for the one of the system
+  (volume 100)     ; per cent
+  (level nil)      ; how loud it is, of 32767, or NIL if nothing has come yet
+  (needed 0)       ; how loud it has to be to count as speech
+  (last-sound 0)   ; when anything but silence came
+  (cut-off 0)      ; when it was last too loud for the microphone
+  (cut-off-here 0) ; when it was last too loud because of VOLUME
   (heard nil)      ; the last thing that was understood or not, as text
   (choices nil))   ; (MINIBUFFER . FUNCTIONS) while it waits for a number
 
@@ -46,11 +53,14 @@
 (defun loudness (frame)
   (sqrt (/ (loop for sample across frame sum (expt (float sample 1.0) 2)) (length frame))))
 
+(defun loudness-needed (ear)
+  (max *quietest-speech* (* *speech-factor* (ear-background ear))))
+
 (defun hear (ear frame)
   "Take FRAME, a vector of samples. Returns the samples of an utterance when one has just ended,
 and as the second value whether someone speaks."
   (let* ((level (loudness frame))
-         (loud-p (> level (max *quietest-speech* (* *speech-factor* (ear-background ear))))))
+         (loud-p (> level (loudness-needed ear))))
     (push frame (ear-frames ear))
     (setf (ear-streak ear) (if loud-p (1+ (ear-streak ear)) 0))
     (cond ((zerop (ear-loud ear))
@@ -88,10 +98,30 @@ and as the second value whether someone speaks."
 
 ;;; The microphone
 
-(defun open-microphone ()
-  "The number of an SDL device that records already. SDL converts to what we want."
+(defvar *sound-lock* (bt:make-lock "sound") "SDL's sound starts and ends in one thread at a time.")
+
+(defun start-sound ()
   (unless (zerop (sdl2-ffi.functions:sdl-init-sub-system sdl2-ffi:+sdl-init-audio+))
-    (error "No sound: ~A" (sdl2-ffi.functions:sdl-get-error)))
+    (error "No sound: ~A" (sdl2-ffi.functions:sdl-get-error))))
+
+(defun end-sound () (sdl2-ffi.functions:sdl-quit-sub-system sdl2-ffi:+sdl-init-audio+))
+
+(defmacro with-sound (&body body)
+  "Run BODY while SDL's sound is there. SDL counts how many need it."
+  `(bt:with-lock-held (*sound-lock*)
+     (start-sound)
+     (unwind-protect (progn ,@body) (end-sound))))
+
+(defun open-microphone (&optional name)
+  "The number of an SDL device that records already: the one called NAME, or the one that the
+system has chosen. SDL converts to what we want."
+  (bt:with-lock-held (*sound-lock*)
+    (start-sound)
+    (let ((device nil))
+      (unwind-protect (setf device (open-device name))
+        (unless device (end-sound))))))
+
+(defun open-device (name)
   (plus-c:c-with ((want sdl2-ffi:sdl-audio-spec) (have sdl2-ffi:sdl-audio-spec))
     ;; No callback, and nothing else that isn't set here
     (dotimes (i (autowrap:sizeof 'sdl2-ffi:sdl-audio-spec))
@@ -100,15 +130,49 @@ and as the second value whether someone speaks."
           (want :format) sdl2-ffi:+audio-s16sys+
           (want :channels) 1
           (want :samples) 1024)
-    (let ((device (sdl2-ffi.functions:sdl-open-audio-device (cffi:null-pointer) 1 want have 0)))
+    (let ((device (sdl2-ffi.functions:sdl-open-audio-device (or name (cffi:null-pointer))
+                                                            1 want have 0)))
       (when (zerop device)
         (error "No microphone: ~A" (sdl2-ffi.functions:sdl-get-error)))
       (sdl2-ffi.functions:sdl-pause-audio-device device 0)
       device)))
 
 (defun close-microphone (device)
-  (sdl2-ffi.functions:sdl-close-audio-device device)
-  (sdl2-ffi.functions:sdl-quit-sub-system sdl2-ffi:+sdl-init-audio+))
+  (bt:with-lock-held (*sound-lock*)
+    (sdl2-ffi.functions:sdl-close-audio-device device)
+    (end-sound)))
+
+(defun open-chosen-microphone (app name)
+  "Open the microphone called NAME, or the one of the system if that isn't there."
+  (handler-case (open-microphone name)
+    (error (condition)
+      (when (null name) (error condition))
+      (prog1 (open-microphone)
+        (run-in-viewer
+         app (lambda ()
+               (say app "~A is not there, so this listens to what the system uses" name)))))))
+
+(defun amplify (frame volume)
+  "Make FRAME louder or quieter, to VOLUME per cent. Returns true if that cut something off."
+  (let ((cut nil))
+    (unless (= volume 100)
+      (dotimes (i (length frame))
+        (let ((sample (round (* (aref frame i) volume) 100)))
+          (unless (<= -32768 sample 32767) (setf cut t))
+          (setf (aref frame i) (max -32768 (min 32767 sample))))))
+    cut))
+
+(defun measure-sound (voice ear frame)
+  "Set the volume of FRAME, and keep for the meter how loud it is."
+  (let ((time (get-universal-time)))
+    (when (some (lambda (sample) (> (abs sample) 1)) frame) (setf (voice-last-sound voice) time))
+    ;; One such sample can be a click.
+    (when (> (count-if (lambda (sample) (>= (abs sample) 32700)) frame) 2)
+      (setf (voice-cut-off voice) time))
+    (when (amplify frame (voice-volume voice)) (setf (voice-cut-off-here voice) time))
+    ;; It falls slowly, so that one can read it.
+    (setf (voice-level voice) (max (loudness frame) (* 0.9 (or (voice-level voice) 0)))
+          (voice-needed voice) (loudness-needed ear))))
 
 (defun read-frame (device buffer)
   "The next frame of sound as a vector, or NIL if there is no whole one yet. BUFFER has room for
@@ -344,37 +408,54 @@ one."
 (defun listen-to-microphone (app voice model)
   "Hear and obey until VOICE is stopped. This runs in a thread of its own."
   (take-microphone)
-  (let ((device (open-microphone)) (ear (make-ear)))
+  (let* ((name (voice-microphone voice)) (device (open-chosen-microphone app name))
+         (ear (make-ear)))
+    (setf (voice-last-sound voice) (get-universal-time))
     (unwind-protect
          (cffi:with-foreign-object (buffer :int16 *frame-size*)
            (loop for turn from 1
                  until (voice-stop voice)
-                 ;; About once in a second
-                 do (when (zerop (mod turn 40))
+                 do (unless (equal name (voice-microphone voice)) ; the user has chosen another
+                      (close-microphone (shiftf device nil))
+                      (setf name (voice-microphone voice)
+                            device (open-chosen-microphone app name)
+                            ear (make-ear)
+                            (voice-last-sound voice) (get-universal-time)))
+                    ;; About once in a second
+                    (when (zerop (mod turn 40))
                       (unless (microphone-ours-p) (error "Another viewer listens now"))
                       (run-in-viewer app (lambda () (leave-claude-in-time app voice))))
                     (let ((frame (read-frame device buffer)))
                       (if (null frame)
                           (sleep 0.02)
-                          (multiple-value-bind (samples speaking) (hear ear frame)
+                          (multiple-value-bind (samples speaking)
+                              (progn (measure-sound voice ear frame) (hear ear frame))
                             (when speaking (setf (voice-last-word voice) (get-universal-time)))
                             (let ((long (eq :claude (voice-mode voice))))
                               (setf (ear-pause ear) (if long *long-pause-frames* *pause-frames*)
                                     (ear-most ear) (if long *most-long-frames* *most-frames*)))
                             (setf (voice-state voice) (if speaking :hearing :listening))
                             (when samples (answer-speech app voice model samples)))))))
-      (close-microphone device))))
+      (when device (close-microphone device)))))
+
+(defun take-text (app voice text)
+  "Do what TEXT asks for. While the user chooses a microphone, only show it."
+  (if (microphone-panel-p (app-popup app))
+      (setf (voice-heard voice) (clip text 60))
+      (hear-text app voice text)))
 
 (defun answer-speech (app voice model samples)
   (setf (voice-state voice) :thinking)
   (let ((text (write-down samples model (ask-event-loop app (lambda () (speech-hint app))))))
     (run-in-viewer app (lambda ()
                          (unless (voice-stop voice)
-                           (handler-case (hear-text app voice text)
+                           (handler-case (take-text app voice text)
                              (error (condition) (say app "~A" condition))))))))
 
 (defun start-voice (app)
-  (let ((voice (make-voice)) (model (speech-model)))
+  (let* ((settings (voice-settings)) (model (speech-model))
+         (voice (make-voice :microphone (getf settings :microphone)
+                            :volume (getf settings :volume))))
     (setf (app-voice app) voice
           (voice-thread voice)
           (bt:make-thread
@@ -399,15 +480,27 @@ one."
 
 (defun voice-settings-file () (merge-pathnames "voice.sexp" (saved-profile-directory)))
 
+(defun voice-settings ()
+  "What the user has chosen, or else what is usual."
+  (let ((saved (ignore-errors (read-result (voice-settings-file)))))
+    (flet ((saved (key type usual)
+             (let ((value (ignore-errors (getf saved key)))) (if (typep value type) value usual))))
+      (list :listen (saved :listen '(member :on :off) :on)
+            :microphone (saved :microphone 'string nil)
+            :volume (saved :volume '(integer 10 800) 100)))))
+
+(defun save-voice-settings (&rest changes)
+  (write-data-file (voice-settings-file) (append changes (voice-settings))))
+
 (defun voice-ready-p () (and (program-found-p (speech-program)) (speech-model)))
 
 (defun listens-from-start-p ()
   (and (voice-ready-p)
-       (not (eq :off (ignore-errors (getf (read-result (voice-settings-file)) :listen))))))
+       (eq :on (getf (voice-settings) :listen))))
 
 (defun turn-voice (app on)
   "Listen or not, now and in viewers that start later."
-  (write-data-file (voice-settings-file) (list :listen (if on :on :off)))
+  (save-voice-settings :listen (if on :on :off))
   (cond (on (start-voice app)
             (say app "Listening for \"view command\" and \"Claude\""))
         (t (stop-voice app))))
