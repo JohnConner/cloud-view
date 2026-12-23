@@ -1425,6 +1425,36 @@ waits for a report that passes a test, and the file whose absence ends the trace
                   (ast-graph::match-coverage (ast-graph::visit-project visit) '() "Tests" t)
                   visit))))))
 
+(test what-the-lines-mean
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))))
+    (flet ((labels-shown () (mapcar #'second (reduce #'append (ast-graph::line-legend app))))
+           (at (label) (node (ast-graph::current-graph app) label)))
+      (is (equal '("belongs to its file" "uses a dependency" "one uses the other")
+                 (remove "the way you came" (labels-shown) :test #'string=)))
+      ;; Each kind of line has a color of its own.
+      (let ((colors (list ast-graph::*part-color* ast-graph::*boundary-color*
+                          ast-graph::*uses-color* ast-graph::*used-by-color*
+                          (ast-graph::kind-color :trail))))
+        (is (loop for (a . more) on colors
+                  always (every (lambda (b) (< 0.25 (reduce #'+ (mapcar (lambda (x y) (abs (- x y)))
+                                                                        a b))))
+                                more))))
+      ;; At a definition, which way it goes
+      (ast-graph::select app (at "run"))
+      (is (member "what it uses" (labels-shown) :test #'string=))
+      (is (not (member "one uses the other" (labels-shown) :test #'string=)))
+      (ast-graph::select app (at "helper"))
+      (is (member "what uses it" (labels-shown) :test #'string=))
+      ;; Pieces of a definition are part of it.
+      (ast-graph::select app (at "run"))
+      (press app "+")
+      (is (member "belongs to its file or form" (labels-shown) :test #'string=))
+      ;; No line, nothing to say
+      (setf (graph-edges (ast-graph::visit-graph visit))
+            (remove :boundary (graph-edges (ast-graph::visit-graph visit))
+                    :key #'ast-graph::edge-kind))
+      (is (not (member "uses a dependency" (labels-shown) :test #'string=))))))
+
 (test the-version-that-runs
   (let ((ast-graph::*version* nil))
     (is (string= "Cloud View" (ast-graph::window-title)))

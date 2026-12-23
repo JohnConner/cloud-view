@@ -44,6 +44,11 @@ overview, the setup and the table of keys, and says where the data and cache dir
 - Clicking a definition opens it in a new Emacs frame. Press `g` in the viewer
   after editing to read the source again.
 
+Lines have a legend at the lower left, which lists only what is on screen. Blue ones lead
+from a file to what is in it, and from a generic function to its methods. Green is one
+definition using another, violet the use of a dependency, and gold the way you came. At the
+definition that you point at or select, green leads to what it uses and pink to what uses it.
+
 ## Loading
 
 A bar shows how far along a project is when opening it takes a while. `C-g`

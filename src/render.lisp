@@ -7,8 +7,6 @@
 (defparameter *line-height* 20)
 (defparameter *rows* 12 "Most matches listed above the minibuffer.")
 
-(defparameter *text* '(0.88 0.90 0.95))
-(defparameter *dim-text* '(0.60 0.63 0.72))
 
 ;;; Camera
 
@@ -252,6 +250,9 @@ the user has zoomed, so that this doesn't swing out of sight."
 
 (defparameter *uses-color* '(0.25 0.90 0.55))
 (defparameter *used-by-color* '(1.0 0.45 0.60))
+(defparameter *part-color* '(0.35 0.55 0.85))
+(defparameter *boundary-color* '(0.68 0.48 0.95))
+(defparameter *inherits-color* '(0.25 0.90 0.45))
 
 (defun draw-edges (graph lit profile circle marks)
   "Edges of the node LIT are drawn brighter, and those from its users in another color.
@@ -266,7 +267,8 @@ With a PROFILE, see DRAW-TIMINGS."
                      (and profile (gethash edge (profile-shown profile))))
             do (let ((bright (and lit (or (eq (edge-from edge) lit) (eq (edge-to edge) lit)))))
                  (ecase (edge-kind edge)
-                   ((:syntax :method) (gl:color 0.35 0.55 0.85 (if bright 0.9 (* 0.40 (max 0.4 fade)))))
+                   ((:syntax :method) (destructuring-bind (r g b) *part-color*
+                                        (gl:color r g b (if bright 0.9 (* 0.40 (max 0.4 fade))))))
                    (:semantic (destructuring-bind (r g b)
                                   (if (and bright (eq (edge-to edge) lit))
                                       *used-by-color*
@@ -275,15 +277,17 @@ With a PROFILE, see DRAW-TIMINGS."
                                                       ;; There is room to see them.
                                                       (circle (* 0.40 fade))
                                                       (t (* 0.18 fade))))))
-                   (:inherits (gl:color 0.25 0.90 0.45 (if bright 0.95 0.45)))
-                   (:boundary (gl:color 0.45 0.55 0.85 (if bright 0.8 (* 0.30 fade)))))
+                   (:inherits (destructuring-bind (r g b) *inherits-color*
+                                (gl:color r g b (if bright 0.95 0.45))))
+                   (:boundary (destructuring-bind (r g b) *boundary-color*
+                                (gl:color r g b (if bright 0.8 (* 0.35 fade))))))
                  (draw-edge-line edge)))
     (gl:end)
     (gl:line-width 2.5)
     (gl:begin :lines)
     (loop for edge across edges
           when (eq :trail (edge-kind edge))
-            do (gl:color 1.0 0.84 0.20 0.85)
+            do (destructuring-bind (r g b) (kind-color :trail) (gl:color r g b 0.85))
                (draw-edge-line edge))
     (gl:end)))
 
@@ -954,6 +958,61 @@ what a click does inside something: :GOES-IN or :EDITS."
           for color = *text* then *dim-text*
           do (draw-text font line (+ x 8) top color))))
 
+(defun line-legend (app)
+  "What the lines on screen stand for, apart from timings and marks, which have legends of
+their own: a list of rows, each a list of (COLOR LABEL)."
+  (let* ((visit (current-visit app)) (graph (current-graph app)) (marks (visit-marks visit))
+         (profile (visit-profile visit)) (lit (or (app-hover app) (selected app)))
+         (marked (make-hash-table :test 'eq))
+         (uses nil) (out nil) (in nil) (inherits nil) (boundary nil) (trail nil) (wholes '()))
+    (flet ((note-use (edge)
+             (when (eq lit (edge-from edge)) (setf out t))
+             (when (eq lit (edge-to edge)) (setf in t))))
+      (when marks
+        (dolist (edge (marks-edges marks))
+          (setf (gethash edge marked) t)
+          (when (marks-directed marks) (note-use edge))))
+      (loop for edge across (graph-edges graph)
+            unless (or (gethash edge marked)
+                       (and profile (not (eq :trail (edge-kind edge)))
+                            (gethash edge (profile-shown profile))))
+              do (ecase (edge-kind edge)
+                   (:semantic (setf uses t) (note-use edge))
+                   (:inherits (setf inherits t))
+                   (:boundary (setf boundary t))
+                   (:trail (setf trail t))
+                   (:method (pushnew "generic function" wholes :test #'string=))
+                   (:syntax (pushnew (case (node-kind (edge-from edge))
+                                       (:file "file") (:package "package") (:project "project")
+                                       (t "form"))
+                                     wholes :test #'string=)))))
+    ;; Where files are, it goes without saying that packages and projects consist of them.
+    (when (member "file" wholes :test #'string=)
+      (setf wholes (set-difference wholes '("package" "project") :test #'string=)))
+    (let ((wholes (remove-if-not (lambda (name) (member name wholes :test #'string=))
+                                 '("project" "package" "file" "generic function"
+                                   "form"))))
+      (remove nil
+              (list (and wholes
+                         (list (list *part-color*
+                                     (format nil "belongs to its ~{~#[~;~A~;~A or ~A~:;~@{~A~#[~; or ~:;, ~]~}~]~}"
+                                             wholes))))
+                    (and boundary (list (list *boundary-color* "uses a dependency")))
+                    (and inherits (list (list *inherits-color* "inherits from")))
+                    (and trail (list (list (kind-color :trail) "the way you came")))
+                    ;; On one row, so that the rest doesn't move with the mouse.
+                    (cond ((or in out)
+                           (append (and (or uses out) (list (list *uses-color* "what it uses")))
+                                   (and in (list (list *used-by-color* "what uses it")))))
+                          (uses (list (list *uses-color* "one uses the other")))))))))
+
+(defun outline-shown-p (app)
+  "True if there is a cube on screen that can't be opened."
+  (find-if (lambda (node)
+             (and (eq :dependency (node-kind node))
+                  (not (eq :openable (dependency-status (node-dependency node))))))
+           (graph-nodes (current-graph app))))
+
 (defun draw-legend (app)
   (let* ((font (app-font app))
          (entries '((:function "function") (:macro "macro") (:generic "generic")
@@ -967,13 +1026,20 @@ what a click does inside something: :GOES-IN or :EDITS."
           do (draw-box (if cube 9 11) (+ top (if cube 4 6)) (if cube 11 7) (if cube 11 7)
                        (kind-color kind))
              (draw-text font label 28 top *dim-text*))
-    (when (or (app-hover app) (selected app))
-      (loop for (color label) in (list (list *uses-color* "what it uses")
-                                       (list *used-by-color* "what uses it"))
+    (when (outline-shown-p app)
+      (let ((color (mapcar (lambda (part) (* 1.5 part)) (kind-color :dependency))))
+        (loop for (x top width height) in '((9 0 11 1) (9 10 11 1) (9 0 1 11) (19 0 1 11))
+              do (draw-box x (+ (- y 14) top) width height color)))
+      (draw-text font "dependency that can't be opened" 28 (- y 18) *dim-text*)
+      (decf y 18))
+    (decf y 4)
+    (dolist (row (line-legend app))
+      (loop for (color label) in row
             for x in '(9 160)
-            do (draw-box x (- y 14) 14 2 color)
-               (draw-text font label (+ x 19) (- y 22) *dim-text*))
-      (decf y 24))
+            do (draw-box x (- y 10) 14 2 color)
+               (draw-text font label (+ x 19) (- y 18) *dim-text*))
+      (decf y 18))
+    (decf y 2)
     (when (loops-shown-p app)
       (destructuring-bind (r g b) *loop-color* (gl:color r g b 1.0))
       (dotimes (i 3) (draw-dot (+ 11 (* i 5)) (- y 13) 1.7))
@@ -1106,7 +1172,6 @@ what a click does inside something: :GOES-IN or :EDITS."
     (let ((message (app-message app)))
       (draw-text font (clip message 80) (+ x 330) (+ y 10) '(1.0 0.92 0.55)))))
 
-(defparameter *echo-height* 26)
 
 (defun draw-echo-area (app)
   (let* ((font (app-font app)) (mini (app-minibuffer app))

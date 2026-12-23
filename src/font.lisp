@@ -1,5 +1,9 @@
 (in-package :ast-graph)
 
+(defparameter *text* '(0.88 0.90 0.95))
+(defparameter *dim-text* '(0.60 0.63 0.72))
+(defparameter *echo-height* 26)
+
 ;;; Text for the overlay: the printable ASCII characters of a monospaced font,
 ;;; drawn once into a texture.
 
