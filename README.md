@@ -41,6 +41,9 @@ Some features need more, and the rest works without it:
 - The help page (`C-h r`) needs `xdg-open` and a web browser.
 - Running code under another account (`C-c u`) needs `sudo` and the package `acl`. It was tried
   with the usual `sudo` 1.9 and with `sudo-rs` 0.2, which newer versions of Ubuntu have.
+- Spoken commands (`C-c v`) need a microphone, and `whisper-cli` with a speech model. Ubuntu 26.04
+  has the first as the package `whisper.cpp`. The viewer shows the commands that get both. Its
+  part was tried with version 1.8.3 in mind, but not yet with real speech.
 - Opening the `sbcl` cube needs the source of your version of SBCL.
 
 No directory is written into the program. It asks the running SBCL and the desktop's
@@ -58,6 +61,7 @@ settings, as [Directories](#directories) explains.
   - [Looking into a running Lisp](#looking-into-a-running-lisp)
   - [Finding and keeping things](#finding-and-keeping-things)
   - [Letting Claude drive](#letting-claude-drive)
+  - [Speaking to it](#speaking-to-it)
   - [Safety](#safety)
 - [Keys](#keys)
 - [Setup](#setup)
@@ -272,6 +276,20 @@ drive it, if you start it with `--control` or press `C-c d` in it:
   program can't press keys, have an expression evaluated, or answer when the viewer asks whether
   code may run. The [manual](docs/manual.md#letting-another-program-drive) has all of it.
 
+### Speaking to it
+
+`C-c v` listens for set phrases until you press it again. Whisper writes down what you say, on your
+own computer, and the sound goes nowhere else.
+
+- "Pan left", "rotate clockwise thirty degrees", "zoom in", "zoom out"
+- "Zoom in on path reset": any package, file, function, macro or variable, by its name. If several
+  fit, or none quite does, a numbered list comes up, and you say the number.
+- "Edit file main", "get me a memory and CPU profile on file reader", "run the tests"
+
+A green notice shows as long as the microphone is on, with what was heard. The question before code
+runs has to be answered with the keyboard. The [manual](docs/manual.md#speaking-to-it) lists all
+phrases.
+
 ### Safety
 
 - **The viewer never evaluates what it reads**, `.asd` files included. Code runs only
@@ -360,6 +378,7 @@ page keys the same as `C-v` and `M-v`.
 |---|---|
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
 | `i` | save the view as a PNG image |
+| `C-c v` | listen for spoken commands, or stop that |
 | `C-c d` | let other programs of yours, like Claude Code, see and drive the viewer, or stop that |
 | `M-x` | run a command by name |
 | `C-g` | cancel |
@@ -472,7 +491,7 @@ set `ast-graph:*browser-command*` or the environment variable `CLOUD_VIEW_BROWSE
 | SBCL and its source | the running SBCL, see [above](#the-source-of-sbcl) |
 | Quicklisp | `ql:*quicklisp-home*` |
 | The viewer itself | ASDF, or the script's own place |
-| Bookmarks, saved timings, layouts, the search list, projects that may run as you | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
+| Bookmarks, saved timings, layouts, the search list, projects that may run as you, the speech model | the data directory: `(uiop:xdg-data-home "cloud-view/")` |
 | The entry among your applications, after `--install` | `(uiop:xdg-data-home "applications/")` |
 | Compiled files, the sockets for Emacs and for programs that drive the viewer | the cache directory: `(uiop:xdg-cache-home "cloud-view/")` |
 | Where images are suggested to go | the desktop's setting for pictures, `XDG_PICTURES_DIR` in `user-dirs.dirs`, or else your home directory |
@@ -512,7 +531,7 @@ your account, the viewer asks once more, unless you have said that you trust the
 | `t` on a function | `src/tracer.lisp`, which wraps that function until you stop | that Lisp, under its account |
 | opening a project while attached | `src/asdf-facts.lisp`, which looks at systems that are defined already | that Lisp, under its account |
 
-A program that drives the viewer can start the first four, without an expression of its own. You
+A program that drives the viewer, or a spoken command, can start the first four, without an expression of its own. You
 are then asked even about a project that you trust.
 
 When it starts, the viewer loads its own code and libraries, and your SBCL init file.
@@ -558,6 +577,8 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/test-run.lisp` runs the tests and shows what they say
 - `src/control.lisp` lets other programs see and drive the viewer, and `src/control-client.lisp` is
   what `--tell` runs
+- `src/voice.lisp` listens and has Whisper write down what was said, and `src/phrases.lisp` knows
+  what that means
 - `src/icon.lisp` draws the icon and makes the entry among the applications
 - `src/preview.lisp` shows source
 - `src/trace.lisp` shows calls, and `src/tracer.lisp` is the part that runs in the other Lisp

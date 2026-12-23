@@ -54,6 +54,8 @@
                (:file "test-run")
                (:static-file "control-client.lisp")
                (:file "control")
+               (:file "phrases")
+               (:file "voice")
                (:file "icon")
                (:file "viewer"))
   :perform (load-op :after (o c)

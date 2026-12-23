@@ -716,27 +716,44 @@ there is none. The second value is true if it is hidden."
                             (unless (app-minibuffer app)
                               (run-command app (gethash "h" *keymap*))))))))))))
 
-(defun draw-control-notice (app)
-  "Say for as long as other programs can drive the viewer that they can, and what they did last.
-A click stops it."
-  (when (app-control app)
-    (let* ((font (app-font app))
-           (lines (list "OTHER PROGRAMS CAN DRIVE THIS.  C-c d stops it"
-                        (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46)))
-           (width (+ 28 (reduce #'max lines :key (lambda (line) (text-width font line)))))
-           (height (+ 8 (* *line-height* (length lines))))
-           (x (max 4 (- (app-width app) width 8)))
-           (y (- (app-height app) *echo-height* height 8 (if (current-playback app) 88 0)
-                 ;; Above the notice in the middle if that leaves no room beside it
-                 (if (< (app-width app) 1250) (+ height 8) 0))))
-      (draw-box x y width height '(0.80 0.64 1.0) (if (mouse-in-p app x y width height) 1.0 0.94))
-      (loop for line in lines
-            for top from (+ y 5) by *line-height*
-            do (draw-text font line (+ x 14) top '(0.06 0.0 0.12)))
-      (add-region app x y width height
-                  (lambda (app)
-                    (unless (app-minibuffer app)
-                      (run-command app (gethash "C-c d" *keymap*))))))))
+(defun draw-remote-notices (app)
+  "Say for as long as other programs can drive the viewer that they can, and what they did last,
+and that the microphone is on. A click stops it."
+  (let ((voice (app-voice app)) (height 0))
+    (when (app-control app)
+      (setf height (draw-corner-notice
+                    app '(0.80 0.64 1.0) "C-c d" 0
+                    "OTHER PROGRAMS CAN DRIVE THIS.  C-c d stops it"
+                    (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46))))
+    (when voice
+      (draw-corner-notice
+       app '(0.45 0.93 0.72) "C-c v" height
+       (format nil "~A  C-c v stops it" (ecase (voice-state voice)
+                                          (:listening "LISTENING.")
+                                          (:hearing "LISTENING. Go on...")
+                                          (:thinking "WRITING DOWN...")))
+       (format nil "~:[Say for example: zoom in on, and a name~;Heard: ~:*~A~]"
+               (voice-heard voice))))))
+
+(defun draw-corner-notice (app color chord above &rest lines)
+  "Draw LINES at the lower right, so many pixels ABOVE the usual place. A click does what CHORD
+does. Returns how much room it took."
+  (let* ((font (app-font app))
+         (width (+ 28 (reduce #'max lines :key (lambda (line) (text-width font line)))))
+         (height (+ 8 (* *line-height* (length lines))))
+         (x (max 4 (- (app-width app) width 8)))
+         (y (- (app-height app) *echo-height* height above 8 (if (current-playback app) 88 0)
+               ;; Above the notice in the middle if that leaves no room beside it
+               (if (< (app-width app) 1250) (+ height 8) 0))))
+    (draw-box x y width height color (if (mouse-in-p app x y width height) 1.0 0.94))
+    (loop for line in lines
+          for top from (+ y 5) by *line-height*
+          do (draw-text font line (+ x 14) top '(0.06 0.0 0.12)))
+    (add-region app x y width height
+                (lambda (app)
+                  (unless (app-minibuffer app)
+                    (run-command app (gethash chord *keymap*)))))
+    (+ height 6)))
 
 (defun hide-marks (app visit)
   "Take the marks in VISIT away, and the flat view that they belong to."
@@ -1493,7 +1510,7 @@ their own: a list of rows, each a list of (COLOR LABEL)."
   (when (app-tracing app) (draw-calls app (app-tracing app)))
   (when (app-popup app) (draw-popup app (app-popup app)))
   (unless *for-image*
-    (draw-control-notice app)
+    (draw-remote-notices app)
     (when (app-loading app) (draw-loading app (app-loading app)))
     (when (app-help-p app) (draw-help app))
     (draw-echo-area app)))

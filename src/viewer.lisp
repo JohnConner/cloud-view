@@ -170,6 +170,7 @@
       (end-tracing app)
       (save-layouts app)
       (stop-control app)
+      (end-voice app)
       (when listener (stop-listener listener)))))
 
 (defun run-window (app)

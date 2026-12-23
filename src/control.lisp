@@ -150,7 +150,7 @@ reply has the new status."
 
 ;;; Finding what a name means
 
-(defun squeeze (text) (ppcre:regex-replace-all "\\s+" (string-trim " " text) " "))
+(defun squeeze (text) (string-trim " " (ppcre:regex-replace-all "\\s+" text " ")))
 
 (defun spoken-form (text)
   "TEXT as one may say it: only letters and digits, and without .lisp."
@@ -217,6 +217,8 @@ before the rest of the project."
           (error "There is nothing called ~A here" text)))))
 
 (defun find-named (app text)
+  "The only thing that TEXT may mean. What is spoken comes as a node already."
+  (when (node-p text) (return-from find-named text))
   (let ((found (things-named app text)))
     (when (rest found)
       (error "~D things are called that. Give the kind or the place too:~%~{  ~A~%~}~@[  ~A~]"
@@ -232,7 +234,7 @@ before the rest of the project."
 (defun chosen-node (app text)
   "What TEXT names, or without one the selection, or what the user went into."
   (let* ((visit (visit-on-screen app)) (inside (current-inside visit)))
-    (cond ((string/= "" text) (find-named app text))
+    (cond ((not (equal "" text)) (find-named app text))
           ((selected app) (definition-of (selected app)))
           (inside (inside-center inside))
           (t (error "Nothing is selected. Give a name")))))
@@ -536,7 +538,7 @@ before the rest of the project."
 (define-remote "profile" (app name "[NAME]")
     "Measure CPU time and memory of the test suite, and show NAME or all. The user is asked"
     (:changes t)
-  (let* ((visit (visit-on-screen app)) (node (and (string/= "" name) (find-named app name))))
+  (let* ((visit (visit-on-screen app)) (node (and (not (equal "" name)) (find-named app name))))
     (check-runnable visit)
     (call-with-permission app visit :new :profile
                           (lambda ()

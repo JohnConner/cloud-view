@@ -1,0 +1,171 @@
+(in-package :ast-graph)
+
+;;; What set phrases mean. A phrase that is spoken becomes a command of control.lisp and its
+;;; argument. Anything else means nothing, so talking to someone else does no harm.
+
+(defparameter *small-numbers*
+  '("zero" "one" "two" "three" "four" "five" "six" "seven" "eight" "nine" "ten" "eleven" "twelve"
+    "thirteen" "fourteen" "fifteen" "sixteen" "seventeen" "eighteen" "nineteen"))
+
+(defparameter *tens* '("twenty" "thirty" "forty" "fifty" "sixty" "seventy" "eighty" "ninety"))
+
+(defun word-value (word)
+  "The number that WORD is, or NIL."
+  (or (position word *small-numbers* :test #'string=)
+      (let ((ten (position word *tens* :test #'string=))) (and ten (* 10 (+ 2 ten))))
+      (and (<= 1 (length word) 4) (every #'digit-char-p word) (parse-integer word))))
+
+(defun spoken-number (text)
+  "The number that TEXT is, in digits or in words like: a hundred and eighty. Or NIL."
+  (let ((words (remove "and" (uiop:split-string (substitute #\Space #\- text)) :test #'string=))
+        (total 0) (last nil))
+    (dolist (word words (and last total))
+      (let ((value (word-value word)))
+        (cond ((and (string= word "a") (null last)) (setf last :a))
+              ((and (string= word "hundred") (or (null last) (eq :a last) (< 0 total 10)))
+               (setf total (* 100 (max 1 total)) last 100))
+              ((null value) (return nil))
+              ;; Twenty five is one number, but five twenty is not.
+              ((or (null last) (and (integerp last) (< value last) (member last '(100 20 30 40 50 60 70 80 90))
+                                    (not (and (< last 100) (> value 9)))))
+               (incf total value)
+               (setf last value))
+              (t (return nil)))))))
+
+(defun plain-words (text)
+  "TEXT as the recognizer wrote it, in small letters, without punctuation and politeness."
+  (let* ((text (string-downcase text))
+         ;; What it writes for sounds: (wind blowing), [BLANK_AUDIO]
+         (text (ppcre:regex-replace-all "\\([^)]*\\)|\\[[^\\]]*\\]" text " "))
+         (text (ppcre:regex-replace-all "[°]" text " degrees "))
+         (text (ppcre:regex-replace-all "%" text " percent "))
+         ;; A dot inside a name stays: main.lisp
+         (text (ppcre:regex-replace-all "[,;:!?\"“”]|\\.(?=\\s|$)" text " "))
+         (text (ppcre:regex-replace-all "(^|\\s)'|'(?=\\s|$)" text " "))
+         (text (squeeze text)))
+    (loop for shorter = (ppcre:regex-replace
+                         "^(?:please|okay|ok|hey|now|and|can you|could you|cloud ?view) | (?:please|now|for me|thanks|thank you)$"
+                         text "")
+          until (string= shorter text) do (setf text shorter))
+    text))
+
+(defparameter *article* "(?:(?:the|a|an|my) )?")
+
+(defparameter *phrases*
+  (let ((name "(?:(?:the|a|an) )?(.+)") (side "(right|left|up|down)")
+        (amount "(?: by)?(?: (.+?))?(?: percent)?") (angle "(?: by)?(?: (.+?))?(?: degrees?)?")
+        (clock "(clockwise|counter[- ]?clockwise|anti[- ]?clockwise)"))
+    (flet ((phrase (&rest parts) (format nil "^(?:~{~A~})$" parts)))
+      (list
+       ;; (EXPRESSION COMMAND ARGUMENT): an argument is text, or what to do with the groups.
+       (list (phrase "(?:pan|move|scroll)(?: the view)?(?: to the)? " side amount) "pan" :amount)
+       (list (phrase "(?:rotate|turn|spin)(?: it)? " clock angle) "rotate" :amount)
+       (list (phrase "(?:rotate|turn|spin)(?: it)?(?: by)? (.+?)(?: degrees?)? " clock) "rotate"
+             :amount-first)
+       (list (phrase "(?:rotate|turn|spin)(?: it)?(?: to the)? " side angle) "turn" :amount)
+       (list (phrase "zoom out|smaller|zoom back out") "zoom-out" "")
+       (list (phrase "zoom in|larger|bigger|closer") "zoom-in" "")
+       (list (phrase "(?:zoom|focus)(?: in)? (?:on|onto|to|into|at) (?:this|it|that|the selection)")
+             "zoom-on" "")
+       (list (phrase "(?:zoom|focus)(?: in)? (?:on|onto|to|into|at) " name) "zoom-on" :name)
+       (list (phrase "(?:edit|open)(?: this| it| that|(?: this)? in emacs)") "edit" "")
+       (list (phrase "edit " name) "edit" :name)
+       (list (phrase "open (?:up )?" *article* "((?:file|function|macro|class|method|variable|parameter) .+)")
+             "edit" :name)
+       (list (phrase "open (?:up )?" *article* "(?:project|package|system|library) (.+)") "open"
+             :name)
+       (list (phrase "(?:(?:get|give|show) me |get |run |make )?" *article*
+                     "(?:(?:memory|cpu|c p u)(?: and (?:memory|cpu|c p u))? )?(?:profile|profiling)")
+             "profile" "")
+       (list (phrase "(?:(?:get|give|show) me |get |run |make )?" *article*
+                     "(?:(?:memory|cpu|c p u)(?: and (?:memory|cpu|c p u))? )?profile "
+                     "(?:(?:on|of|for) )?" name)
+             "profile" :name)
+       (list (phrase "(?:run |start )?" *article* "(?:test|tests|test packages?|test suite)") "test" "")
+       (list (phrase "(?:run |show )?" *article* "(?:test )?coverage") "coverage" "")
+       (list (phrase "(?:stop|end)(?: the)?(?: profile| profiling| run)?") "stop" "")
+       (list (phrase "(?:switch to |show )?" *article* "(?:memory|cpu|c p u|cpu time)(?: use)?") "memory" "")
+       (list (phrase "(?:show|hide) unused(?: code)?") "hide-unused" "")
+       (list (phrase "(?:select|find|go to|where is) " name) "select" :name)
+       (list (phrase "(?:enter|go into|go in|look inside|look into)(?: this| it| that)?") "enter" "")
+       (list (phrase "(?:enter|go into|look inside|look into) " name) "enter" :name)
+       (list (phrase "(?:go |back |go back )?out") "out" "")
+       (list (phrase "(?:go |back |go back )?(?:to )?" *article* "top(?: level)?") "top" "")
+       (list (phrase "(?:go )?back") "back" "")
+       (list (phrase "(?:go )?forward") "forward" "")
+       (list (phrase "refresh|reload|read it again") "refresh" "")
+       (list (phrase "(?:fit|center|recenter|reset)(?: " *article* "(?:view|window|picture|it|to window))?")
+             "fit" "")
+       (list (phrase "(less|more) detail") "level" :name)
+       (list (phrase "(?:show )?" *article* "(package|file|definition|form)s? level") "level" :plural)
+       (list (phrase "(?:show )?(files|definitions|forms)") "level" :name)
+       (list (phrase "show (?:me )?" *article* "(packages|classes|conditions|impact|everything)") "show"
+             :name)
+       (list (phrase "(?:show|hide)(?: me)? " *article* "(?:code|source)(?: code)?") "code" ""))))
+  "What can be said, in the order to try it.")
+
+(defun understand (text)
+  "What to do for the spoken TEXT: a name of a command and an argument, or NIL."
+  (let ((text (plain-words text)))
+    (loop for (expression command argument) in *phrases*
+          do (multiple-value-bind (match groups) (ppcre:scan-to-strings expression text)
+               (when match
+                 (flet ((amount (way said)
+                          (let ((number (and said (spoken-number said))))
+                            (cond ((null said) way)
+                                  (number (format nil "~A ~D" way number)))))
+                        (way (text) (cond ((string= text "clockwise") text)
+                                          ((search "clock" text) "counterclockwise")
+                                          (t text))))
+                   (let ((argument
+                           (case argument
+                             (:amount (amount (way (aref groups 0)) (aref groups 1)))
+                             (:amount-first (amount (way (aref groups 1)) (aref groups 0)))
+                             (:name (aref groups 0))
+                             (:plural (format nil "~As" (aref groups 0)))
+                             (t argument))))
+                     (when argument (return (values command argument))))))))))
+
+(defun understand-choice (text count)
+  "The number from 1 to COUNT that TEXT is, or :NONE, or NIL if it is something else."
+  (let* ((text (plain-words text))
+         (number (spoken-number (ppcre:regex-replace "^(?:number|the|take|option) " text ""))))
+    (cond ((and number (<= 1 number count)) number)
+          ;; Short words are easily written as others.
+          ((and (>= count 2) (member text '("to" "too" "number to") :test #'string=)) 2)
+          ((and (>= count 4) (member text '("for" "number for") :test #'string=)) 4)
+          ((member text '("none" "cancel" "never mind" "nevermind" "no" "stop") :test #'string=)
+           :none))))
+
+;;; Names that were not heard quite right
+
+(defun edit-distance (a b)
+  (let ((row (loop for j from 0 to (length b) collect j)))
+    (loop for char across a
+          for i from 1
+          do (setf row (loop with left = i
+                             for (above-left above) on row
+                             for other in (coerce b 'list)
+                             collect left into new
+                             do (setf left (min (1+ left) (1+ above)
+                                                (+ above-left (if (char= char other) 0 1))))
+                             finally (return (append new (list left))))))
+    (first (last row))))
+
+(defun similar-names (visit text &optional (limit 5))
+  "The nodes whose names sound most like TEXT, the closest first."
+  (multiple-value-bind (kind name) (split-kind (squeeze text))
+    (let ((said (spoken-form name)))
+      (loop for (nil . node)
+              in (sort (loop for node across (graph-nodes (visit-graph visit))
+                             for label = (spoken-form (node-label node))
+                             for longest = (max (length said) (length label))
+                             ;; Most names are too long or too short, and need no closer look.
+                             when (and (null (node-owner node)) (plusp (length label))
+                                       (or (null kind) (funcall kind node))
+                                       (<= (abs (- (length said) (length label))) (* 0.4 longest)))
+                               append (let ((distance (/ (edit-distance said label) longest)))
+                                        (and (<= distance 0.4) (list (cons distance node)))))
+                       #'< :key #'car)
+            repeat limit
+            collect node))))

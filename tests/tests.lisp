@@ -2673,6 +2673,111 @@ to another shell."
         (is (eq :variable (find-it "parameter count")))
         (signals error (find-it "outer"))))))
 
+(test phrases-that-are-spoken
+  (flet ((means (text command &optional (argument ""))
+           (is (equal (list command argument) (multiple-value-list (ast-graph::understand text)))
+               "~A" text)))
+    (means "Pan right." "pan" "right")
+    (means "Please pan up by 20 percent" "pan" "up 20")
+    (means " Rotate clockwise 30 degrees." "rotate" "clockwise 30")
+    (means "Rotate counterclockwise forty-five degrees" "rotate" "counterclockwise 45")
+    (means "rotate counter-clockwise a hundred and twenty degrees" "rotate" "counterclockwise 120")
+    (means "Rotate 15° clockwise" "rotate" "clockwise 15")
+    (means "Zoom in" "zoom-in")
+    (means "Zoom out, please." "zoom-out")
+    (means "Zoom in on path reset." "zoom-on" "path reset")
+    (means "Zoom on the function path-reset" "zoom-on" "function path-reset")
+    (means "Edit file 'main.lisp'." "edit" "file main.lisp")
+    (means "Open the file main" "edit" "file main")
+    (means "Open project outer" "open" "outer")
+    (means "Get me a memory and CPU profile on file main." "profile" "file main")
+    (means "Get me a CPU profile" "profile")
+    (means "Run test packages" "test")
+    (means "Run the tests" "test"))
+  (dolist (text '("" "So what do you want for lunch?" "[BLANK_AUDIO]" "(wind blowing)" "Thank you."
+                  "pan right a lot" "run it as me, this once" "yes" "quit"))
+    (is (null (ast-graph::understand text)) "~A" text))
+  (is (eql 25 (ast-graph::spoken-number "twenty five")))
+  (is (null (ast-graph::spoken-number "five twenty")))
+  (is (eql 3 (ast-graph::understand-choice "Number three." 5)))
+  (is (eql 2 (ast-graph::understand-choice "Two" 2)))
+  (is (null (ast-graph::understand-choice "Number three." 2)))
+  (is (eq :none (ast-graph::understand-choice "Cancel." 2))))
+
+(defun sound (seconds level)
+  (let ((state (sb-ext:seed-random-state 1)))
+    (loop repeat (round (* 16000 seconds) 480)
+          collect (let ((frame (make-array 480 :element-type '(signed-byte 16))))
+                    (map-into frame (lambda () (- (random (* 2 level) state) level)))))))
+
+(test where-someone-speaks
+  (let ((ear (ast-graph::make-ear)) (found '()))
+    (dolist (frame (append (sound 2 60) (sound 0.8 5000) (sound 0.3 60) (sound 0.5 5000) (sound 2 60)
+                           ;; A click, a long noise, and speech once more
+                           (sound 0.07 9000) (sound 2 60) (sound 15 4000) (sound 5 60)
+                           (sound 0.6 6000) (sound 2 60)))
+      (let ((samples (ast-graph::hear ear frame)))
+        (when samples (push (/ (length samples) 16000.0) found))))
+    (is (= 2 (length found)))
+    ;; A short pause inside is no end, and a bit of what was around it is kept.
+    (is (< 2.0 (second found) 2.8))
+    (is (< 1.0 (first found) 1.8))))
+
+(test spoken-commands
+  (let* ((app (app-at (outer))) (visit (first (app-visits app))) (voice (ast-graph::make-voice)))
+    (flet ((hears (text) (ast-graph::obey app voice text))
+           (selection () (and (selected app) (node-label (selected app)))))
+      (hears "Zoom in on broken syntax.")
+      (is (string= "broken-syntax" (selection)))
+      (hears "What shall we have for lunch?")
+      (is (search "not a command" (ast-graph::voice-heard voice)))
+      ;; The project and its package have the same name.
+      (hears "Zoom in on outer.")
+      (is (app-minibuffer app))
+      (is (string= "broken-syntax" (selection)))
+      (hears "Zoom in.")
+      (is (app-minibuffer app))
+      (hears "Two.")
+      (is (null (app-minibuffer app)))
+      (is (string= "outer" (selection)))
+      ;; Not quite the name, so it asks.
+      (hears "Zoom in on halper.")
+      (is (app-minibuffer app))
+      (hears "One")
+      (is (string= "helper" (selection)))
+      ;; What the viewer asks itself can't be answered by voice, whatever is said.
+      (hears "Run the tests.")
+      (let ((mini (app-minibuffer app)))
+        (is (says-p "by voice" (ast-graph::popup-lines (ast-graph::app-popup app))))
+        (dolist (text '("Two" "Run it as me, this once" "Cancel" "Yes" "One"))
+          (hears text)
+          (is (eq mini (app-minibuffer app)) "~A" text)))
+      (is (null (ast-graph::app-checking app)))
+      (press app "C-g")
+      (is (eq visit (first (app-visits app)))))))
+
+(test speech-is-written-down
+  ;; A stand-in for Whisper that says what it was given
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((program (uiop:native-namestring (uiop:subpathname directory "stand-in")))
+           (before (uiop:getenv "CLOUD_VIEW_SPEECH")))
+       (with-open-file (out program :direction :output)
+         (format out "#!/bin/sh~%shift 3~%wc -c < \"$1\"~%echo \"$7\"~%"))
+       (sb-posix:chmod program #o700)
+       (unwind-protect
+            (progn
+              (setf (uiop:getenv "CLOUD_VIEW_SPEECH") program)
+              (is (string= "2044 $(id) `id`; id"
+                           (ast-graph::write-down
+                            (make-array 1000 :element-type '(signed-byte 16) :initial-element -5)
+                            #p"model" "$(id) `id`; id"))))
+         (if before
+             (setf (uiop:getenv "CLOUD_VIEW_SPEECH") before)
+             (sb-posix:unsetenv "CLOUD_VIEW_SPEECH")))
+       (is (null (uiop:directory-files (ast-graph::private-directory (ast-graph::socket-directory))
+                                       "said-*.wav")))))))
+
 (test running-only-the-tests
   (call-with-project-copy
    (lambda (directory)

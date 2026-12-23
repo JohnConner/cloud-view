@@ -6,7 +6,8 @@
 
 (defparameter *usual-account* "cloudview" "The name to suggest for the other account.")
 
-(defvar *driven* nil "True while another program drives the viewer, see control.lisp.")
+(defvar *driven* nil
+  "True while another program drives the viewer, see control.lisp, or :VOICE for a spoken command.")
 
 ;;; What the user has said about it. This must not be in CAST.sexp: that file can come with
 ;;; the project, which could then say of itself that it is trusted.
@@ -102,7 +103,10 @@ open goes away with the menu, unless the function opens another one."
     (show-notice
      app "THIS CODE WOULD RUN WITH YOUR PERMISSIONS" '()
      (paragraphs
-      (format nil "~:[~;Another program asks for this, not you. ~]~A" *driven*
+      (format nil "~@[~A ~]~A" (case *driven*
+                                 ((nil) nil)
+                                 (:voice "This was asked for by voice.")
+                                 (t "Another program asks for this, not you."))
               (describe-running what name))
       (format nil "No other user account is set for ~A. So this code could do whatever you can: ~
                    read, change and delete your files, with your keys and other projects among ~
@@ -150,7 +154,8 @@ have in a new one, or NIL."
 (defun call-with-permission (app visit place what function)
   "Call FUNCTION, which runs code of the project of VISIT at PLACE. If that would be with the
 user's own permissions, ask before. WHAT is :PROFILE, :TEST, :COVERAGE or :CHECK. That the user trusts
-the project counts only for what they start themselves, not while another program drives."
+the project counts only for what they start themselves, not while another program drives, or
+for what the microphone heard."
   (let* ((project (visit-project visit)) (user (profile-user project)))
     (cond ((and user (eq place :new)) (funcall function))
           ((and (null user) (trusted-p project) (not *driven*)) (funcall function))
