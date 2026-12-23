@@ -494,7 +494,7 @@ before the rest of the project."
 (defun check-runnable (visit)
   (when (project-live-p (visit-project visit)) (error "SBCL itself is not run")))
 
-(defun part-shares (app visit node)
+(defun part-shares (visit node)
   "What part of all CPU time or memory was spent in NODE, and in its own code or NIL."
   (let ((profile (visit-profile visit)))
     (if (member (node-kind node) '(:file :package))
@@ -506,14 +506,13 @@ before the rest of the project."
                               (lambda (other) (eq node (funcall part other))))))
           (declare (ignore busiest))
           (values all own))
-        (values (abs (node-share app node))
-                (and (node-definition node) (gethash node (profile-own profile) 0.0))))))
+        (time-at profile node))))
 
 (defun describe-costs (app visit node)
   "The CPU time and the memory of NODE on a line."
   (let ((profile (visit-profile visit)))
     (flet ((now ()
-             (multiple-value-bind (all own) (part-shares app visit node)
+             (multiple-value-bind (all own) (part-shares visit node)
                (format nil "~,1F% of the ~A~@[ (~,1F% in its own code)~]" (* 100 all)
                        (measure-name profile) (and own (* 100 own))))))
       (let ((time (now)))
@@ -529,10 +528,10 @@ before the rest of the project."
     (let* ((node (current-node visit node))
            (text (if node (describe-costs app visit node) "That is not in the project any more")))
       (when node
-        (if (and (can-go-in-p node) (plusp (part-shares app visit node)))
+        (if (and (can-go-in-p node) (plusp (part-shares visit node)))
             (go-in app node)
             (zoom-on app node)))
-      (say app "~A. memory switches between the two, C-c m in the window" text))))
+      (say app "~A. C-c m shows the memory" text))))
 
 (define-remote "profile" (app name "[NAME]")
     "Measure CPU time and memory of the test suite, and show NAME or all. The user is asked"
