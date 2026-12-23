@@ -453,7 +453,12 @@ what is not marked, when something is."
                                   (lambda (app)
                                     (unless (app-minibuffer app)
                                       (setf (app-message app) "")
-                                      (funcall command app))))))))
+                                      (funcall command app))))))
+        finally (when *version*
+                  ;; The title of the window has it as well.
+                  (let ((left (- (app-width app) (text-width (app-font app) *version*) 12)))
+                    (when (> left x)
+                      (draw-text (app-font app) *version* left 8 *dim-text*))))))
 
 (defun draw-trail (app)
   "The way back as a row of names, oldest first."

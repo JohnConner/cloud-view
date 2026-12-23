@@ -46,10 +46,14 @@
                (:file "help")
                (:file "listen")
                (:file "changes")
+               (:file "version")
                (:file "render")
                (:file "image")
                (:file "icon")
                (:file "viewer"))
+  :perform (load-op :after (o c)
+             (symbol-call :ast-graph :note-version (component-version c)
+                          (system-source-directory c)))
   :in-order-to ((test-op (test-op "cloud-view/tests"))))
 
 (defsystem "cloud-view/tests"

@@ -1384,6 +1384,42 @@ waits for a report that passes a test, and the file whose absence ends the trace
                   (ast-graph::match-coverage (ast-graph::visit-project visit) '() "Tests" t)
                   visit))))))
 
+(test the-version-that-runs
+  (let ((ast-graph::*version* nil))
+    (is (string= "Cloud View" (ast-graph::window-title)))
+    (uiop:with-temporary-file (:pathname place)
+      (let ((directory (uiop:ensure-directory-pathname
+                        (concatenate 'string (uiop:native-namestring place) "-repository"))))
+        (flet ((git (&rest arguments)
+                 (uiop:run-program (list* "git" "-C" (uiop:native-namestring directory)
+                                          "-c" "user.name=T" "-c" "user.email=t@example.com"
+                                          arguments)))
+               (put (name text)
+                 (with-open-file (out (merge-pathnames name directory)
+                                      :direction :output :if-exists :supersede)
+                   (write-string text out)))
+               (version () (ast-graph::note-version "1.2.0" directory)))
+          (unwind-protect
+               (progn
+                 (ensure-directories-exist (merge-pathnames "inner/" directory))
+                 (is (string= "1.2.0" (version)) "No repository")
+                 (git "init" "-q")
+                 (is (string= "1.2.0" (version)) "No commit")
+                 (put "a.lisp" "1")
+                 (git "add" "a.lisp")
+                 (git "commit" "-q" "-m" "First")
+                 (is-true (cl-ppcre:scan "^1\\.2\\.0 [0-9a-f]{7,}$" (version)))
+                 (is (string= (format nil "Cloud View ~A" ast-graph::*version*)
+                              (ast-graph::window-title)))
+                 (put "b.lisp" "a new file")
+                 (is-false (find #\+ (version)))
+                 (put "a.lisp" "22")
+                 (is-true (cl-ppcre:scan "[0-9a-f]\\+$" (version)))
+                 (is (string= "1.2.0" (ast-graph::note-version
+                                       "1.2.0" (merge-pathnames "inner/" directory)))
+                     "Someone else's repository"))
+            (uiop:delete-directory-tree directory :validate t :if-does-not-exist :ignore)))))))
+
 (test the-tests-define-nothing-twice
   ;; SBCL warns about that, and ASDF then doesn't run the tests. Quicklisp doesn't mind.
   (let* ((text (ast-graph::file-text

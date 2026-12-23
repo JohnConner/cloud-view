@@ -187,7 +187,7 @@ things pass under the mouse as the view drifts, and following those would run aw
   "Show APP in a window until the user closes it. Calls SHOWN once the window is there."
   (setf *running-app* app)
   (sdl2:with-init (:video)
-    (sdl2:with-window (win :title "Cloud View" :w (app-width app) :h (app-height app)
+    (sdl2:with-window (win :title (window-title) :w (app-width app) :h (app-height app)
                            :flags '(:opengl :shown :resizable))
       (sdl2:with-gl-context (gl-context win)
         (set-window-icon win)

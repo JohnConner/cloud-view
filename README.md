@@ -103,6 +103,9 @@ Then:
 - **Editing in Emacs.** Clicking a definition opens it in an Emacs frame, and a key in
   Emacs shows the definition at point in the viewer.
 - **Reading in place** (`v`). A popup has the arguments, docstring and code.
+- **The version that runs** is at the upper right and in the window's title, with its git
+  commit. A `+` means that files were changed since. After an update, a viewer that was
+  still open keeps showing the old one until it is started again.
 - **The source of SBCL** opens from its cube, like any other project.
 
 ![flexi-streams after coming from Hunchentoot, which is now a gold cube](docs/pictures/trail.png)
@@ -503,6 +506,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
   ASDF in the other Lisp
 - `src/unused.lisp` marks what nothing refers to, and `src/changes.lisp` what git says is
   new
+- `src/version.lisp` finds out which version is running
 - `src/bookmarks.lisp` keeps bookmarks and notes
 - `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes
