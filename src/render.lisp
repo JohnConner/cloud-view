@@ -727,13 +727,16 @@ and that the microphone is on. A click stops it."
                     (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46))))
     (when voice
       (apply #'draw-corner-notice app
-             (ecase (voice-mode voice)
-               (:waiting '(0.62 0.70 0.68)) (:commands '(0.45 0.93 0.72)) (:claude '(1.0 0.62 0.45)))
+             (if (voice-trouble voice)
+                 '(1.0 0.45 0.50)
+                 (ecase (voice-mode voice)
+                   (:waiting '(0.62 0.70 0.68)) (:commands '(0.45 0.93 0.72))
+                   (:claude '(1.0 0.62 0.45))))
              "C-c v" height (describe-voice voice)))))
 
 (defun describe-voice (voice)
   "The lines of the notice about the microphone."
-  (let ((heard (voice-heard voice)) (state (voice-state voice)))
+  (let ((heard (voice-heard voice)) (trouble (voice-trouble voice)) (state (voice-state voice)))
     (list (format nil "~A  C-c v turns it off"
                   (cond ((eq :thinking state) "WRITING DOWN WHAT YOU SAID...")
                         ((and (eq :claude (voice-mode voice)) (claude-process (voice-claude voice)))
@@ -742,7 +745,8 @@ and that the microphone is on. A click stops it."
                              (:waiting "THE MICROPHONE IS ON.")
                              (:commands "LISTENING FOR COMMANDS.")
                              (:claude "WHAT YOU SAY GOES TO CLAUDE.")))))
-          (cond (heard (format nil "Heard: ~A" heard))
+          (cond (trouble (format nil "~A: ~A" trouble heard))
+                (heard (format nil "Heard: ~A" heard))
                 (t (ecase (voice-mode voice)
                      (:waiting "Say: view command, or: Claude.  C-c i: microphone")
                      (:commands "Say for example: zoom in on, and a name")

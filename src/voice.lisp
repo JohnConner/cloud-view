@@ -41,6 +41,7 @@
   (cut-off 0)      ; when it was last too loud for the microphone
   (cut-off-here 0) ; when it was last too loud because of VOLUME
   (heard nil)      ; the last thing that was understood or not, as text
+  (trouble nil)    ; why that did nothing, or NIL
   (parakeet nil)   ; the PARAKEET that writes down what is said, or NIL if Whisper does it
   (hint *hint-start*) ; words that may come up, for Whisper
   (words *command-words*) ; the same for Parakeet
@@ -285,25 +286,26 @@ one."
 (defun obey (app voice text)
   "Do what the spoken TEXT means, or ask which thing it means."
   (let ((mini (app-minibuffer app)) (choices (voice-choices voice)))
-    (flet ((note (control &rest arguments)
-             (setf (voice-heard voice) (clip (format nil "~?" control arguments) 60))))
+    (flet ((note (&optional trouble)
+             (setf (voice-heard voice) (clip text 60) (voice-trouble voice) trouble)))
+      (note)
       (cond ((and mini choices (eq mini (car choices)))
              (let ((choice (understand-choice text (length (cdr choices)))))
-               (cond ((null choice)
-                      (note "~A  (say a number, or: cancel)" text))
-                     (t (note "~A" text)
-                        (setf (app-minibuffer app) nil)
+               (cond ((null choice) (note "Say a number, or: cancel"))
+                     (t (setf (app-minibuffer app) nil)
                         (if (eq :none choice)
                             (say app "Nothing was chosen")
                             (funcall (nth (1- choice) (cdr choices))))))))
             ;; Whether code may run is not for a microphone to say, nor is anything else that the
             ;; viewer asks.
-            (mini (note "~A  (answer with the keyboard first)" text))
+            (mini (note "Answer with the keyboard first"))
             (t
              (multiple-value-bind (command argument) (understand text)
-               (cond ((null command) (note "~A  (not a command)" text))
-                     (t (note "~A" text)
-                        (obey-command app voice command argument)))))))))
+               (if command
+                   (handler-bind ((error (lambda (condition)
+                                           (note (clip (squeeze (princ-to-string condition)) 60)))))
+                     (obey-command app voice command argument))
+                   (note "Not a command"))))))))
 
 (defun spoken-project (app name)
   "The installed project that sounds like NAME, or NAME itself."
@@ -526,6 +528,7 @@ if that may still change."
 
 (defun take-text (app voice text)
   "Do what TEXT asks for. While the user chooses a microphone, only show it."
+  (setf (voice-trouble voice) nil)
   (if (microphone-panel-p (app-popup app))
       (setf (voice-heard voice) (clip text 60))
       (hear-text app voice (without-closing-word text))))

@@ -269,7 +269,7 @@ to, and you can switch between them as often as you like:
 - **"View command"**, and then set phrases: "pan left", "rotate clockwise thirty degrees", "zoom in on
   path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests".
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
-  numbered list comes up, and you say the number.
+  numbered list comes up, and you say the number. If something isn't a command, a red notice says so.
 - **"Claude"**, and then anything: "Claude, what does this function do, and who calls it?" Claude Code
   looks at the viewer, drives it, and answers in a box.
 

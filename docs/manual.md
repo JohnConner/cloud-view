@@ -77,9 +77,9 @@ their own, such as [packages](#packages), explain them at the top.
 - **Violet**, at the lower right: other programs can drive the viewer. It has the last thing that
   one did, and a click stops it. See
   [Letting another program drive](#letting-another-program-drive).
-- **Gray, green or orange**, at the lower right: the microphone is on. Gray waits for one of two
-  words, green takes commands, and with orange what you say goes to Claude. It has what was heard
-  last, and a click turns it off. See [Speaking to it](#speaking-to-it).
+- **Gray, green, orange or red**, at the lower right: the microphone is on. Gray waits for one of two
+  words, green takes commands, and with orange what you say goes to Claude. Red says why the last
+  command did nothing. It has what was heard last, and a click turns it off. See [Speaking to it](#speaking-to-it).
 - **Blue**, at the bottom: code that took next to no time is hidden, and `h` shows it. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
 
@@ -774,7 +774,8 @@ this function, over." That ends it at once, and isn't part of what you said.
 
 ### View command
 
-What is not one of these phrases does nothing.
+What is not one of these phrases does nothing. The notice turns red then and says "Not a command", with
+what was heard. It does the same if the project has nothing with the name that you said.
 
 | Say | |
 |---|---|
@@ -782,10 +783,10 @@ What is not one of these phrases does nothing.
 | "rotate clockwise", "rotate counterclockwise 45 degrees" | turn the picture |
 | "turn left", "turn up 30 degrees" | turn the cloud in space |
 | "zoom" | one step of the mouse wheel, around the mouse |
-| "zoom in", "zoom out", "fit" | the size. "Fit" also makes the picture upright again |
-| "zoom in on path reset", "zoom on this" | bring something, or the selection, to the middle, large. If you have zoomed in already, the size stays as it is |
+| "zoom in", "zoom in a little more", "zoom out", "zoom out further", "fit" | the size. "Fit" also makes the picture upright again |
+| "zoom in on path reset", "zoom records dot lisp", "focus on this" | bring something, or the selection, to the middle, large. If you have zoomed in already, the size stays as it is |
 | "select ...", "find ..." | select something |
-| "edit file main", "edit path reset", "edit this" | open it in Emacs |
+| "edit file main", "edit path reset", "edit this", "open main dot lisp" | open it in Emacs |
 | "go into ...", "go out", "top level" | go into a file or definition, and back out |
 | "more detail", "less detail", "file level" | the [level of detail](#levels-of-detail) |
 | "show packages", "classes", "conditions", "impact", "everything" | the other views |
@@ -798,7 +799,9 @@ What is not one of these phrases does nothing.
 **Names** are said the way they read, without hyphens and stars: "path reset" is `path-reset`, and
 "main" is `main.lisp`. The kind can come first: "function run", "macro with opened code", "package
 outer", "parameter count". If several things have the name, or if nothing quite does but something
-sounds like it, a numbered list comes up. Say the number, or "cancel".
+sounds like it, a numbered list comes up. Say the number, or "cancel". The small word before a name can
+be left out: "zoom in records" is "zoom in on records". Keep it for a name that begins with such a word
+or means something else after "zoom": "zoom in on in place", "zoom on more".
 
 ### Claude
 

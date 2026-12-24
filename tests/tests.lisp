@@ -2688,6 +2688,36 @@ to another shell."
     (means "Zoom out, please." "zoom-out")
     (means "Zoom in on path reset." "zoom-on" "path reset")
     (means "Zoom on the function path-reset" "zoom-on" "function path-reset")
+    ;; The small word before a name can be missing.
+    (means "zoom in records dot lisp" "zoom-on" "records dot lisp")
+    (means "Zoom in records.lisp." "zoom-on" "records.lisp")
+    (means "Zoom records.list" "zoom-on" "records.list")
+    (means "Focus records" "zoom-on" "records")
+    (means "Zoom in the function run" "zoom-on" "function run")
+    (means "Zoom outer" "zoom-on" "outer")
+    (means "Zoom index" "zoom-on" "index")
+    (means "Zoom in on on click" "zoom-on" "on click")
+    (means "Zoom on in place" "zoom-on" "in place")
+    (means "Zoom on more" "zoom-on" "more")
+    (means "Zoom in more rows" "zoom-on" "more rows")
+    (dolist (text '("zoom in on this" "zoom on it" "focus on that" "zoom this" "focus it"))
+      (means text "zoom-on"))
+    (dolist (text '("zoom in more" "zoom in a bit" "zoom in closer" "zoom in a little more"
+                    "zoom in some more" "zoom in again" "zoom back in" "closer"))
+      (means text "zoom-in"))
+    (dolist (text '("zoom out more" "zoom out a little" "zoom back out" "zoom out further"
+                    "zoom back" "zoom back out a bit" "smaller"))
+      (means text "zoom-out"))
+    (means "zoom a bit" "zoom")
+    (means "Open records dot lisp" "edit" "records dot lisp")
+    (means "Open up main.list" "edit" "main.list")
+    (means "Profile file main" "profile" "file main")
+    (means "Where's path reset?" "select" "path reset")
+    (means "Go in to records" "enter" "records")
+    (means "Go in records" "enter" "records")
+    (means "Look in the file records" "enter" "file records")
+    (means "Go in" "enter")
+    (means "Go to the top level" "top")
     (means "Edit file 'main.lisp'." "edit" "file main.lisp")
     (means "Open the file main" "edit" "file main")
     (means "Open project outer" "open" "outer")
@@ -2696,7 +2726,12 @@ to another shell."
     (means "Run test packages" "test")
     (means "Run the tests" "test"))
   (dolist (text '("" "So what do you want for lunch?" "[BLANK_AUDIO]" "(wind blowing)" "Thank you."
-                  "pan right a lot" "run it as me, this once" "yes" "quit"))
+                  "pan right a lot" "run it as me, this once" "yes" "quit"
+                  ;; The name is missing.
+                  "zoom in on" "zoom in on the" "zoom to" "focus" "focus in" "profile on" "go in to"
+                  "zoom out records" "zoom by 20 percent" "zoom in 20 percent"
+                  ;; This could be a project or a file.
+                  "open records"))
     (is (null (ast-graph::understand text)) "~A" text))
   (is (eql 25 (ast-graph::spoken-number "twenty five")))
   (is (null (ast-graph::spoken-number "five twenty")))
@@ -2732,7 +2767,13 @@ to another shell."
       (hears "Zoom in on broken syntax.")
       (is (string= "broken-syntax" (selection)))
       (hears "What shall we have for lunch?")
-      (is (search "not a command" (ast-graph::voice-heard voice)))
+      (is (equal "Not a command: What shall we have for lunch?"
+                 (second (ast-graph::describe-voice voice))))
+      (signals error (hears "Zoom in on something quite different."))
+      (is (search "There is nothing called something quite different"
+                  (second (ast-graph::describe-voice voice))))
+      (hears "Zoom broken syntax.")
+      (is (equal "Heard: Zoom broken syntax." (second (ast-graph::describe-voice voice))))
       ;; The project and its package have the same name.
       (hears "Zoom in on outer.")
       (is (app-minibuffer app))
@@ -3090,7 +3131,7 @@ to another shell."
     (let ((phrases (stems (mapcar #'first ast-graph::*phrases*) "[a-z]{2,}"))
           (words (stems ast-graph::*command-words* "[a-z]+")))
       (is (null (set-difference phrases
-                                (append (stems '("by at an my of for counter") "[a-z]+") words)
+                                (append (stems '("by at an my of for counter dot list") "[a-z]+") words)
                                 :test #'string=)))
       ;; Those that don't come from there
       (is (null (set-difference words
@@ -3098,6 +3139,26 @@ to another shell."
                                                  "stop listening" "counterclockwise") "[a-z]+")
                                         phrases)
                                 :test #'string=))))))
+
+(test names-without-a-word-before-them
+  (call-with-project-copy
+   (lambda (directory)
+     (dolist (name '("records" "small"))
+       (with-open-file (out (uiop:subpathname directory (format nil "~A.lisp" name))
+                            :direction :output :if-exists :supersede)
+         (format out "(defun on-~A ())~%(defun in-~:*~A ())~%" (reverse name))))
+     (let* ((file (uiop:subpathname directory "records.lisp"))
+            (app (app-at (load-project (uiop:native-namestring file))))
+            (voice (ast-graph::make-voice :mode :commands)))
+       (loop for (text label) in '(("zoom in records dot lisp" "records.lisp")
+                                   ("Zoom records.list." "records.lisp")
+                                   ("focus records dot list" "records.lisp")
+                                   ("Go to records.lisp" "records.lisp")
+                                   ("zoom on on sdrocer" "on-sdrocer")
+                                   ("zoom on in sdrocer" "in-sdrocer"))
+             do (setf (ast-graph::visit-selected (first (app-visits app))) nil)
+                (ast-graph::obey app voice text)
+                (is (equal label (and (selected app) (node-label (selected app)))) "~A" text))))))
 
 (test files-heard-as-lists
   (let* ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))

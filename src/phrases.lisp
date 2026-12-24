@@ -52,9 +52,16 @@
 (defparameter *article* "(?:(?:the|a|an|my) )?")
 
 (defparameter *phrases*
-  (let ((name "(?:(?:the|a|an) )?(.+)") (side "(right|left|up|down)")
+  (let ((name "(?:(?:the|a|an) )?(?!the$)(.+)") (side "(right|left|up|down)")
         (amount "(?: by)?(?: (.+?))?(?: percent)?") (angle "(?: by)?(?: (.+?))?(?: degrees?)?")
-        (clock "(clockwise|counter[- ]?clockwise|anti[- ]?clockwise)"))
+        (clock "(clockwise|counter[- ]?clockwise|anti[- ]?clockwise)")
+        ;; A small word before a name is easily left out, or not heard. Alone it is no name then,
+        ;; because the rest is still missing: zoom in on
+        (bare-name (format nil "(?:(?:the|a|an) )?(?!(?:(?:~A)(?: |$))+$)(.+)"
+                           "on|onto|to|into|at|in|of|for|the|a|an"))
+        (more (format nil " (?:(?:a|some|even|just|much|way) )*(?:~A)"
+                      "more|bit|little|little more|bit more|further|farther|closer|again"))
+        (to-name "(?:on|onto|to|into|at)"))
     (flet ((phrase (&rest parts) (format nil "^(?:~{~A~})$" parts)))
       (list
        ;; (EXPRESSION COMMAND ARGUMENT): an argument is text, or what to do with the groups.
@@ -63,35 +70,42 @@
        (list (phrase "(?:rotate|turn|spin)(?: it)?(?: by)? (.+?)(?: degrees?)? " clock) "rotate"
              :amount-first)
        (list (phrase "(?:rotate|turn|spin)(?: it)?(?: to the)? " side angle) "turn" :amount)
-       (list (phrase "zoom out|smaller|zoom back out") "zoom-out" "")
-       (list (phrase "zoom") "zoom" "")
-       (list (phrase "zoom in|larger|bigger|closer") "zoom-in" "")
-       (list (phrase "(?:zoom|focus)(?: in)? (?:on|onto|to|into|at) (?:this|it|that|the selection)")
+       (list (phrase "zoom(?: back)? out(?:" more ")?|smaller|zoom back") "zoom-out" "")
+       (list (phrase "zoom(?:" more ")?") "zoom" "")
+       (list (phrase "zoom(?: back)? in(?:" more ")?|larger|bigger|closer") "zoom-in" "")
+       (list (phrase "(?:zoom|focus)(?: in)?(?: " to-name ")? (?:this|it|that|the selection)")
              "zoom-on" "")
-       (list (phrase "(?:zoom|focus)(?: in)? (?:on|onto|to|into|at) " name) "zoom-on" :name)
+       (list (phrase "(?:zoom|focus)(?: in)? " to-name " " name) "zoom-on" :name)
+       ;; Neither what went wrong with zooming out nor a number is a name.
+       (list (phrase "(?:zoom|focus)(?> in(?= )|) (?!(?:out|back|by|\\d+)(?: |$))" bare-name)
+             "zoom-on" :name)
        (list (phrase "(?:edit|open)(?: this| it| that|(?: this)? in emacs)") "edit" "")
        (list (phrase "edit " name) "edit" :name)
        (list (phrase "open (?:up )?" *article* "((?:file|function|macro|class|method|variable|parameter) .+)")
              "edit" :name)
        (list (phrase "open (?:up )?" *article* "(?:project|package|system|library) (.+)") "open"
              :name)
+       ;; Only a file ends like this, so it needs no word for what it is.
+       (list (phrase "open (?:up )?" *article* "(.+(?:\\.| dot )(?:lisp|list))") "edit" :name)
        (list (phrase "(?:(?:get|give|show) me |get |run |make )?" *article*
                      "(?:(?:memory|cpu|c p u)(?: and (?:memory|cpu|c p u))? )?(?:profile|profiling)")
              "profile" "")
        (list (phrase "(?:(?:get|give|show) me |get |run |make )?" *article*
                      "(?:(?:memory|cpu|c p u)(?: and (?:memory|cpu|c p u))? )?profile "
-                     "(?:(?:on|of|for) )?" name)
+                     "(?:(?:on|of|for) )?" bare-name)
              "profile" :name)
        (list (phrase "(?:run |start )?" *article* "(?:test|tests|test packages?|test suite)") "test" "")
        (list (phrase "(?:run |show )?" *article* "(?:test )?coverage") "coverage" "")
        (list (phrase "(?:stop|end)(?: the)?(?: profile| profiling| run)?") "stop" "")
        (list (phrase "(?:switch to |show )?" *article* "(?:memory|cpu|c p u|cpu time)(?: use)?") "memory" "")
        (list (phrase "(?:show|hide) unused(?: code)?") "hide-unused" "")
-       (list (phrase "(?:select|find|go to|where is) " name) "select" :name)
-       (list (phrase "(?:enter|go into|go in|look inside|look into)(?: this| it| that)?") "enter" "")
-       (list (phrase "(?:enter|go into|look inside|look into) " name) "enter" :name)
-       (list (phrase "(?:go |back |go back )?out") "out" "")
        (list (phrase "(?:go |back |go back )?(?:to )?" *article* "top(?: level)?") "top" "")
+       (list (phrase "(?:select|find|go to|where is|where's) " name) "select" :name)
+       (list (phrase "(?:enter|go into|go in|look inside|look into)(?: this| it| that)?") "enter" "")
+       (list (phrase "(?:enter|go into|go in to|look inside|look into|look in to) " name) "enter"
+             :name)
+       (list (phrase "(?:go|look) in " bare-name) "enter" :name)
+       (list (phrase "(?:go |back |go back )?out") "out" "")
        (list (phrase "(?:go )?back") "back" "")
        (list (phrase "(?:go )?forward") "forward" "")
        (list (phrase "refresh|reload|read it again") "refresh" "")
@@ -110,6 +124,8 @@
     "pan down" "move to the" "scroll the view" "rotate clockwise" "rotate counterclockwise"
     "rotate anti clockwise" "turn it" "spin" "degrees" "percent" "zoom" "zoom in" "zoom in on"
     "zoom out" "zoom back out" "zoom onto" "zoom into" "larger" "smaller" "bigger" "closer"
+    "zoom in a little more" "zoom in some more" "zoom in even closer" "zoom in just a bit"
+    "zoom out much further" "zoom way out farther" "zoom in again"
     "focus on this" "the selection" "edit" "edit file" "edit that in Emacs" "open up" "open project"
     "open system" "open library" "get me a" "give me" "show me" "make" "memory and CPU profile"
     "profile" "profiling" "run the tests" "start the test suite" "test packages" "test coverage"
