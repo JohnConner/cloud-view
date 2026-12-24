@@ -1,7 +1,9 @@
 (in-package :ast-graph)
 
 ;;; What set phrases mean. A phrase that is spoken becomes a command of control.lisp and its
-;;; argument. Anything else means nothing, so talking to someone else does no harm.
+;;; argument. Anything else means nothing, so talking to someone else does no harm. Because no
+;;; word has to come first, a phrase is always all that was said, and a single everyday word
+;;; doesn't start a run, or stop one by the way.
 
 (defparameter *small-numbers*
   '("zero" "one" "two" "three" "four" "five" "six" "seven" "eight" "nine" "ten" "eleven" "twelve"
@@ -94,7 +96,9 @@
                      "(?:(?:memory|cpu|c p u)(?: and (?:memory|cpu|c p u))? )?profile "
                      "(?:(?:on|of|for) )?" bare-name)
              "profile" :name)
-       (list (phrase "(?:run |start )?" *article* "(?:test|tests|test packages?|test suite)") "test" "")
+       (list (phrase "(?:run |start )" *article* "tests?|(?:run |start )?" *article*
+                     "test (?:packages?|suite)")
+             "test" "")
        (list (phrase "(?:run |show )?" *article* "(?:test )?coverage") "coverage" "")
        (list (phrase "(?:stop|end)(?: the)?(?: profile| profiling| run)?") "stop" "")
        (list (phrase "(?:switch to |show )?" *article* "(?:memory|cpu|c p u|cpu time)(?: use)?") "memory" "")
@@ -108,7 +112,7 @@
        (list (phrase "(?:go |back |go back )?out") "out" "")
        (list (phrase "(?:go )?back") "back" "")
        (list (phrase "(?:go )?forward") "forward" "")
-       (list (phrase "refresh|reload|read it again") "refresh" "")
+       (list (phrase "(?:refresh|reload)(?: " *article* "project)?|read it again") "refresh" "")
        (list (phrase "(?:fit|center|recenter|reset)(?: " *article* "(?:view|window|picture|it|to window))?")
              "fit" "")
        (list (phrase "(less|more) detail") "level" :name)
@@ -116,7 +120,7 @@
        (list (phrase "(?:show )?(files|definitions|forms)") "level" :name)
        (list (phrase "show (?:me )?" *article* "(packages|classes|conditions|impact|everything)") "show"
              :name)
-       (list (phrase "(?:show|hide)(?: me)? " *article* "(?:code|source)(?: code)?") "code" ""))))
+       (list (phrase "(?:show|hide)(?: me)? " *article* "(?:code|source(?: code)?)") "code" ""))))
   "What can be said, in the order to try it.")
 
 (defparameter *command-words*
@@ -138,10 +142,13 @@
     "parameter" "lisp")
   "What Parakeet should expect to hear besides names. It has each word of *PHRASES*.")
 
+(defparameter *phrase-scanners*
+  (loop for (expression . rest) in *phrases* collect (cons (ppcre:create-scanner expression) rest)))
+
 (defun understand (text)
   "What to do for the spoken TEXT: a name of a command and an argument, or NIL."
   (let ((text (plain-words text)))
-    (loop for (expression command argument) in *phrases*
+    (loop for (expression command argument) in *phrase-scanners*
           do (multiple-value-bind (match groups) (ppcre:scan-to-strings expression text)
                (when match
                  (flet ((amount (way said)
@@ -159,6 +166,38 @@
                              (:plural (format nil "~As" (aref groups 0)))
                              (t argument))))
                      (when argument (return (values command argument))))))))))
+
+(defun begins-like-command-p (text)
+  "True if TEXT, which is no command, was probably meant to be one, and not for someone else."
+  (let ((words (uiop:split-string (plain-words text))))
+    (and (<= (length words) 8)
+         (member (first words)
+                 '("pan" "move" "scroll" "rotate" "turn" "spin" "zoom" "focus" "edit" "open" "profile"
+                   "select" "find" "enter" "go" "look" "show" "hide" "run" "switch")
+                 :test #'string=)
+         t)))
+
+(defun everyday-words-p (text)
+  "True if TEXT looks for something with words that are also said to others: go to bed."
+  (ppcre:scan "^(?:go to|go in|look in|look into|find|where is|where's) " (plain-words text)))
+
+(defun lone-stop-p (text)
+  (ppcre:scan "^(?:stop|end)(?: the)?$" (plain-words text)))
+
+(defun lone-refresh-p (text)
+  (ppcre:scan "^(?:refresh|reload)$" (plain-words text)))
+
+(defparameter *words-that-follow*
+  (remove-duplicates (append (loop for words in *command-words* append (uiop:split-string words))
+                             *small-numbers* *tens* '("20"))
+                     :test #'string-equal))
+
+(defun may-go-on-p (text)
+  "True if the command TEXT may be the beginning of another one. A single word always may, because
+others say it too."
+  (let ((text (plain-words text)))
+    (or (not (find #\Space text))
+        (some (lambda (word) (understand (format nil "~A ~A" text word))) *words-that-follow*))))
 
 (defun understand-choice (text count)
   "The number from 1 to COUNT that TEXT is, or :NONE, or NIL if it is something else."

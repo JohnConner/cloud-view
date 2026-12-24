@@ -77,8 +77,7 @@ their own, such as [packages](#packages), explain them at the top.
 - **Violet**, at the lower right: other programs can drive the viewer. It has the last thing that
   one did, and a click stops it. See
   [Letting another program drive](#letting-another-program-drive).
-- **Gray, green, orange or red**, at the lower right: the microphone is on. Gray waits for one of two
-  words, green takes commands, and with orange what you say goes to Claude. Red says why the last
+- **Green, orange or red**, at the lower right: the microphone is on. Green takes commands, and with orange what you say goes to Claude. Red says why the last
   command did nothing. It has what was heard last, and a click turns it off. See [Speaking to it](#speaking-to-it).
 - **Blue**, at the bottom: code that took next to no time is hidden, and `h` shows it. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
@@ -758,24 +757,19 @@ saying "stop listening", turns the microphone off, also for the next time, and `
 again. A notice at the lower right shows as long as it is on, with what was heard last. If several
 viewers run, only the last one listens.
 
-Two words choose who you speak to. Say them alone, or go on in the same breath:
+Say a command at any time, without a word before it. For anything else, say "Claude" first, alone or in
+the same breath. The notice is green for commands, and orange while what you say goes to Claude.
 
-| Say | What follows | The notice |
-|---|---|---|
-| "View command" | is one of the phrases below, as many as you like | green |
-| "Claude" | goes to Claude, whatever it is | orange |
-| neither yet | does nothing | gray |
+**Where it ends.** A pause ends what you say. A command that is complete, such as "zoom in on
+main.lisp", is done as soon as it is written down. One that could go on, such as "zoom in", or a name
+that begins a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
+can think in between. "Over" as the last word still ends a request at once.
 
-You can switch as often as you like while the viewer runs.
+### Commands
 
-**Where it ends.** A pause of about 0.7 seconds ends a command. For Claude it is 2.5 seconds, so that
-you can think in between. Say "over" as the last word if you don't want to wait: "Claude, who calls
-this function, over." That ends it at once, and isn't part of what you said.
-
-### View command
-
-What is not one of these phrases does nothing. The notice turns red then and says "Not a command", with
-what was heard. It does the same if the project has nothing with the name that you said.
+A phrase counts only if it is all that you say between two pauses, so talk in the room rarely does
+anything. The notice shows what was heard. If it begins like a command but isn't one, or if the project
+has nothing with the name that you said, the notice turns red and says so.
 
 | Say | |
 |---|---|
@@ -792,14 +786,15 @@ what was heard. It does the same if the project has nothing with the name that y
 | "show packages", "classes", "conditions", "impact", "everything" | the other views |
 | "show the code" | the source of the selection in a popup |
 | "profile", "get me a memory and CPU profile on file reader" | measure the test suite, and show that part |
-| "memory", "hide unused code", "stop profiling" | with timings |
+| "memory", "hide unused code", "stop profiling" | with timings. "Stop" alone counts only during a run, and "refresh" alone only without one, because it ends the run |
 | "run the tests", "run test packages", "coverage" | the same as `C-c t` and `r` |
 | "open project ...", "back", "forward", "refresh" | the project |
 
 **Names** are said the way they read, without hyphens and stars: "path reset" is `path-reset`, and
 "main" is `main.lisp`. The kind can come first: "function run", "macro with opened code", "package
 outer", "parameter count". If several things have the name, or if nothing quite does but something
-sounds like it, a numbered list comes up. Say the number, or "cancel". The small word before a name can
+sounds like it, a numbered list comes up. Say the number, or "cancel". After "go to", "look in", "find"
+and "where is", which are also said to others, only the whole name counts. The small word before a name can
 be left out: "zoom in records" is "zoom in on records". Keep it for a name that begins with such a word
 or means something else after "zoom": "zoom in on in place", "zoom on more".
 
@@ -808,9 +803,10 @@ or means something else after "zoom": "zoom in on in place", "zoom on more".
 "Claude, what does this function do?" "Show me what calls it." "Which file takes the most time, and
 why?" The viewer runs Claude Code for this, which looks at the window, drives it, and answers in a
 box. It remembers what was said before, as long as the viewer runs. While it works, say "stop", or
-press `C-g`, to end that. "View command" ends it too.
+press `C-g`, to end that. "View command" ends it too, and the next phrase is a command again. It can
+also go before a command: "view command, pan left".
 
-Claude listens on for half a minute after the last word, and then the notice turns gray, so that what
+Claude listens on for half a minute after the last word, and then the notice turns green, so that what
 you say to others isn't sent. Say "Claude" to go on.
 
 Claude Code runs under your account and with your login, but it gets nothing except the viewer's

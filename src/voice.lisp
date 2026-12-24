@@ -5,12 +5,12 @@
 ;;; own on this computer, see parakeet.lisp and whisper.lisp. phrases.lisp says what it means. The
 ;;; commands are those of control.lisp, so what they can't do can't be said either.
 ;;;
-;;; Two words choose who is spoken to, as often as one likes. After "view command" the phrases
-;;; count, and after "Claude" all that is said goes to Claude, see claude.lisp. Before either of
-;;; them, and some time after the last word with Claude, nothing that is said does anything.
+;;; The phrases count from the start. After "Claude" all that is said goes to Claude, see
+;;; claude.lisp, until some time after the last word with it, or until "view command".
 ;;;
-;;; What is said ends with a pause, or at once with the closing word. Writing down begins as soon
-;;; as it gets quiet, before it is clear that this is the end, and starts anew if it wasn't.
+;;; What is said ends with a pause. Writing down begins as soon as it gets quiet, before it is
+;;; clear that this is the end, and starts anew if it wasn't. A command that can't go on is done
+;;; as soon as it is written down, and so is what ends with the closing word.
 
 (defparameter *frame-size* 480 "Samples to look at together: 30 ms.")
 (defparameter *speech-factor* 3.0 "How much louder than the background speech is.")
@@ -29,7 +29,7 @@
   thread
   (stop nil)       ; true when it should end
   (state :listening) ; or :HEARING, :THINKING
-  (mode :waiting)  ; for one of the two words, or :COMMANDS or :CLAUDE
+  (mode :commands) ; or :CLAUDE
   (claude (make-claude))
   (last-word 0)    ; when something was last said to Claude, or by it
   (opened nil)     ; true if saying Claude is what lets it drive the viewer
@@ -48,6 +48,7 @@
   (words-of nil)   ; the project that WORDS are for
   (spare nil)      ; the SCRIBE that waits for the next sound
   (trial nil)      ; the SCRIBE that writes down what may be all that was said
+  (verdict nil)    ; (TRIAL TRUE-P): whether the text of TRIAL is a command that can't go on
   (choices nil))   ; (MINIBUFFER . FUNCTIONS) while it waits for a number
 
 ;;; Finding where someone speaks
@@ -235,7 +236,7 @@ one."
       (list nil text)))
 
 (defun speak-to (app voice who)
-  "From now on what is said is for WHO: :CLAUDE, :COMMANDS or, with :WAITING, nobody."
+  "From now on what is said is for WHO: :CLAUDE or :COMMANDS."
   (unless (eq who (voice-mode voice))
     (when (eq :claude who)
       (unless (claude-program)
@@ -261,7 +262,6 @@ one."
              (setf (voice-heard voice) nil))
            (unless (string= "" (plain-words rest))
              (ecase (voice-mode voice)
-               (:waiting (setf (voice-heard voice) nil))
                (:commands (obey app voice rest))
                (:claude (tell-claude app voice rest))))))))
 
@@ -280,7 +280,7 @@ one."
   "Stop sending what is said to Claude if nobody has spoken with it for a while."
   (when (and (eq :claude (voice-mode voice)) (null (claude-process (voice-claude voice)))
              (> (- (get-universal-time) (voice-last-word voice)) *claude-stays*))
-    (speak-to app voice :waiting)
+    (speak-to app voice :commands)
     (setf (voice-heard voice) nil)))
 
 (defun obey (app voice text)
@@ -298,14 +298,20 @@ one."
                             (funcall (nth (1- choice) (cdr choices))))))))
             ;; Whether code may run is not for a microphone to say, nor is anything else that the
             ;; viewer asks.
-            (mini (note "Answer with the keyboard first"))
+            (mini (when (or (understand text) (begins-like-command-p text))
+                    (note "Answer with the keyboard first")))
             (t
              (multiple-value-bind (command argument) (understand text)
-               (if command
-                   (handler-bind ((error (lambda (condition)
-                                           (note (clip (squeeze (princ-to-string condition)) 60)))))
-                     (obey-command app voice command argument))
-                   (note "Not a command"))))))))
+               (cond ((null command) (when (begins-like-command-p text) (note "Not a command")))
+                     ;; One says this to others too.
+                     ((and (lone-stop-p text) (null (app-job app))))
+                     ((and (lone-refresh-p text) (app-job app))
+                      (note "That stops the run. Say: refresh the project"))
+                     (t (handler-bind ((error (lambda (condition)
+                                                (note (clip (squeeze (princ-to-string condition))
+                                                            60)))))
+                          (obey-command app voice command argument
+                                        (everyday-words-p text)))))))))))
 
 (defun spoken-project (app name)
   "The installed project that sounds like NAME, or NAME itself."
@@ -327,14 +333,62 @@ one."
             (values sure t)
             (values (try (lambda (name) (similar-names visit name))) nil))))))
 
-(defun obey-command (app voice command argument)
+(defun called-exactly-p (node name)
+  "True if the spoken NAME is all of the name of NODE, perhaps after its kind."
+  (loop for text in (remove nil (list name (heard-as-lisp name)))
+          thereis (loop for part in (list text (nth-value 1 (split-kind text)))
+                          thereis (string= (spoken-form part) (spoken-form (node-label node))))))
+
+(defun longer-name-p (app name)
+  "True if something in the project has a name that begins with NAME and goes on."
+  (let ((visit (visit-on-screen app))
+        (said (mapcar #'spoken-form (list name (nth-value 1 (split-kind name))))))
+    (loop for graph in (list (shown-graph visit) (visit-graph visit))
+            thereis (loop for node across (graph-nodes graph)
+                          for label = (spoken-form (node-label node))
+                            thereis (and (null (node-owner node))
+                                         (some (lambda (said) (and (< (length said) (length label))
+                                                                   (uiop:string-prefix-p said label)))
+                                               said))))))
+
+(defun complete-p (app voice text)
+  "True if TEXT is a command that is clear, and that more words could not change."
+  (destructuring-bind (who text) (split-address text)
+    (multiple-value-bind (command argument) (understand text)
+      (cond ((or (null command) (not (eq :commands (or who (voice-mode voice))))
+                 (app-minibuffer app) (microphone-panel-p (app-popup app)))
+             nil)
+            ((string= "open" command)
+             (let ((said (spoken-form argument)) (names (mapcar #'spoken-form (system-names app))))
+               (and (member said names :test #'string=)
+                    (notany (lambda (name) (and (< (length said) (length name))
+                                                (uiop:string-prefix-p said name)))
+                            names))))
+            ((or (string= "" argument) (not (member command *commands-with-names* :test #'string=)))
+             (not (may-go-on-p text)))
+            ;; The kind of thing, without its name
+            ((assoc argument *kinds-of-things* :test #'string-equal) nil)
+            (t
+             (multiple-value-bind (nodes sure) (things-heard app argument)
+               (and sure nodes (null (rest nodes)) (called-exactly-p (first nodes) argument)
+                    (or (ppcre:scan "(?:\\.| dot )(?:lisp|list)$" argument)
+                        (not (longer-name-p app argument))))))))))
+
+(defun obey-command (app voice command argument &optional exactly)
+  "Carry COMMAND out, or ask which thing ARGUMENT means. If that has to be called EXACTLY so,
+nothing else is worth a question."
   (if (or (string= "" argument) (not (member command *commands-with-names* :test #'string=)))
       (carry-out-spoken app command (if (string= "open" command)
                                         (spoken-project app argument)
                                         argument))
       (multiple-value-bind (nodes sure) (things-heard app argument)
+        (when exactly
+          (setf nodes (remove-if-not (lambda (node) (called-exactly-p node argument)) nodes)))
         (flet ((use (node) (carry-out-spoken app command node)))
-          (cond ((null nodes) (error "There is nothing called ~A here" argument))
+          ;; Not SAY, because Claude can ask for that, and this may have been said to someone else.
+          (cond ((null nodes)
+                 (setf (voice-trouble voice)
+                       (clip (format nil "There is nothing called ~A here" argument) 60)))
                 ;; What only sounds alike is worth a question, also if it is the only one.
                 ((and sure (null (rest nodes))) (use (first nodes)))
                 (t (ask-which app voice (format nil "~A ~A" command argument) nodes #'use)))))))
@@ -472,7 +526,18 @@ Parakeet was at is given to Whisper."
 if that may still change."
   (let ((who (and trial (scribe-text trial) (first (split-address (scribe-text trial))))))
     (values (or who (voice-mode voice))
-            (and trial (null who) (not (scribe-done trial)) (eq :waiting (voice-mode voice))))))
+            (and trial (null who) (not (scribe-done trial)) (eq :commands (voice-mode voice))))))
+
+(defun ends-here-p (app voice trial)
+  "True if the text of TRIAL is a command that can't go on. The event loop finds that out, because
+it depends on the project, so the answer comes a little later."
+  (let ((verdict (voice-verdict voice)) (text (scribe-text trial)))
+    (unless (eq trial (first verdict))
+      (setf verdict (list trial nil)
+            (voice-verdict voice) verdict)
+      (run-in-viewer app (lambda ()
+                           (setf (second verdict) (ignore-errors (complete-p app voice text))))))
+    (second verdict)))
 
 (defun set-patience (voice ear)
   "Decide how long a pause ends what is said, and how long it may be."
@@ -500,7 +565,9 @@ if that may still change."
             ((and trial (zerop (ear-quiet ear))) ; it goes on
              (forget-trial voice))
             ((and trial (scribe-done trial) (scribe-text trial)
-                  (nth-value 1 (without-closing-word (scribe-text trial))))
+                  (or (nth-value 1 (without-closing-word (scribe-text trial)))
+                      (ends-here-p app voice trial)))
+             ;; What is said from here on is something new.
              (forget-frames ear)
              (finish-trial app voice))
             ((and (null trial) (= (ear-quiet ear) *trial-frames*)
@@ -553,7 +620,7 @@ if that may still change."
 (defun stop-voice (app)
   (let ((voice (shiftf (app-voice app) nil)))
     (when voice
-      (when (eq :claude (voice-mode voice)) (speak-to app voice :waiting))
+      (when (eq :claude (voice-mode voice)) (speak-to app voice :commands))
       (setf (voice-stop voice) t)
       (say app "Not listening any more"))))
 
@@ -592,7 +659,7 @@ if that may still change."
   "Listen or not, now and in viewers that start later."
   (save-voice-settings :listen (if on :on :off))
   (cond (on (start-voice app)
-            (say app "Listening for \"view command\" and \"Claude\""))
+            (say app "Listening for commands and for \"Claude\""))
         (t (stop-voice app))))
 
 (defun end-voice (app)
@@ -675,7 +742,7 @@ if that may still change."
 (setf *command-group* "The view and everything else")
 
 (defcommand toggle-voice ("C-c v") (app)
-  "Listen for \"view command\" and \"Claude\", or turn the microphone off"
+  "Listen for commands and for \"Claude\", or turn the microphone off"
   (cond ((app-voice app) (turn-voice app nil))
         ((voice-ready-p) (turn-voice app t))
         (t (show-voice-setup app))))

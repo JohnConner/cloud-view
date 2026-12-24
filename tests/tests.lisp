@@ -2724,12 +2724,17 @@ to another shell."
     (means "Get me a memory and CPU profile on file main." "profile" "file main")
     (means "Get me a CPU profile" "profile")
     (means "Run test packages" "test")
-    (means "Run the tests" "test"))
+    (means "Run the tests" "test")
+    (means "Test suite" "test"))
   (dolist (text '("" "So what do you want for lunch?" "[BLANK_AUDIO]" "(wind blowing)" "Thank you."
                   "pan right a lot" "run it as me, this once" "yes" "quit"
                   ;; The name is missing.
                   "zoom in on" "zoom in on the" "zoom to" "focus" "focus in" "profile on" "go in to"
                   "zoom out records" "zoom by 20 percent" "zoom in 20 percent"
+                  ;; This is what one says to try a microphone.
+                  "test" "tests" "the test"
+                  ;; Only all that is said counts.
+                  "I would zoom in on helper" "let's go back"
                   ;; This could be a project or a file.
                   "open records"))
     (is (null (ast-graph::understand text)) "~A" text))
@@ -2767,9 +2772,13 @@ to another shell."
       (hears "Zoom in on broken syntax.")
       (is (string= "broken-syntax" (selection)))
       (hears "What shall we have for lunch?")
-      (is (equal "Not a command: What shall we have for lunch?"
+      ;; This was hardly meant as a command.
+      (is (equal "Heard: What shall we have for lunch?"
                  (second (ast-graph::describe-voice voice))))
-      (signals error (hears "Zoom in on something quite different."))
+      (hears "Zoom out of the helper.")
+      (is (equal "Not a command: Zoom out of the helper."
+                 (second (ast-graph::describe-voice voice))))
+      (hears "Zoom in on something quite different.")
       (is (search "There is nothing called something quite different"
                   (second (ast-graph::describe-voice voice))))
       (hears "Zoom broken syntax.")
@@ -2917,6 +2926,7 @@ to another shell."
 
 (test switching-by-voice
   (let ((app (app-at (outer))) (voice (ast-graph::make-voice)) (asked '()) (controls '()))
+    (is (eq :commands (ast-graph::voice-mode voice)))
     (with-replaced (ast-graph::ask-claude (lambda (app claude request then)
                                             (declare (ignore app claude then))
                                             (push request asked)))
@@ -2929,12 +2939,18 @@ to another shell."
                                                     (push :off controls)))
             (flet ((hears (text) (ast-graph::hear-text app voice text))
                    (selection () (and (selected app) (node-label (selected app)))))
-              ;; Nothing counts before one of the two words.
+              ;; A phrase counts at once, and other talk does nothing.
               (hears "Zoom in on helper.")
-              (is (null (selection)))
-              (hears "View command. Zoom in on helper.")
               (is (string= "helper" (selection)))
-              (hears "Zoom in on run.")
+              (dolist (text '("We should zoom in on run." "Go to bed." "Where is my count?" "Stop."
+                              "Test, test." "Test." "I asked Claude about it."))
+                (hears text)
+                (is (null (app-minibuffer app)) "~A" text)
+                (is (string= "helper" (selection)) "~A" text))
+              ;; Claude can ask for the message, so it doesn't have what was said to others.
+              (is (not (search "bed" (app-message app))))
+              ;; What goes before it changes nothing.
+              (hears "View command. Zoom in on run.")
               (is (string= "run" (selection)))
               (is (null asked))
               (hears "Claude, what does this function do?")
@@ -2959,10 +2975,79 @@ to another shell."
               (is (eq :claude (ast-graph::voice-mode voice)))
               (decf (ast-graph::voice-last-word voice) 60)
               (ast-graph::leave-claude-in-time app voice)
-              (is (eq :waiting (ast-graph::voice-mode voice)))
+              (is (eq :commands (ast-graph::voice-mode voice)))
               (is (equal '(:off :on :off :on) controls))
+              (hears "Zoom in on run.")
+              (is (string= "run" (selection)))
               (hears "This is private.")
               (is (= 3 (length asked))))))))))
+
+(test running-code-is-not-for-the-voice
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice)))
+    (dolist (request '("Run the tests." "Profile." "Coverage."))
+      (ast-graph::take-text app voice request)
+      (let ((mini (app-minibuffer app)))
+        (is-true mini "~A" request)
+        (dolist (text '("Yes." "One." "Two." "Run it as me, this once." "Trust it." "Cancel." "Over."
+                        "View command. One." "View command, yes." "Zoom in on helper." "Stop."))
+          (is (not (ast-graph::complete-p app voice text)) "~A" text)
+          (ast-graph::take-text app voice text)
+          (is (eq mini (app-minibuffer app)) "~A" text))
+        (is (null (ast-graph::app-job app)))
+        (is (null (ast-graph::app-checking app)))
+        (press app "C-g")))))
+
+(test a-lone-stop
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice)) (stopped 0))
+    (with-replaced (ast-graph::stop-job (lambda (app) (declare (ignore app)) (incf stopped)))
+      (ast-graph::take-text app voice "Stop.")
+      (is (null (ast-graph::voice-trouble voice)))
+      (ignore-errors (ast-graph::take-text app voice "Stop the profile."))
+      (is (search "Nothing is being profiled" (ast-graph::voice-trouble voice)))
+      (setf (ast-graph::app-job app) t)
+      (ast-graph::take-text app voice "Stop.")
+      (is (= 1 stopped))
+      ;; Reading the source again ends a run, so that takes more than a word.
+      (let ((read 0))
+        (with-replaced (ast-graph::refresh (lambda (app) (declare (ignore app)) (incf read)))
+          (ast-graph::take-text app voice "Refresh.")
+          (is (= 0 read))
+          (is (search "refresh the project" (ast-graph::voice-trouble voice)))
+          (ast-graph::take-text app voice "Refresh the project.")
+          (is (= 1 read))
+          (setf (ast-graph::app-job app) nil)
+          (ast-graph::take-text app voice "Refresh.")
+          (is (= 2 read)))))))
+
+(test commands-that-cannot-go-on
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice)))
+    (flet ((complete (text) (ast-graph::complete-p app voice text)))
+      (dolist (text '("Zoom in on helper." "Zoom in main dot lisp." "View command, zoom in on helper."
+                      "Edit file main.list" "Pan left twenty percent." "Rotate clockwise 30 degrees."
+                      "Rotate 30 degrees clockwise" "Show the code." "Run the tests." "More detail."
+                      "Go out." "Read it again."))
+        (is-true (complete text) "~A" text))
+      (dolist (text '("Zoom in." "Zoom." "Zoom out." "Pan left." "Pan left twenty." "Rotate clockwise."
+                      "Rotate clockwise thirty." "Profile." "Get me a CPU profile" "Edit." "Edit this."
+                      "Go back." "Zoom in on this." "Zoom in on file." "Show files." "Out." "Stop."
+                      ;; Not quite the name, more than one thing, nothing, and no command
+                      "Zoom in on halper." "Zoom in on help." "Zoom in on outer."
+                      "Zoom in on nothing." "Claude, show the code." "What is this?" "View command."))
+        (is (not (complete text)) "~A" text))
+      (setf (ast-graph::voice-mode voice) :claude)
+      (is (not (complete "Show the code.")))
+      (is-true (complete "View command. Show the code."))))
+  ;; A name that begins a longer one
+  (call-with-project-copy
+   (lambda (directory)
+     (let ((file (uiop:subpathname directory "small.lisp")) (voice (ast-graph::make-voice)))
+       (with-open-file (out file :direction :output :if-exists :supersede)
+         (format out "~{(defun ~A ())~%~}" '("path" "path-reset" "small-one")))
+       (let ((app (app-at (load-project (uiop:native-namestring file)))))
+         (is (not (ast-graph::complete-p app voice "Zoom in on path.")))
+         (is-true (ast-graph::complete-p app voice "Zoom in on path reset."))
+         (is (not (ast-graph::complete-p app voice "Zoom in on file small.")))
+         (is-true (ast-graph::complete-p app voice "Zoom in on small.lisp.")))))))
 
 (test claude-gets-only-the-viewer
   (let ((command (ast-graph::claude-command "claude" "id" t)))
@@ -3389,7 +3474,7 @@ place of the library. It sees SOUND, the bytes, and WORDS, how many it should kn
     (closed "Zoom in on handover." "Zoom in on handover." nil)
     (closed "Hand over the list." "Hand over the list." nil)))
 
-(defun hear-aloud (app voice sounds &key (texts '()))
+(defun hear-aloud (app voice sounds &key (texts '()) (frames 20))
   "Have the listener hear SOUNDS, lists of seconds and loudness, in real time with a stand-in
 that writes down TEXTS one after the other. Returns when each was taken, in frames."
   (let ((ear (ast-graph::make-ear)) (taken '()) (count 0) (begun 0))
@@ -3407,11 +3492,11 @@ that writes down TEXTS one after the other. Returns when each was taken, in fram
                 do (dolist (frame (sound seconds level))
                      (incf count)
                      (let ((trial (ast-graph::voice-trial voice)))
-                       ;; It takes 20 frames, 0.6 s.
+                       ;; It takes 20 frames, 0.6 s, or as many as FRAMES.
                        (when trial
                          (setf (ast-graph::scribe-seconds trial)
                                (1+ (or (ast-graph::scribe-seconds trial) 0)))
-                         (when (= 20 (ast-graph::scribe-seconds trial))
+                         (when (= frames (ast-graph::scribe-seconds trial))
                            (setf (ast-graph::scribe-text trial) (pop texts)
                                  (ast-graph::scribe-done trial) t))))
                      (let ((trial (ast-graph::voice-trial voice)))
@@ -3434,7 +3519,9 @@ that writes down TEXTS one after the other. Returns when each was taken, in fram
           (hear :commands '("Pan left.") '(1 60) '(1 5000) '(4 60))
         (is (string= "Pan left." text))
         (is (= 1 begun))
-        (is (<= 86 when 92)))
+        ;; The stand-in is slower than the pause, and until its text is there, this could be the
+        ;; beginning of something for Claude.
+        (is (<= 90 when 98)))
       ;; What goes on after a short pause is written down once more, as a whole.
       (destructuring-bind (((text when)) begun)
           (hear :commands '("Zoom in on helper.") '(1 60) '(0.6 5000) '(0.4 60) '(0.6 5000) '(4 60))
@@ -3451,12 +3538,39 @@ that writes down TEXTS one after the other. Returns when each was taken, in fram
         (declare (ignore begun))
         (is (string= "What is this, over." text))
         (is (<= 90 when 98)))
-      ;; Before either word it depends on what it turns out to be.
-      (is (<= 90 (second (first (first (hear :waiting '("View command.") '(1 60) '(1 5000) '(4 60)))))
-              98))
-      (is (<= 147 (second (first (first (hear :waiting '("Claude, what") '(1 60) '(1 5000)
+      ;; Someone who begins with Claude has as long, and "view command" ends that sooner.
+      (is (<= 147 (second (first (first (hear :commands '("Claude, what") '(1 60) '(1 5000)
                                               '(4 60)))))
-              153)))))
+              153))
+      (is (<= 86 (second (first (first (hear :claude '("View command.") '(1 60) '(1 5000) '(4 60)))))
+              98))
+      ;; "Claude" and a second of thinking are one request with what follows.
+      (destructuring-bind (((text when)) begun)
+          (hear :commands '("Claude," "Claude, what is this?") '(1 60) '(0.6 5000) '(1.2 60)
+                '(0.6 5000) '(4 60))
+        (declare (ignore when))
+        (is (= 2 begun))
+        (is (string= "Claude, what is this?" text))))))
+
+(test complete-commands-need-no-pause
+  ;; The stand-in takes 5 frames here, about as long as Parakeet.
+  (let ((app (app-at (outer))))
+    (flet ((hear (texts &rest sounds)
+             (hear-aloud app (ast-graph::make-voice) sounds :texts texts :frames 5)))
+      ;; The sound ends at frame 67.
+      (destructuring-bind ((text when)) (hear '("Zoom in on helper.") '(1 60) '(1 5000) '(4 60))
+        (is (string= "Zoom in on helper." text))
+        (is (<= 78 when 84)))
+      (dolist (text '("Zoom in." "Zoom in on help." "Pan left."))
+        (is (<= 86 (second (first (hear (list text) '(1 60) '(1 5000) '(4 60)))) 92) "~A" text))
+      ;; What follows is something new, and the command is done once.
+      (is (equal '("Zoom in on helper." "or what do you think")
+                 (mapcar #'first (hear '("Zoom in on helper." "or what do you think")
+                                       '(1 60) '(1 5000) '(0.6 60) '(1 5000) '(4 60)))))
+      ;; If speech goes on before it is written down, the command isn't done by itself.
+      (is (equal '("Zoom in on helper functions")
+                 (mapcar #'first (hear '("Zoom in on helper functions")
+                                       '(1 60) '(1 5000) '(0.33 60) '(1 5000) '(4 60))))))))
 
 (test running-only-the-tests
   (call-with-project-copy

@@ -263,22 +263,22 @@ made with `save-lisp-and-die`. The manual says
 
 ### Speaking to it
 
-The viewer listens from the start, once the speech program is there. Two words choose who you speak
-to, and you can switch between them as often as you like:
+The viewer listens from the start, once the speech program is there:
 
-- **"View command"**, and then set phrases: "pan left", "rotate clockwise thirty degrees", "zoom in on
+- **Commands** are set phrases, and need no word before them: "pan left", "rotate clockwise thirty degrees", "zoom in on
   path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests".
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
   numbered list comes up, and you say the number. If something isn't a command, a red notice says so.
-- **"Claude"**, and then anything: "Claude, what does this function do, and who calls it?" Claude Code
-  looks at the viewer, drives it, and answers in a box.
+- **"Claude"** comes before anything else: "Claude, what does this function do, and who calls it?" Claude Code
+  looks at the viewer, drives it, and answers in a box. "View command", or half a minute
+  without a word, ends that.
 
-A short pause ends what you say, and **"over"** as the last word ends it at once.
+A short pause ends what you say.
 
 Parakeet, or Whisper if that isn't there, writes down what you say, on your own computer. Parakeet is
 faster, and knows all names in the project. What you say to Claude is sent to Claude as
-text, and so is what it looks at in the viewer. Before either word, nothing that is said does
-anything. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
+text, and so is what it looks at in the viewer. What you say without that word stays on your
+computer, and does nothing unless all of it is a command. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
 chooses the microphone and sets the input volume, with a meter that shows whether you are heard. The
 [manual](docs/manual.md#speaking-to-it) lists all phrases.
 
@@ -387,7 +387,7 @@ page keys the same as `C-v` and `M-v`.
 |---|---|
 | `C-c e` | evaluate the `.asd` file in a separate Lisp, and correct the view |
 | `i` | save the view as a PNG image |
-| `C-c v` | listen for "view command" and "Claude", or turn the microphone off |
+| `C-c v` | listen for commands and for "Claude", or turn the microphone off |
 | `C-c i` | choose the microphone and set the input volume |
 | `C-c d` | let other programs of yours, like Claude Code, see and drive the viewer, or stop that |
 | `M-x` | run a command by name |
