@@ -721,6 +721,7 @@ driven. `cloud-view --tell help` lists all commands.
 |---|---|
 | `open PROJECT`, `back`, `forward`, `refresh` | the project |
 | `select NAME`, `zoom-on NAME` | find something, or also bring it to the middle, large |
+| `focus [NAME]` | select something and bring it to the middle. The zoom and the rotation stay as they are |
 | `pan left`, `right`, `up` or `down`, `[PERCENT]` | look further to that side, by a quarter of the window or as much as you say |
 | `rotate clockwise` or `counterclockwise`, `[DEGREES]` | turn the picture. `C-l` or `fit` makes it upright again |
 | `turn left`, `right`, `up` or `down`, `[DEGREES]` | turn the cloud in space, like dragging |
@@ -779,7 +780,8 @@ has nothing with the name that you said, the notice turns red and says so.
 | "zoom" | one step of the mouse wheel, around the mouse |
 | "zoom in", "zoom in a little more", "zoom out", "zoom out further", "fit" | the size. "Fit" also makes the picture upright again |
 | "zoom in three times", "zoom out twice", "zoom 5 times" | the same as saying it so often, in one movement. It takes whole numbers from 1, and stops where the zoom ends |
-| "zoom in on path reset", "zoom records dot lisp", "focus on this" | bring something, or the selection, to the middle, large. If you have zoomed in already, the size stays as it is |
+| "zoom in on path reset", "zoom records dot lisp", "zoom in on this" | bring something, or the selection, to the middle, large. If you have zoomed in already, the size stays as it is |
+| "focus path reset", "focus on records dot lisp", "center on helper", "focus" | select something, or take the selection, and bring it to the middle. The zoom and the rotation stay as they are. "Center" alone is the same as "fit" |
 | "select ...", "find ..." | select something |
 | "edit file main", "edit path reset", "edit this", "open main dot lisp" | open it in Emacs |
 | "go into ...", "go out", "top level" | go into a file or definition, and back out |

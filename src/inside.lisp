@@ -613,17 +613,19 @@ what the project behind the cube CENTER uses here."
 
 (defun camera-state (app)
   (list (app-rot-x app) (app-rot-y app) (app-distance app) (app-auto-fit app)
-        (app-center app) (app-pan app) (app-focus app) (app-magnification app)
-        (app-roll app)))
+        (app-center app) (app-pan app) (app-focus app) (app-focus-size app)
+        (app-magnification app) (app-roll app)))
 
 (defun restore-camera (app visit state)
   (reset-view app)
-  (destructuring-bind (rot-x rot-y distance auto-fit center pan focus magnification roll)
+  (destructuring-bind (rot-x rot-y distance auto-fit center pan focus focus-size magnification
+                       roll)
       state
     (setf (app-rot-x app) rot-x (app-rot-y app) rot-y (app-distance app) distance
           (app-magnification app) magnification (app-roll app) roll
           (app-auto-fit app) auto-fit (app-center app) center (app-pan app) pan
-          (app-focus app) (and focus (current-node visit focus)))))
+          (app-focus app) (and focus (current-node visit focus))
+          (app-focus-size app) focus-size)))
 
 (defun current-level (app visit)
   "What is on screen, to come back to it."

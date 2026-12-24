@@ -209,7 +209,7 @@ one."
     (setf (app-help-p app) nil)
     (funcall (remote-command-function command) app argument)))
 
-(defparameter *commands-with-names* '("zoom-on" "edit" "profile" "select" "enter")
+(defparameter *commands-with-names* '("zoom-on" "focus" "edit" "profile" "select" "enter")
   "Commands whose argument is something in the project.")
 
 ;;; Who is spoken to, and where it ends

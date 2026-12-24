@@ -112,11 +112,11 @@ has no number, because then it may be a name: compile times."
        (list (phrase "zoom(?: back)? out(?:" more ")?|smaller|zoom back") "zoom-out" "")
        (list (phrase "zoom(?:" more ")?") "zoom" "")
        (list (phrase "zoom(?: back)? in(?:" more ")?|larger|bigger|closer") "zoom-in" "")
-       (list (phrase "(?:zoom|focus)(?: in)?(?: " to-name ")? (?:this|it|that|the selection)")
+       (list (phrase "zoom(?: in)?(?: " to-name ")? (?:this|it|that|the selection)")
              "zoom-on" "")
-       (list (phrase "(?:zoom|focus)(?: in)? " to-name " " name) "zoom-on" :name)
+       (list (phrase "zoom(?: in)? " to-name " " name) "zoom-on" :name)
        ;; Neither what went wrong with zooming out nor a number is a name.
-       (list (phrase "(?:zoom|focus)(?> in(?= )|) (?!(?:out|back|by|\\d+)(?: |$))" bare-name)
+       (list (phrase "zoom(?> in(?= )|) (?!(?:out|back|by|\\d+)(?: |$))" bare-name)
              "zoom-on" :name)
        (list (phrase "(?:edit|open)(?: this| it| that|(?: this)? in emacs)") "edit" "")
        (list (phrase "edit " name) "edit" :name)
@@ -152,6 +152,11 @@ has no number, because then it may be a name: compile times."
        (list (phrase "(?:refresh|reload)(?: " *article* "project)?|read it again") "refresh" "")
        (list (phrase "(?:fit|center|recenter|reset)(?: " *article* "(?:view|window|picture|it|to window))?")
              "fit" "")
+       ;; After fitting, because to center the view is that.
+       (list (phrase "(?:focus|center)(?: in)?(?: " to-name ")? (?:this|it|that|the selection)|focus")
+             "focus" "")
+       (list (phrase "(?:focus|center)(?: in)? " to-name " " name) "focus" :name)
+       (list (phrase "(?:focus|center)(?> in(?= )|) " bare-name) "focus" :name)
        (list (phrase "(less|more) detail") "level" :name)
        (list (phrase "(?:show )?" *article* "(package|file|definition|form)s? level") "level" :plural)
        (list (phrase "(?:show )?(files|definitions|forms)") "level" :name)
@@ -168,7 +173,8 @@ has no number, because then it may be a name: compile times."
     "zoom in a little more" "zoom in some more" "zoom in even closer" "zoom in just a bit"
     "zoom out much further" "zoom way out farther" "zoom in again"
     "zoom in once" "zoom in twice" "zoom in three times" "zoom out four times" "zoom in one more time"
-    "focus on this" "the selection" "edit" "edit file" "edit that in Emacs" "open up" "open project"
+    "focus" "focus on" "focus in on" "focus on this" "center on" "the selection"
+    "edit" "edit file" "edit that in Emacs" "open up" "open project"
     "open system" "open library" "get me a" "give me" "show me" "make" "memory and CPU profile"
     "profile" "profiling" "run the tests" "start the test suite" "test packages" "test coverage"
     "stop" "end the run" "switch to CPU time" "memory use" "show unused code" "hide unused code"
@@ -211,8 +217,8 @@ has no number, because then it may be a name: compile times."
   (let ((words (uiop:split-string (plain-words text))))
     (and (<= (length words) 8)
          (member (first words)
-                 '("pan" "move" "scroll" "rotate" "turn" "spin" "zoom" "focus" "edit" "open" "profile"
-                   "select" "find" "enter" "go" "look" "show" "hide" "run" "switch")
+                 '("pan" "move" "scroll" "rotate" "turn" "spin" "zoom" "focus" "center" "edit" "open"
+                   "profile" "select" "find" "enter" "go" "look" "show" "hide" "run" "switch")
                  :test #'string=)
          t)))
 

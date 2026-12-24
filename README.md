@@ -266,7 +266,7 @@ made with `save-lisp-and-die`. The manual says
 The viewer listens from the start, once the speech program is there:
 
 - **Commands** are set phrases, and need no word before them: "pan left", "rotate clockwise thirty degrees",
-  "zoom in three times", "zoom in on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests".
+  "zoom in three times", "zoom in on path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests".
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
   numbered list comes up, and you say the number. If something isn't a command, a red notice says so.
 - **"Claude"** comes before anything else: "Claude, what does this function do, and who calls it?" Claude Code

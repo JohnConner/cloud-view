@@ -234,6 +234,131 @@
           (is (= 0.25 (ast-graph::precise-amount 0 0.25)))
           (is (= 1 (ast-graph::precise-amount 1 0.0)) "An old SDL"))))))
 
+(defun frames (app count)
+  (dotimes (i count) (ast-graph::refresh-shown app) (ast-graph::follow-camera app)))
+
+(defun in-the-middle-p (app node)
+  (and (find node (graph-nodes (ast-graph::current-graph app)))
+       (every (lambda (goal place) (< (abs (- goal place)) 1)) '(600 400) (on-screen app node))))
+
+(defun size-of-things (app)
+  "How large something is drawn that is as far away as what the camera looks at."
+  (/ (ast-graph::app-magnification app) (ast-graph::app-distance app)))
+
+(defun ask-focus (app &optional (name ""))
+  (ast-graph::carry-out-spoken app "focus" name))
+
+(defun same-size-p (a b) (< (abs (- 1 (/ a b))) 0.01))
+
+(test focus-brings-something-to-the-middle
+  (loop for (how change)
+          in (list (list "as it was" (constantly nil))
+                   (list "wheel" (lambda (app)
+                                   (setf (ast-graph::app-mouse-x app) 100 (ast-graph::app-mouse-y app) 700)
+                                   (dotimes (i 9) (ast-graph::handle-wheel app 1))))
+                   (list "smaller" (lambda (app) (ast-graph::handle-wheel app -6)))
+                   (list "panned" (lambda (app) (ast-graph::carry-out-spoken app "pan" "left 180")))
+                   (list "tilted" (lambda (app) (ast-graph::turn-camera app 130.0 -50.0)))
+                   (list "rolled" (lambda (app) (ast-graph::carry-out-spoken app "rotate" "clockwise 70")))
+                   (list "all" (lambda (app)
+                                 (ast-graph::handle-wheel app 12)
+                                 (frames app 5)
+                                 (ast-graph::carry-out-spoken app "pan" "up 90")
+                                 (ast-graph::turn-camera app 40.0 25.0 200.0))))
+        do (multiple-value-bind (app run) (aimed-app)
+             (setf (ast-graph::app-pan app) (list 0.0 0.0))
+             (frames app 300)
+             (funcall change app)
+             (frames app 100)
+             (let ((size (size-of-things app)) (helper (node (ast-graph::current-graph app) "helper"))
+                   (turned (list (ast-graph::app-rot-x app) (ast-graph::app-rot-y app)
+                                 (ast-graph::app-roll app))))
+               (dolist (node (list run helper))
+                 (ask-focus app node)
+                 (is (eq node (selected app)))
+                 (is (loop repeat 300 do (frames app 1) always (same-size-p size (size-of-things app)))
+                     "~A: the size stays on the way" how)
+                 (is (in-the-middle-p app node) "~A" how)
+                 (is (equal turned (list (ast-graph::app-rot-x app) (ast-graph::app-rot-y app)
+                                         (ast-graph::app-roll app))) "~A" how))))))
+
+(test focus-takes-the-selection
+  (let* ((app (app-at (outer))) (run (node (ast-graph::current-graph app) "run"))
+         (voice (ast-graph::make-voice :mode :commands)))
+    (signals error (ask-focus app))
+    (ignore-errors (ast-graph::take-text app voice "Focus."))
+    (is (search "Nothing is selected" (ast-graph::voice-trouble voice)))
+    (ast-graph::select app run)
+    (ast-graph::take-text app voice "Focus on this.")
+    (is (null (ast-graph::voice-trouble voice)))
+    (frames app 300)
+    (is (in-the-middle-p app run))
+    ;; A piece of a definition is not its definition.
+    (ast-graph::expand-node (ast-graph::current-graph app) run)
+    (let ((form (find run (graph-nodes (ast-graph::current-graph app)) :key #'ast-graph::node-owner)))
+      (ast-graph::select app form)
+      (ask-focus app)
+      (frames app 300)
+      (is (eq form (selected app)))
+      (is (in-the-middle-p app form)))
+    ;; Not quite the name, so it asks.
+    (ast-graph::take-text app voice "Focus halper.")
+    (is (app-minibuffer app))
+    (ast-graph::take-text app voice "One.")
+    (is (string= "helper" (node-label (selected app))))
+    ;; What was large stays so, also while it is still on its way.
+    (ast-graph::carry-out-spoken app "zoom-on" run)
+    (frames app 3)
+    (ask-focus app "helper")
+    (frames app 300)
+    (is (= 5.0 (ast-graph::app-focus-size app)))
+    (is (< 4.9 (ast-graph::app-magnification app)))
+    (is (in-the-middle-p app (selected app)))))
+
+(test focus-finds-what-is-not-on-screen
+  (dolist (level '(1 2 4))
+    (dolist (zoomed '(nil t))
+      (let ((app (app-at (outer))))
+        (ast-graph::show-level app level)
+        (frames app 200)
+        (when zoomed (ast-graph::handle-wheel app 9) (frames app 50))
+        (ask-focus app "helper")
+        (frames app 400)
+        (is (in-the-middle-p app (selected app)) "Level ~D ~A" level zoomed)
+        (is (string= "helper" (node-label (selected app)))))))
+  (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+    (frames app 200)
+    (let ((graph (ast-graph::visit-graph visit)))
+      ;; It took no time, so it is hidden.
+      (is (not (find (node graph "broken-syntax") (graph-nodes (ast-graph::current-graph app)))))
+      (ask-focus app "broken syntax")
+      (frames app 400)
+      (is (in-the-middle-p app (node graph "broken-syntax")))
+      ;; In the drawing of a file, what is there stays there.
+      (ast-graph::carry-out-spoken app "enter" "file main")
+      (let ((inside (ast-graph::current-inside visit)))
+        (is-true inside)
+        (frames app 300)
+        (let ((size (size-of-things app)))
+          (ask-focus app "helper")
+          (is (loop repeat 300 do (frames app 1) always (same-size-p size (size-of-things app)))))
+        (is (eq inside (ast-graph::current-inside visit)))
+        (is (in-the-middle-p app (node graph "helper"))))
+      ;; Out again, it looks at what it looked at before, as large as before.
+      (let ((size (ast-graph::app-focus-size app)))
+        (ask-focus app "run")
+        (ast-graph::go-in app (selected app))
+        (ast-graph::carry-out-spoken app "out" "")
+        (is (= size (ast-graph::app-focus-size app)))))
+    ;; What isn't in the drawing is in the whole project.
+    (let ((other (find-if (lambda (node) (not (find node (graph-nodes (ast-graph::current-graph app)))))
+                          (graph-nodes (ast-graph::visit-graph visit)))))
+      (is-true (ast-graph::current-inside visit))
+      (ask-focus app other)
+      (frames app 400)
+      (is (null (ast-graph::current-inside visit)))
+      (is (in-the-middle-p app other)))))
+
 (test minibuffer-editing
   (let ((app (make-app)))
     (press app "C-x" "C-f" "a" "b" "/" "c" "d" "C-b" "DEL")
@@ -2597,6 +2722,10 @@ to another shell."
          (ok "level" "definitions")
          (ok "zoom-on" "broken syntax")
          (is (string= "broken-syntax" (node-label (ast-graph::app-focus app))))
+         (ok "focus" "function run")
+         (is (string= "run" (node-label (ast-graph::app-focus app))))
+         (ok "focus")
+         (refused "focus" "nowhere-to-be-found")
          (ok "pan" "right")
          (is (null (ast-graph::app-focus app)))
          (is (= (* -0.25 (ast-graph::app-width app)) (first (ast-graph::app-pan app))))
@@ -2701,7 +2830,18 @@ to another shell."
     (means "zoom in records dot lisp" "zoom-on" "records dot lisp")
     (means "Zoom in records.lisp." "zoom-on" "records.lisp")
     (means "Zoom records.list" "zoom-on" "records.list")
-    (means "Focus records" "zoom-on" "records")
+    (loop for (text name) in '(("Focus records dot lisp" "records dot lisp") ("Focus records" "records")
+                               ("Focus on path reset." "path reset") ("Focus in on run" "run")
+                               ("Focus in run" "run") ("Focus the function run" "function run")
+                               ("Center helper" "helper") ("Center on the file main" "file main")
+                               ("Focus index" "index") ("Focus on in place" "in place")
+                               ("Center on window" "window") ("Focus on view" "view"))
+          do (means text "focus" name))
+    (dolist (text '("Focus." "focus on this" "focus it" "focus the selection" "focus on that"
+                    "center this" "center on it" "focus in on this"))
+      (means text "focus"))
+    (dolist (text '("center" "center the view" "center it" "recenter" "center window"))
+      (means text "fit"))
     (means "Zoom in the function run" "zoom-on" "function run")
     (means "Zoom outer" "zoom-on" "outer")
     (means "Zoom index" "zoom-on" "index")
@@ -2709,7 +2849,7 @@ to another shell."
     (means "Zoom on in place" "zoom-on" "in place")
     (means "Zoom on more" "zoom-on" "more")
     (means "Zoom in more rows" "zoom-on" "more rows")
-    (dolist (text '("zoom in on this" "zoom on it" "focus on that" "zoom this" "focus it"))
+    (dolist (text '("zoom in on this" "zoom on it" "zoom this"))
       (means text "zoom-on"))
     (dolist (text '("zoom in more" "zoom in a bit" "zoom in closer" "zoom in a little more"
                     "zoom in some more" "zoom in again" "zoom back in" "closer"))
@@ -2763,7 +2903,7 @@ to another shell."
   (dolist (text '("" "So what do you want for lunch?" "[BLANK_AUDIO]" "(wind blowing)" "Thank you."
                   "pan right a lot" "run it as me, this once" "yes" "quit"
                   ;; The name is missing.
-                  "zoom in on" "zoom in on the" "zoom to" "focus" "focus in" "profile on" "go in to"
+                  "zoom in on" "zoom in on the" "zoom to" "focus on" "focus in" "focus in on the" "center on" "profile on" "go in to"
                   "zoom out records" "zoom by 20 percent" "zoom in 20 percent"
                   ;; This is what one says to try a microphone.
                   "test" "tests" "the test"
@@ -3060,14 +3200,15 @@ to another shell."
                       "Edit file main.list" "Pan left twenty percent." "Rotate clockwise 30 degrees."
                       "Rotate 30 degrees clockwise" "Show the code." "Run the tests." "More detail."
                       "Go out." "Read it again." "Zoom in three times." "Zoom out twice."
-                      "Zoom 3 times." "Zoom in once." "Zoom in to times."))
+                      "Zoom 3 times." "Zoom in once." "Zoom in to times."
+                      "Focus helper." "Focus on main dot lisp." "Center helper."))
         (is-true (complete text) "~A" text))
       (dolist (text '("Zoom in." "Zoom." "Zoom out." "Pan left." "Pan left twenty." "Rotate clockwise."
                       "Rotate clockwise thirty." "Profile." "Get me a CPU profile" "Edit." "Edit this."
                       "Go back." "Zoom in on this." "Zoom in on file." "Show files." "Out." "Stop."
                       ;; Not quite the name, more than one thing, nothing, and no command
                       "Zoom in on halper." "Zoom in on help." "Zoom in on outer."
-                      "Zoom in on nothing." "Claude, show the code." "What is this?" "View command."))
+                      "Zoom in on nothing." "Focus." "Center." "Focus on help." "Claude, show the code." "What is this?" "View command."))
         (is (not (complete text)) "~A" text))
       (setf (ast-graph::voice-mode voice) :claude)
       (is (not (complete "Show the code.")))

@@ -114,6 +114,19 @@ window could stay put."
         (decf (app-zoom-left app) step)
         (magnify app (exp step) (first (app-zoom-place app)) (second (app-zoom-place app)))))))
 
+(defun fitting-view (app graph middle radius)
+  "What the camera looks at, and from how far away, to have all of GRAPH in the window. MIDDLE and
+RADIUS are its CLOUD-BOUNDS."
+  (let ((visit (current-visit app)))
+    (cond ((visit-busy visit) (turned-bounds app graph))
+          ;; A flat view has no corner to turn into view, and may be wide and low.
+          ((flat-view visit) (flat-bounds app graph))
+          (t (values middle (focus-distance radius))))))
+
+(defun focus-distance (radius)
+  "How far away the camera is from a focused node, in a cloud with that RADIUS."
+  (* 1.9 (max 3.0 radius)))
+
 (defun follow-camera (app)
   "Ease the camera towards the focused node, or fit the cloud. Once the user has zoomed,
 the camera stays, and only the picture changes."
@@ -122,13 +135,10 @@ the camera stays, and only the picture changes."
       (advance-zoom app)
       (multiple-value-bind (middle radius) (cloud-bounds graph)
         (setf (app-radius app) (max 3.0 radius))
-        (let ((fit (* 1.9 (app-radius app))))
+        (let ((fit (focus-distance radius)))
           (cond ((app-auto-fit app)
-                 ;; A flat view has no corner to turn into view, and may be wide and low.
-                 (when (and (flat-view (current-visit app)) (not focus))
-                   (setf (values middle fit) (flat-bounds app graph)))
-                 (when (and (visit-busy (current-visit app)) (not focus))
-                   (setf (values middle fit) (turned-bounds app graph)))
+                 (unless focus
+                   (setf (values middle fit) (fitting-view app graph middle radius)))
                  (incf (app-distance app) (* 0.08 (- fit (app-distance app))))
                  (incf (app-magnification app)
                        (* 0.08 (- (if focus (app-focus-size app) 1.0) (app-magnification app)))))

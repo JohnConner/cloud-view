@@ -221,6 +221,10 @@ window should fit."
   (let ((visit (current-visit app)))
     (when visit
       (refresh-inside visit)
+      ;; New timings can leave out what the camera was looking at.
+      (when (and (app-focus app) (current-inside visit)
+                 (not (find (app-focus app) (graph-nodes (shown-graph visit)))))
+        (setf (app-focus app) nil))
       ;; What the mouse holds must stay under it.
       (when (and (null (app-drag app)) (refresh-busy visit))
         (reset-view app)))))

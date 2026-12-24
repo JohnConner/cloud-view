@@ -478,6 +478,35 @@ on the way there."
   (zoom-on app (chosen-node app name))
   nil)
 
+(defun focus-on (app node)
+  "Select NODE and bring it to the middle, turned and enlarged as the picture is now."
+  (let ((visit (visit-on-screen app)))
+    ;; From a view of a part that doesn't have it, back to the whole.
+    (when (and (visit-circle visit) (not (find node (graph-nodes (shown-graph visit)))))
+      (show-whole app))
+    (let ((size (and (app-focus app) (app-focus-size app))))
+      (select app node)
+      ;; It may be at another level of detail, or not have taken time. Later that would fit the window.
+      (refresh-busy visit)
+      (setf (app-focus app) node
+            (app-focus-size app)
+            (or size
+                ;; The camera goes to another distance than for fitting, and that must not show.
+                (let ((graph (shown-graph visit)))
+                  (multiple-value-bind (middle radius) (cloud-bounds graph)
+                    (/ (focus-distance radius)
+                       (nth-value 1 (fitting-view app graph middle radius))))))))))
+
+(define-remote "focus" (app name "[NAME]")
+    "Select NAME, or take the selection, and bring it to the middle. The zoom and the rotation stay"
+    (:changes t)
+  (visit-on-screen app)
+  (focus-on app (if (equal "" name)
+                    (or (selected app)
+                        (error "Nothing is selected. Select something or give a name"))
+                    (find-named app name)))
+  nil)
+
 (defparameter *pan-step* 25 "How far to pan, in percent of the window.")
 
 (define-remote "pan" (app words "left|right|up|down [PERCENT]")
