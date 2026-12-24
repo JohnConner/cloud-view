@@ -726,57 +726,21 @@ there is none. The second value is true if it is hidden."
                             (unless (app-minibuffer app)
                               (run-command app (gethash "h" *keymap*))))))))))))
 
-(defun draw-remote-notices (app)
-  "Say for as long as other programs can drive the viewer that they can, and what they did last,
-and that the microphone is on. A click stops it."
-  (let ((voice (app-voice app)) (height 0))
-    (when (app-control app)
-      (setf height (draw-corner-notice
-                    app '(0.80 0.64 1.0) "C-c d" 0
-                    "OTHER PROGRAMS CAN DRIVE THIS.  C-c d stops it"
-                    (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46))))
-    (when voice
-      (apply #'draw-corner-notice app
-             (cond ((voice-paused-p voice) '(0.66 0.68 0.74))
-                   ((voice-trouble voice) '(1.0 0.45 0.50))
-                   (t (ecase (voice-mode voice)
-                        (:commands '(0.45 0.93 0.72)) (:claude '(1.0 0.62 0.45)))))
-             "C-c v" height (describe-voice voice)))))
+(defun draw-remote-notice (app)
+  "Say for as long as other programs can drive the viewer that they can, and what they did last. A
+click stops it."
+  (when (app-control app)
+    (draw-corner-notice app '(0.80 0.64 1.0) "C-c d"
+                        "OTHER PROGRAMS CAN DRIVE THIS.  C-c d stops it"
+                        (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46))))
 
-(defun voice-paused-p (voice)
-  "True while the microphone is closed because another window has the keyboard, or not open yet."
-  (and (or (voice-away voice) (eq :paused (voice-state voice))) t))
-
-(defun describe-voice (voice)
-  "The lines of the notice about the microphone."
-  (let ((heard (voice-heard voice)) (trouble (voice-trouble voice)) (state (voice-state voice))
-        (working (claude-process (voice-claude voice))))
-    (list (format nil "~A  C-c v turns it off"
-                  (cond ((voice-paused-p voice) "PAUSED, NOT LISTENING.")
-                        ((eq :thinking state) "WRITING DOWN WHAT YOU SAID...")
-                        ((and working (eq :claude (voice-mode voice))) "CLAUDE IS AT WORK.")
-                        (working "LISTENING FOR COMMANDS. CLAUDE IS AT WORK.")
-                        (t (ecase (voice-mode voice)
-                             (:commands "LISTENING FOR COMMANDS.")
-                             (:claude "WHAT YOU SAY GOES TO CLAUDE.")))))
-          (cond ((voice-paused-p voice)
-                 (if working
-                     "Claude goes on, and its answer comes here"
-                     "It goes on when this window has the keyboard again"))
-                (trouble (format nil "~A: ~A" trouble heard))
-                (heard (format nil "Heard: ~A" heard))
-                (t (ecase (voice-mode voice)
-                     (:commands "Say: zoom in on, and a name, or: Claude.  C-c i: microphone")
-                     (:claude "Say what it should do, or: view command")))))))
-
-(defun draw-corner-notice (app color chord above &rest lines)
-  "Draw LINES at the lower right, so many pixels ABOVE the usual place. A click does what CHORD
-does. Returns how much room it took."
+(defun draw-corner-notice (app color chord &rest lines)
+  "Draw LINES at the lower right. A click does what CHORD does."
   (let* ((font (app-font app))
          (width (+ 28 (reduce #'max lines :key (lambda (line) (text-width font line)))))
          (height (+ 8 (* *line-height* (length lines))))
          (x (max 4 (- (app-width app) width 8)))
-         (y (- (app-height app) *echo-height* height above 8 (if (current-playback app) 88 0)
+         (y (- (app-height app) *echo-height* height 8 (if (current-playback app) 88 0)
                ;; Above the notice in the middle if that leaves no room beside it
                (if (< (app-width app) 1250) (+ height 8) 0))))
     (draw-box x y width height color (if (mouse-in-p app x y width height) 1.0 0.94))
@@ -786,8 +750,7 @@ does. Returns how much room it took."
     (add-region app x y width height
                 (lambda (app)
                   (unless (app-minibuffer app)
-                    (run-command app (gethash chord *keymap*)))))
-    (+ height 6)))
+                    (run-command app (gethash chord *keymap*)))))))
 
 (defun hide-marks (app visit)
   "Take the marks in VISIT away, and the flat view that they belong to."
@@ -1348,14 +1311,18 @@ their own: a list of rows, each a list of (COLOR LABEL)."
           ((and mini (minibuffer-matches mini)) (draw-matches app mini)))
     (draw-box 0 top (app-width app) *echo-height* '(0.08 0.09 0.13) 0.97)
     (add-region app 0 top (app-width app) *echo-height* #'identity)
-    (cond (mini
-           (let ((x (+ 8 (text-width font (minibuffer-prompt mini)))))
-             (draw-text font (minibuffer-prompt mini) 8 (+ top 4) '(0.45 0.75 1.0))
-             (draw-box (+ x 1 (text-width font (subseq (minibuffer-text mini) 0
-                                                       (minibuffer-point mini))))
-                       (+ top 4) 2 17 *text*)
-             (draw-text font (minibuffer-text mini) x (+ top 4) *text*)))
-          (t (draw-text font (app-message app) 8 (+ top 4) *text*)))))
+    (let* ((voice (app-voice app)) (start (if voice (draw-voice-state app voice top) 8))
+           (end (cond (mini
+                       (let ((x (+ start (text-width font (minibuffer-prompt mini)))))
+                         (draw-text font (minibuffer-prompt mini) start (+ top 4) '(0.45 0.75 1.0))
+                         (draw-box (+ x 1 (text-width font (subseq (minibuffer-text mini) 0
+                                                                   (minibuffer-point mini))))
+                                   (+ top 4) 2 17 *text*)
+                         (draw-text font (minibuffer-text mini) x (+ top 4) *text*)
+                         (+ x (text-width font (minibuffer-text mini)))))
+                      (t (draw-text font (app-message app) start (+ top 4) *text*)
+                         (+ start (text-width font (app-message app)))))))
+      (when voice (draw-ticker app voice start end top)))))
 
 (defun draw-help (app)
   (let* ((font (app-font app))
@@ -1547,7 +1514,7 @@ their own: a list of rows, each a list of (COLOR LABEL)."
   (when (app-tracing app) (draw-calls app (app-tracing app)))
   (when (app-popup app) (draw-popup app (app-popup app)))
   (unless *for-image*
-    (draw-remote-notices app)
+    (draw-remote-notice app)
     (when (app-loading app) (draw-loading app (app-loading app)))
     (when (app-help-p app) (draw-help app))
     (draw-echo-area app)))

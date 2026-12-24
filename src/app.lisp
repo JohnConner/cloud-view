@@ -52,6 +52,7 @@
   (control nil)          ; the LISTENER for programs that drive the viewer, while that is on
   (control-last nil)     ; the last thing that one of them did
   (voice nil)            ; the VOICE that listens for spoken commands, while that is on
+  (ticker (make-ticker)) ; the tips at the bottom, while VOICE is there
   (tracing nil)          ; the TRACING whose calls are shown
   (bookmarks :unknown)   ; list of BOOKMARKs once the file has been read
   (search-index (make-hash-table :test 'equal :synchronized t)) ; designator -> SEARCHED

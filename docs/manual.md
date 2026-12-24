@@ -78,8 +78,8 @@ their own, such as [packages](#packages), explain them at the top.
 - **Violet**, at the lower right: other programs can drive the viewer. It has the last thing that
   one did, and a click stops it. See
   [Letting another program drive](#letting-another-program-drive).
-- **Green, orange or red**, at the lower right: the microphone is on. Green takes commands, and with orange what you say goes to Claude. Gray means that it is closed while another window has the keyboard. Red says why the last
-  command did nothing. It has what was heard last, and a click turns it off. See [Speaking to it](#speaking-to-it).
+- **In the line at the bottom**: the state of the microphone at the left, and tips on what to say, which
+  move by at the right. See [The line at the bottom](#the-line-at-the-bottom).
 - **Blue**, at the bottom: code that took next to no time is hidden, and `h` shows it. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
 
@@ -797,7 +797,7 @@ computer if that program sends it somewhere, as Claude Code does with what it re
 
 Once the [speech program](#setting-up-speech) is there, the viewer listens from the start. `C-c v`, or
 saying "stop listening", turns the microphone off, also for the next time, and `C-c v` turns it on
-again. A notice at the lower right shows as long as it is on, with what was heard last.
+again. The line at the bottom shows for as long as it is on.
 
 It listens only while its window has the keyboard. When you go to another window, or minimize this one, the
 microphone closes, and what you were saying is dropped. It opens again when you come back, unless you had
@@ -806,18 +806,34 @@ After the pause what you say is for commands, so say "Claude" again to go on wit
 one with the keyboard listens.
 
 Say a command at any time, without a word before it. For anything else, say "Claude" first, alone or in
-the same breath. The notice is green for commands, and orange while what you say goes to Claude.
+the same breath.
 
 **Where it ends.** A pause ends what you say. A command that is complete, such as "zoom in on
 main.lisp", is done as soon as it is written down. So is "zoom in three times". One that
 could go on, such as "zoom in", or a name that begins a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
 can think in between. "Over" as the last word still ends a request at once.
 
+### The line at the bottom
+
+![The word LISTENING, the selected function, and tips on what to say, partly out of sight](pictures/voice.png)
+
+At the left it says what the microphone does, and that stays where it is: LISTENING for commands, HEARING
+while someone speaks, WRITING down what was said, TO CLAUDE while what you say goes there, CLAUDE WORKS, or
+PAUSED while another window has the keyboard. A click on it turns the microphone off.
+
+Beside the messages, tips on what you can say move by from right to left. What is in quotes works as it
+stands, with names from the project on screen. What fits the moment comes first, such as "go out" while you
+are inside a file. They stand still while the mouse is over them or the microphone is paused, and leave when
+there is little room.
+
+What was heard takes the place of the tips for 4 seconds. If it did nothing, it is red, says why, and stays
+for 9.
+
 ### Commands
 
 A phrase counts only if it is all that you say between two pauses, so talk in the room rarely does
-anything. The notice shows what was heard. If it begins like a command but isn't one, or if the project
-has nothing with the name that you said, the notice turns red and says so.
+anything. The line at the bottom shows what was heard. If it begins like a command but isn't one, or if the project
+has nothing with the name that you said, it says so in red.
 
 | Say | |
 |---|---|
@@ -859,7 +875,7 @@ box. It remembers what was said before, as long as the viewer runs. While it wor
 press `C-g`, to end that. "View command" ends it too, and the next phrase is a command again. It can
 also go before a command: "view command, pan left".
 
-Claude listens on for half a minute after the last word, and then the notice turns green, so that what
+Claude listens on for half a minute after the last word, and then takes commands again, so that what
 you say to others isn't sent. Say "Claude" to go on.
 
 Claude Code runs under your account and with your login, but it gets nothing except the viewer's

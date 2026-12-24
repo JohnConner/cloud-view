@@ -63,6 +63,7 @@
                (:static-file "parakeet-helper.lisp")
                (:file "parakeet")
                (:file "voice")
+               (:file "ticker")
                (:file "microphone")
                (:file "closing")
                (:file "icon")

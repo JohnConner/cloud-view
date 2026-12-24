@@ -270,7 +270,7 @@ The viewer listens from the start while its window has the keyboard, once the sp
 - **Commands** are set phrases, and need no word before them: "pan left", "rotate clockwise thirty degrees",
   "zoom in three times", "zoom in on path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests", "open project school tracker".
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
-  numbered list comes up, and you say the number. If something isn't a command, a red notice says so.
+  numbered list comes up, and you say the number. If something isn't a command, the line at the bottom says so in red.
 - **"Claude"** comes before anything else: "Claude, what does this function do, and who calls it?" Claude Code
   looks at the viewer, drives it, and answers in a box. "View command", or half a minute
   without a word, ends that.
@@ -281,7 +281,8 @@ Parakeet, or Whisper if that isn't there, writes down what you say, on your own 
 faster, and knows all names in the project. What you say to Claude is sent to Claude as
 text, and so is what it looks at in the viewer. What you say without that word stays on your
 computer, and does nothing unless all of it is a command. The microphone is closed while another
-window has the keyboard. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
+window has the keyboard. The line at the bottom shows who is listening, with tips on what to say moving by
+beside it, and `C-c v` turns the microphone off and on. `C-c i`
 chooses the microphone and sets the input volume, with a meter that shows whether you are heard. The
 [manual](docs/manual.md#speaking-to-it) lists all phrases.
 
