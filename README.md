@@ -112,6 +112,8 @@ Then:
 - **A legend** for every color of dot and line that is on screen.
 - **A trail back.** Opening a cube makes that dependency the main view. The project you
   came from becomes a bright gold cube, and the trail is also at the top of the window.
+  Opening a project that has nothing to do with them closes them, and asks first if a run or
+  unsaved timings would be lost.
 - **Emacs keys** for everything, one chord for each command.
 - **Editing in Emacs.** Clicking a definition opens it in an Emacs frame, and a key in
   Emacs shows the definition at point in the viewer.
@@ -581,6 +583,8 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/version.lisp` finds out which version is running
 - `src/account.lisp` asks before code runs as you, and sets up another account
 - `src/bookmarks.lisp` keeps bookmarks and notes
+- `src/projects.lisp` finds the projects that can be opened, and `src/closing.lisp` closes those
+  that a new one has nothing to do with
 - `src/search.lisp` searches many projects, and keeps the list of them
 - `src/classes.lisp` shows the inheritance of classes
 - `src/image.lisp` saves the view as an image

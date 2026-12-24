@@ -245,13 +245,15 @@ that start with it."
 ;;; Searching
 
 (defun projects-to-search (app)
-  "The designators of the opened projects, latest first, and of those on the list."
+  "The designators of the opened projects, latest first, of those that were closed for an
+unrelated one, and of those on the list."
   (let ((opened (remove-duplicates (loop for opened being the hash-values of (app-opened app)
                                          collect opened))))
     (remove-duplicates
      (append (mapcar (lambda (opened)
                        (project-designator (visit-project (opened-visit opened))))
                      (sort opened #'> :key #'opened-since))
+             (mapcar #'cdr (app-closed app))
              (read-search-list))
      :test #'string= :from-end t)))
 

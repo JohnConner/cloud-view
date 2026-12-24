@@ -38,6 +38,7 @@
   (paused nil) (quit nil)
   (loading nil)          ; the LOADING that is going on, or NIL
   (opened (make-hash-table :test 'equal)) ; designator -> OPENED, for the whole session
+  (closed '())           ; (NAME . DESIGNATOR) of those that were closed for an unrelated one
   (load-id 0)
   (job nil)              ; the JOB that is being profiled
   (job-ended nil)        ; when one that has timings ended by itself, until the next q
@@ -229,8 +230,9 @@
 
 (defun visit-designator (app designator &key (after #'identity) (then #'identity))
   "Make the project that DESIGNATOR names the primary one on screen.
-What was on screen becomes the first cube of its trail. Calls AFTER with a new graph
-before it is laid out, and THEN with the visit when it is on screen."
+What was on screen becomes the first cube of its trail, or is closed if it has nothing to do
+with that project. Calls AFTER with a new graph before it is laid out, and THEN with the visit
+when it is on screen."
   (let ((known (find-visit app designator)))
     (if known
         (progn
@@ -243,23 +245,37 @@ before it is laid out, and THEN with the visit when it is on screen."
           (load-in-background
            app designator
            (lambda ()
-             (if (and opened (up-to-date-p opened))
-                 (progn (setf since (opened-since opened))
-                        (visit-again opened trail))
-                 (let* ((project (load-project designator))
-                        (graph (build-graph project trail)))
-                   (funcall after graph)
-                   (unless (lay-out-as-saved project graph) (settle graph))
-                   (make-visit :project project :graph graph))))
-           (lambda (visit)
-             (keep-opened app designator visit since)
-             ;; A path or a package name can turn out to be a project we have.
-             (let ((known (find-visit app (project-name (visit-project visit)))))
-               (cond (known (return-to app known))
-                     (t (push visit (app-visits app))
-                        (setf (app-forward app) '())
-                        (arrive app)))
-               (funcall then (current-visit app)))))))))
+             (let* ((again (and opened (up-to-date-p opened)))
+                    (project (if again
+                                 (visit-project (opened-visit opened))
+                                 (load-project designator)))
+                    (related (goes-with-trail-p project trail))
+                    (trail (if related trail '())))
+               (cons related
+                     (if again
+                         (progn (setf since (opened-since opened))
+                                (visit-again opened trail))
+                         (let ((graph (build-graph project trail)))
+                           (funcall after graph)
+                           (unless (lay-out-as-saved project graph) (settle graph))
+                           (make-visit :project project :graph graph))))))
+           (lambda (loaded)
+             (destructuring-bind (related . visit) loaded
+               ;; A path or a package name can turn out to be a project we have.
+               (let* ((project (visit-project visit))
+                      (known (find-visit app (project-name project))))
+                 (flet ((show (closed)
+                          (keep-opened app designator visit since)
+                          (cond (known (return-to app known))
+                                (t (push visit (app-visits app))
+                                   (setf (app-forward app) '())
+                                   (arrive app)))
+                          (when closed
+                            (say app "~A. Closed ~{~A~^, ~}" (app-message app) closed))
+                          (funcall then (current-visit app))))
+                   (if (or known related)
+                       (show '())
+                       (close-unrelated app project #'show)))))))))))
 
 (defun refresh (app)
   "Read the current project again, keeping the layout."
@@ -577,6 +593,11 @@ one that its timings come from. Signals an error when there is none."
            (setf (visit-hidden visit) nil)
            (say app "Cleared the timings of ~A" name)))))
 
+(defun timings-name (visit)
+  "A name for the file with the timings of VISIT."
+  (substitute-if #\- (lambda (char) (find char "/: "))
+                 (format nil "~A ~A" (project-name (visit-project visit)) (date-text))))
+
 (defun save-timings (app visit name)
   (let ((file (saved-profile-file name)))
     (save-profile (visit-profile visit) (visit-project visit) file)
@@ -596,7 +617,7 @@ one that its timings come from. Signals an error when there is none."
                                           :notes-calls (notes-calls-p saved)
                                           :all-memory (getf saved :memory)
                                           :memory-samples (getf saved :memory-samples 0)
-                                          :work (getf saved :work)
+                                          :work (getf saved :work) :saved seconds
                                           :runs (getf saved :runs))))
                (add-timeline profile (getf saved :timeline))
                (setf (visit-profile visit) profile)

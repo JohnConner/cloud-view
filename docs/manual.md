@@ -115,11 +115,24 @@ The viewer looks in the background when it starts, when the list opens, and when
 project needs no restart. It only looks for files, and evaluates nothing. For that reason it leaves out entries
 of `asdf:*central-registry*` that are expressions and not paths.
 
+### What closes then
+
+If the new project needs one that is on the trail, or one of those needs it, directly or through others, the
+trail stays, and you can go back. The tests of a project belong to it. If they have nothing to do with each
+other, the earlier project closes with its whole trail, however you opened the new one: from the list, by voice,
+from a bookmark, a search or Emacs, or through another program. The source of SBCL goes with every project.
+
+Layouts are saved, and bookmarks stay. The viewer also lets go of the Lisp that it was attached to. If something
+would be lost, it asks first: when a profile, a run of the tests or a trace is still going on, when timings are
+in no file, or when what the tests reached is on hand. You can stay, save the timings and close, or just close.
+`RET` alone stays. If the new project can't be opened, nothing closes. `s` still searches what was closed, but
+has to read it again.
+
 ## Loading
 
 A bar shows how far along a project is when opening it takes a while. `C-g`
-cancels. Projects stay in memory until you leave the viewer, so opening one again
-is quick. A project whose files have changed since is read again, and `g` reads
+cancels. Projects stay in memory until you leave the viewer or open an
+[unrelated one](#what-closes-then), so opening one again is quick. A project whose files have changed since is read again, and `g` reads
 the one on screen again at any time.
 
 ## Mouse

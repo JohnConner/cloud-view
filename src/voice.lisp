@@ -316,11 +316,14 @@ one."
 (defun projects-to-open (app)
   "What has been opened, by its name, and all other projects."
   (let ((opened (remove-duplicates
-                 (loop for opened being the hash-values of (app-opened app)
-                       for project = (visit-project (opened-visit opened))
-                       collect (make-found (project-name project) nil "opened before" '()
-                                           (project-designator project)))
-                 :key #'found-name :test #'string-equal)))
+                 (loop for (name . designator)
+                         in (append (loop for opened being the hash-values of (app-opened app)
+                                          for project = (visit-project (opened-visit opened))
+                                          collect (cons (project-name project)
+                                                        (project-designator project)))
+                                    (app-closed app))
+                       collect (make-found name nil "opened before" '() designator))
+                 :key #'found-name :test #'string-equal :from-end t)))
     (append opened (remove-if (lambda (project)
                                 (find (found-name project) opened :key #'found-name
                                                                   :test #'string-equal))

@@ -2233,8 +2233,9 @@ to another shell."
 (test opened-projects-are-kept
   (call-with-project-copy
    (lambda (directory)
-     (let ((app (app-at (outer))) (path (uiop:native-namestring directory))
-           (file (uiop:subpathname directory "small.lisp")) (reads 0))
+     (let* ((path (uiop:native-namestring directory)) (file (uiop:subpathname directory "small.lisp"))
+            ;; From a part of it, or that would be closed
+            (app (app-at (load-project (uiop:native-namestring file)))) (reads 0))
        (flet ((date (seconds) ; before now, or it might count as changed
                 (let ((time (- (+ (get-universal-time) seconds)
                                (encode-universal-time 0 0 0 1 1 1970 0))))
@@ -3093,7 +3094,8 @@ a tree and in its central registry, and there is one downloaded library."
          ;; It looks first if it has not yet.
          (hears "Open project school tracker.")
          (is-true (opened-p "school-tracker"))
-         (is (= 2 (length (app-visits app))) "With the trail")
+         (is (= 1 (length (app-visits app))) "The other has nothing to do with it")
+         (is (search "Closed outer" (app-message app)))
          (is (null (ast-graph::voice-trouble voice)))
          (flet ((complete (text) (ast-graph::complete-p app voice text)))
            (is-true (complete "Open project reg lib."))
@@ -3106,7 +3108,7 @@ a tree and in its central registry, and there is one downloaded library."
          (is (string= "school-tracker" (current-name app)))
          (hears "One.")
          (is-true (opened-p "reg-lib"))
-         (is (= 3 (length (app-visits app))))
+         (is (= 1 (length (app-visits app))))
          (hears "Open project odd place.")
          (is-true (opened-p "other-name"))
          ;; What isn't there is said in red. As soon as it is there, it can be opened.
@@ -3153,6 +3155,261 @@ a tree and in its central registry, and there is one downloaded library."
           (ast-graph::scan-projects)
           (is (says-p "2 projects are called ODD place" (funcall ask "open" "ODD place")))
           (is (null *evaluated*))))))))
+
+;;; Closing what an opened project has nothing to do with
+
+(defun call-with-relatives (function)
+  "Call FUNCTION with a directory of systems: cv-top needs cv-mid, that needs a part of cv-low, and
+cv-alone needs nothing."
+  (call-with-empty-data
+   (lambda ()
+     (call-with-systems
+      function
+      '("cv-top.asd" "(defsystem \"cv-top\" :depends-on (\"cv-mid\") :components ((:file \"top\")))")
+      '("cv-mid.asd" "(defsystem \"cv-mid\" :depends-on (\"cv-low/part\") :components ((:file \"mid\")))")
+      '("cv-low.asd" "(defsystem \"cv-low\" :components ((:file \"low\")))"
+        "(defsystem \"cv-low/part\" :components ((:file \"part\")))")
+      '("cv-alone.asd" "(defsystem \"cv-alone\" :components ((:file \"alone\")))")
+      '("top.lisp" "(defun top-one () 1)") '("mid.lisp" "(defun mid-one () 1)")
+      '("low.lisp" "(defun low-one () 1)") '("part.lisp" "(defun part-one () 1)")
+      '("alone.lisp" "(defun alone-one () 1)")))))
+
+(defun open-and-wait (app name)
+  (ast-graph::visit-designator app name)
+  (is-true (wait-until app (lambda () (null (ast-graph::app-loading app))))))
+
+(defun trail (app)
+  (mapcar (lambda (visit) (project-name (visit-project visit))) (app-visits app)))
+
+(defun layout-of (name) (probe-file (ast-graph::layout-file name)))
+
+(test related-projects-keep-the-trail
+  (call-with-relatives
+   (lambda (directory)
+     (let ((app (app-at (load-project "cv-top"))))
+       (open-and-wait app "cv-low")     ; through others
+       (is (equal '("cv-low" "cv-top") (trail app)))
+       (open-and-wait app "cv-mid")     ; which needs the one on screen
+       (is (equal '("cv-mid" "cv-low" "cv-top") (trail app)))
+       (open-and-wait app "cv-top")
+       (is (equal '("cv-top") (trail app)))
+       (is (= 2 (length (ast-graph::app-forward app))) "Those ahead stay too")
+       ;; A file of a project
+       (open-and-wait app (uiop:native-namestring (merge-pathnames "top.lisp" directory)))
+       (is (= 2 (length (app-visits app))))
+       (is (null (layout-of "cv-top")) "Nothing was closed")
+       (is (null (ast-graph::app-closed app)))))))
+
+(test the-source-of-sbcl-goes-with-everything
+  (call-with-relatives
+   (lambda (directory)
+     (declare (ignore directory))
+     (flet ((goes-p (name &rest trail)
+              (ast-graph::goes-with-trail-p
+               (project name) (mapcar (lambda (name) (make-visit :project (project name))) trail))))
+       (is-true (goes-p "sbcl" "cv-top"))
+       (is-true (goes-p "cv-top" "sbcl"))
+       (is-true (goes-p "cv-low" "sbcl" "cv-top"))
+       (is-true (goes-p "cv-alone"))
+       (is (not (goes-p "cv-alone" "cv-top")))
+       (is (not (goes-p "cv-alone" "sbcl" "cv-top")) "It doesn't keep others together")))))
+
+(defun project (name)
+  "The project NAME, or something that stands for the source of SBCL."
+  (if (string= name "sbcl")
+      (ast-graph::make-project :name "sbcl" :designator "sbcl" :live-p t)
+      (load-project name)))
+
+(test an-unrelated-project-closes-the-first
+  (call-with-relatives
+   (lambda (directory)
+     (declare (ignore directory))
+     (let ((app (app-at (load-project "cv-low"))))
+       (open-and-wait app "cv-mid")
+       (open-and-wait app "cv-top")
+       (press app "M-,")
+       (setf (ast-graph::app-attached app) 4005
+             (gethash "cv-top" (ast-graph::app-use-index app)) :names
+             (gethash "cv-top" (ast-graph::app-search-index app)) :entries
+             (gethash "alexandria" (ast-graph::app-search-index app)) :entries)
+       (open-and-wait app "cv-alone")
+       (is (equal '("cv-alone") (trail app)))
+       (is (search "Closed cv-mid, cv-low" (app-message app)))
+       (is (null (app-minibuffer app)) "There was nothing to ask")
+       (is (null (ast-graph::app-forward app)))
+       (is (null (find :trail (graph-nodes (ast-graph::current-graph app)) :key #'node-kind)))
+       (press app "M-,")
+       (is (equal '("cv-alone") (trail app)))
+       (press app "C-x" "<right>")
+       (is (equal '("cv-alone") (trail app)))
+       ;; What was read of them is gone, but their layouts are kept.
+       (is (equal '("cv-alone")
+                  (loop for name being the hash-keys of (ast-graph::app-opened app) collect name)))
+       (is (= 0 (hash-table-count (ast-graph::app-use-index app))))
+       (is (equal '("alexandria")
+                  (loop for name being the hash-keys of (ast-graph::app-search-index app)
+                        collect name))
+           "That is on the list to search")
+       (is (null (ast-graph::app-attached app)))
+       (dolist (name '("cv-low" "cv-mid" "cv-top")) (is-true (layout-of name) "~A" name))
+       ;; They can still be searched, and named by voice.
+       (is (null (set-exclusive-or '("cv-alone" "cv-low" "cv-mid" "cv-top")
+                                   (ast-graph::projects-to-search app) :test #'string=)))
+       (is-true (ast-graph::projects-heard app "cv top"))
+       ;; The same project again is no other one.
+       (let ((visit (first (app-visits app))))
+         (open-and-wait app "cv-alone")
+         (is (eq visit (first (app-visits app)))))
+       (open-and-wait app "cv-top")
+       (is (equal '("cv-top") (trail app)))))))
+
+(test a-project-that-does-not-open-closes-nothing
+  (call-with-relatives
+   (lambda (directory)
+     (declare (ignore directory))
+     (let* ((app (app-at (load-project "cv-top"))) (visit (first (app-visits app))))
+       (setf (ast-graph::app-attached app) 4005)
+       (open-and-wait app "cv-not-there")
+       (is (search "cv-not-there" (app-message app)))
+       (is (eq visit (first (app-visits app))))
+       (is (eql 4005 (ast-graph::app-attached app)))
+       (ast-graph::visit-designator app "cv-alone")
+       (press app "C-g")
+       (is (null (wait-until-later app (lambda () (not (eq visit (first (app-visits app)))))))
+           "Nor does one that was cancelled")))))
+
+(defun wait-until-later (app test)
+  "Like WAIT-UNTIL, for what should not happen."
+  (loop repeat 20
+        do (ast-graph::run-results app)
+        when (funcall test) return t
+        do (sleep 0.05)))
+
+(test every-way-to-open-closes-what-is-unrelated
+  (call-with-relatives
+   (lambda (directory)
+     (let ((alone (uiop:native-namestring (merge-pathnames "alone.lisp" directory))))
+       (flet ((closes (what function)
+                (let ((app (app-at (load-project "cv-top"))))
+                  (funcall function app)
+                  (is-true (wait-until app (lambda () (equal '("cv-alone") (trail app)))) "~A" what))))
+         (closes "The list" (lambda (app)
+                              (press app "C-x" "C-f")
+                              (type-text app "cv-alone")
+                              (press app "RET")))
+         (closes "The voice" (lambda (app)
+                               (ast-graph::take-text app (ast-graph::make-voice :mode :commands)
+                                                     "Open project cv alone.")))
+         (closes "Another program" (lambda (app)
+                                     (ast-graph::drive app (ast-graph::parse-control
+                                                            (format nil "open~Ccv-alone" #\Tab))
+                                                       "cv-alone")))
+         (closes "Emacs" (lambda (app) (ast-graph::show-place app alone 1 "alone-one" #'identity)))
+         (closes "A bookmark" (lambda (app)
+                                (ast-graph::jump-to-bookmark
+                                 app (ast-graph::make-bookmark
+                                      :designator "cv-alone" :project "cv-alone" :kind :function
+                                      :label "alone-one" :package "COMMON-LISP-USER" :file alone
+                                      :line 1 :note "" :date ""))))
+         (closes "A definition that was found"
+                 (lambda (app)
+                   (ast-graph::open-entry
+                    app (first (ast-graph::find-entries
+                                (list (ast-graph::searched-entries
+                                       (ast-graph::search-project (ast-graph::app-search-index app)
+                                                                  "cv-alone")))
+                                "alone-one"))))))))))
+
+(test asking-before-something-is-lost
+  (call-with-relatives
+   (lambda (directory)
+     (declare (ignore directory))
+     (labels ((prompt (app)
+                (let ((mini (app-minibuffer app))) (and mini (ast-graph::minibuffer-prompt mini))))
+              (asked-app (prepare)
+                (let ((app (app-at (load-project "cv-top"))))
+                  (funcall prepare app (first (app-visits app)))
+                  (ast-graph::visit-designator app "cv-alone")
+                  (is-true (wait-until app (lambda () (prompt app))))
+                  (is (equal '("cv-top") (trail app)) "It waits for the answer")
+                  app))
+              (answer (app text)
+                (type-text app text)
+                (press app "RET"))
+              (choices (app) (length (ast-graph::minibuffer-matches (app-minibuffer app))))
+              (timings (&optional saved)
+                (lambda (app visit)
+                  (declare (ignore app))
+                  (setf (ast-graph::visit-profile visit)
+                        (ast-graph::make-profile :all-traces '((3 ("COMMON-LISP-USER" "TOP-ONE")))
+                                                 :all-seconds 2.0 :saved saved)))))
+       ;; Return alone changes nothing, and neither does C-g.
+       (let* ((app (asked-app (timings))) (visit (first (app-visits app))))
+         (is (search "the timings of cv-top aren't saved" (prompt app)))
+         (is (= 3 (choices app)))
+         (press app "RET")
+         (is (eq visit (first (app-visits app))))
+         (is-true (ast-graph::visit-profile visit))
+         (is (search "not opened" (app-message app)))
+         (is (null (gethash "cv-alone" (ast-graph::app-opened app)))))
+       (let ((app (asked-app (timings))))
+         (press app "C-g")
+         (is (null (wait-until-later app (lambda () (not (equal '("cv-top") (trail app))))))))
+       (is (null (ast-graph::saved-profile-names)))
+       (let ((app (asked-app (timings))))
+         (answer app "save")
+         (is (equal '("cv-alone") (trail app)))
+         (is (= 1 (length (ast-graph::saved-profile-names))))
+         ;; Those that come from a file need no question.
+         (ast-graph::open-timings app (first (ast-graph::saved-profile-names)))
+         (is-true (wait-until app (lambda () (equal '("cv-top") (trail app)))))
+         (is-true (ast-graph::visit-profile (first (app-visits app))))
+         (open-and-wait app "cv-alone")
+         (is (equal '("cv-alone") (trail app))))
+       (let ((app (app-at (load-project "cv-top"))))
+         (funcall (timings 2.0) app (first (app-visits app)))
+         (open-and-wait app "cv-alone")
+         (is (equal '("cv-alone") (trail app)) "They were saved before"))
+       ;; Timings that q has hidden count too.
+       (let ((app (asked-app (lambda (app visit)
+                               (funcall (timings) app visit)
+                               (ast-graph::hide-timings app visit)))))
+         (answer app "close cv-top")
+         (is (equal '("cv-alone") (trail app)) "Only one of the choices has that alone"))
+       ;; A run is stopped only then.
+       (let* ((stopped nil)
+              (job (ast-graph::make-job :stop (lambda () (setf stopped t))))
+              (app (asked-app (lambda (app visit)
+                                (setf (ast-graph::job-visit job) visit (ast-graph::app-job app) job)))))
+         (is (search "cv-top is being profiled" (prompt app)))
+         (is (= 2 (choices app)) "There are no timings to save")
+         (is (null stopped))
+         (press app "<down>" "RET")
+         (is (equal '("cv-alone") (trail app)))
+         (is-true (wait-until app (lambda () stopped)))
+         (is (null (ast-graph::app-job app))))
+       (let* ((stopped nil)
+              (app (asked-app (lambda (app visit)
+                                (declare (ignore visit))
+                                (setf (ast-graph::app-checking app) (lambda () (setf stopped t)))))))
+         (press app "<down>" "RET")
+         (is-true (wait-until app (lambda () stopped))))
+       (let* ((tracing (ast-graph::make-tracing :label "top-one" :place 4005))
+              (app (asked-app (lambda (app visit)
+                                (declare (ignore visit))
+                                (setf (ast-graph::app-attached app) 4005
+                                      (ast-graph::app-tracing app) tracing)))))
+         (is (search "top-one is being traced" (prompt app)))
+         (is (null (ast-graph::tracing-stop tracing)))
+         (press app "<down>" "RET")
+         (is-true (ast-graph::tracing-stop tracing) "The function is put back as it was")
+         (is (null (ast-graph::app-tracing app)))
+         (is (null (ast-graph::app-attached app))))
+       (let ((app (asked-app (lambda (app visit)
+                               (declare (ignore app))
+                               (setf (ast-graph::visit-coverage visit)
+                                     (ast-graph::make-coverage))))))
+         (is (search "what a run of cv-top reached" (prompt app))))))))
 
 (test names-of-systems-that-moved
   "A file that is gone doesn't hide the new one."

@@ -562,9 +562,7 @@ found there shows, even if it took no time."
 (defcommand save-counters ("C-x C-s") (app)
   "Save the timings"
   (let* ((visit (measured-visit app))
-         (name (substitute-if #\- (lambda (char) (find char "/: "))
-                              (format nil "~A ~A" (project-name (visit-project visit))
-                                      (date-text)))))
+         (name (timings-name visit)))
     (read-from-minibuffer app "Save timings as: "
                           (lambda (text)
                             (when (string= text "") (error "No name given"))

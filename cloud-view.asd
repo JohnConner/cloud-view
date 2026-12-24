@@ -64,6 +64,7 @@
                (:file "parakeet")
                (:file "voice")
                (:file "microphone")
+               (:file "closing")
                (:file "icon")
                (:file "viewer"))
   :perform (load-op :after (o c)

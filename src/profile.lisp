@@ -20,6 +20,7 @@ With a SCOPE they are of the time spent beneath that definition."
   (history '())                        ; COUNTS from the last few seconds, latest first
   (recent nil)                         ; true to show only the last few seconds
   (work "")                            ; what ran, as the user typed it
+  (saved nil)                          ; ALL-SECONDS of what a file has, or NIL
   (runs nil)                           ; how often it ran, once that is known
   (timeline (make-hash-table))         ; step of the run -> list of (INDEX . COUNT) of traces
   (playback nil)                       ; the PLAYBACK that is going on, or NIL
@@ -938,7 +939,8 @@ a function that stops the job, and ON-PROGRESS with each result so far."
                                                  (reduce #'+ memory :key #'car))
                                               (max 1 (reduce #'+ all-memory :key #'car))))
                  out)
-          (terpri out))))))
+          (terpri out))))
+    (setf (profile-saved profile) seconds)))
 
 (defun notes-calls-p (saved)
   "True if SAVED, from READ-SAVED-PROFILE, says which definitions were called again before
