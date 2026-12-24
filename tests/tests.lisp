@@ -359,6 +359,35 @@
       (is (null (ast-graph::current-inside visit)))
       (is (in-the-middle-p app other)))))
 
+(test selecting-by-name-from-any-level
+  (flet ((look (command level &optional zoomed)
+           (let ((app (app-at (outer))))
+             (ast-graph::show-level app level)
+             (frames app 200)
+             (when zoomed
+               (ast-graph::zoom app 6)
+               (frames app 100))
+             (ast-graph::carry-out-spoken app command "helper")
+             (frames app 400)
+             (is (string= "helper" (node-label (selected app))))
+             (is (in-the-middle-p app (selected app)) "~A at level ~D ~A" command level zoomed)
+             (ast-graph::app-magnification app))))
+    (loop for (command size) in '(("select" 2.5) ("zoom-on" 5.0))
+          do (dolist (level '(1 2 3))
+               (is (near size (look command level)) "~A at level ~D" command level))
+             (dolist (level '(1 2))
+               (is (<= (- size 0.01) (look command level t))))))
+  ;; What took no time is hidden until it is selected.
+  (dolist (command '("select" "zoom-on"))
+    (multiple-value-bind (app visit) (profiled-app (ast-graph::make-job))
+      (frames app 200)
+      (let ((node (node (ast-graph::visit-graph visit) "broken-syntax")))
+        (is (not (find node (graph-nodes (ast-graph::current-graph app)))))
+        (ast-graph::carry-out-spoken app command "broken syntax")
+        (frames app 400)
+        (is (in-the-middle-p app node) "~A" command)
+        (is (< 2.4 (ast-graph::app-magnification app)))))))
+
 (test minibuffer-editing
   (let ((app (make-app)))
     (press app "C-x" "C-f" "a" "b" "/" "c" "d" "C-b" "DEL")

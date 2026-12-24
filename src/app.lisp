@@ -660,6 +660,8 @@ one that its timings come from. Signals an error when there is none."
       (setf (visit-selected visit) node)
       ;; Inside a file or a definition all is in the window already.
       (when focus
+        ;; It may be at another level of detail, or not have taken time. Later that would fit the window.
+        (refresh-busy visit)
         (setf (app-focus app) (if (current-inside visit) nil node)
               (app-focus-size app) size))
       (when (visit-profile visit)

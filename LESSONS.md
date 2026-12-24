@@ -31,3 +31,14 @@
 - **Fix**: another label in `src/closing.lisp`. Branch `select-from-any-level`, test
   `asking-before-something-is-lost`.
 - **Rule**: give each choice a word that no other label has, and test also that nothing else was done.
+
+## The next frame undid where the camera was sent
+
+- **What went wrong**: at the package or file level, `select` and `zoom-on` for a function neither brought it to
+  the middle nor enlarged it.
+- **Why**: selecting something deeper changes the level, but only when the next frame called `refresh-busy`.
+  That then fitted the whole window, and dropped the focus that had just been set.
+- **Fix**: `select` in `src/app.lisp` calls `refresh-busy` before it sets the focus. Branch
+  `select-from-any-level`, test `selecting-by-name-from-any-level`.
+- **Rule**: after a change that decides what is on screen, refresh that first and move the camera last. Test
+  camera commands at each level of detail, with frames drawn after them.
