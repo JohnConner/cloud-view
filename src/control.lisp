@@ -320,6 +320,11 @@ before the rest of the project."
   ("forward" "Go forward again" next-package)
   ("refresh" "Read the source again" refresh-package))
 
+(define-remote "close" (app)
+    "Close the popup with an answer, code or a value" (:changes t)
+  (unless (explanation-open-p app) (error "No popup with an answer, code or a value is open"))
+  (setf (app-popup app) nil))
+
 (define-remote "select" (app name "NAME")
     "Select what NAME means: a name, perhaps after its kind, or a place like main.lisp:12"
     (:changes t)

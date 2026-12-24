@@ -105,9 +105,10 @@
       (ignore-errors (uiop:close-streams process)))))
 
 (defun without-noises (text)
-  "TEXT without what Whisper writes when it hears no words, like [Music] or (engine revving)."
+  "TEXT without what Whisper writes when it hears no words, like [Music] or (engine revving).
+A lone thank you may be one too, but HEAR-TEXT sees to that."
   (let ((text (squeeze (ppcre:regex-replace-all "\\[[^\\]]*\\]|\\([^)]*\\)|\\*[^*]*\\*|♪" text " "))))
-    (if (ppcre:scan "(?i)^\\W*(?:you|thank you|thanks for watching)?\\W*$" text) "" text)))
+    (if (ppcre:scan "(?i)^\\W*(?:you|thanks for watching)?\\W*$" text) "" text)))
 
 (defun write-down (scribe samples)
   "What was said in SAMPLES, as text."

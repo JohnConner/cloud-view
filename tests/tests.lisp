@@ -2933,7 +2933,7 @@ to another shell."
     (means "Run test packages" "test")
     (means "Run the tests" "test")
     (means "Test suite" "test"))
-  (dolist (text '("" "So what do you want for lunch?" "[BLANK_AUDIO]" "(wind blowing)" "Thank you."
+  (dolist (text '("" "So what do you want for lunch?" "[BLANK_AUDIO]" "(wind blowing)" "Thank you for the coffee." "close the door"
                   "pan right a lot" "run it as me, this once" "yes" "quit"
                   ;; The name is missing.
                   "zoom in on" "zoom in on the" "zoom to" "focus on" "focus in" "focus in on the" "center on" "profile on" "go in to"
@@ -3872,7 +3872,7 @@ cv-side needs too, and cv-alone needs nothing."
   (is-false (member "-ac" (ast-graph::speech-command "p" #p"model" "" nil) :test #'string=))
   (is (typep (ast-graph::processor-cores) '(or null (integer 1))))
   (loop for (text words) in '(("(waves crashing)" "") ("[Sound of engine] Pan left." "Pan left.")
-                              (" you" "") ("Thank you." "") ("Who are you?" "Who are you?"))
+                              (" you" "") ("Thanks for watching!" "") ("Who are you?" "Who are you?"))
         do (is (string= words (ast-graph::without-noises text))))
   (let ((bytes (ast-graph::sound-file #(1 -2))))
     (is (= 48 (length bytes)))
@@ -3926,7 +3926,7 @@ cv-side needs too, and cv-alone needs nothing."
     (let ((phrases (stems (mapcar #'first ast-graph::*phrases*) "[a-z]{2,}"))
           (words (stems ast-graph::*command-words* "[a-z]+")))
       (is (null (set-difference phrases
-                                (append (stems '("by at an my of for counter dot list") "[a-z]+") words)
+                                (append (stems '("by at an my of for counter dot list cloud clod") "[a-z]+") words)
                                 :test #'string=)))
       ;; Those that don't come from there
       (is (null (set-difference words
@@ -4312,6 +4312,115 @@ place of the library. It sees SOUND, the bytes, and WORDS, how many it should kn
       (is-true (first (notice)) "Trouble stays longer")
       (later 5)
       (is (null (first (notice)))))))
+
+;;; Thanks
+
+(test thanks-close-an-explanation
+  (let ((app (app-at (load-project "inner") (outer))) (voice (ast-graph::make-voice)) (asked '()))
+    (with-replaced (ast-graph::ask-claude (lambda (app claude request then)
+                                            (declare (ignore app claude then))
+                                            (push request asked)))
+      (with-replaced (ast-graph::claude-program (lambda () "claude"))
+        (with-replaced (ast-graph::start-control (lambda (app &optional directory)
+                                                   (declare (ignore app directory))))
+          (with-replaced (ast-graph::stop-control (lambda (app) (declare (ignore app))))
+            (flet ((hears (text) (ast-graph::take-text app voice text))
+                   (code () (ast-graph::show-source app (node (ast-graph::current-graph app) "run")))
+                   (early (text) (ast-graph::complete-p app voice text))
+                   (drive-close ()
+                     (ast-graph::drive app (find "close" ast-graph::*remote-commands* :test #'string=
+                                                 :key #'ast-graph::remote-command-name)
+                                       ""))
+                   (quiet-p () (and (null (ast-graph::voice-heard voice))
+                                    (null (ast-graph::voice-trouble voice)))))
+              (dolist (text '("Thanks." "Thank you." "Thank you very much." "Thanks, Claude." "Okay, thanks."
+                              "Thank you, Claude!" "Claude, thanks." "View command. Thanks." "Thanks. Over."
+                              "Close it." "Close." "Close the box."))
+                (code)
+                (hears text)
+                (is (null (ast-graph::app-popup app)) "~A" text)
+                (is (eq :commands (ast-graph::voice-mode voice)) "~A" text)
+                ;; With nothing to close, it does nothing.
+                (setf (ast-graph::voice-heard voice) nil)
+                (hears text)
+                (is (quiet-p) "~A" text))
+              ;; An answer, a value and a call too
+              (ast-graph::show-answer app "What is it?" "A test.")
+              (is (search "thanks" (first (ast-graph::voice-tips app voice))))
+              (is (early "Thanks."))
+              (is (early "Thank you, Claude."))
+              (is (not (early "Close.")))
+              (is (not (early "Thanks for the")))
+              (hears "Thanks.")
+              (is (null (ast-graph::app-popup app)))
+              (is (not (early "Thanks.")))
+              (is (not (search "thanks" (first (ast-graph::voice-tips app voice)))))
+              ;; Politeness after a command, which isn't slower for it
+              (code)
+              (hears "Zoom in on helper, thanks.")
+              (is (string= "helper" (node-label (selected app))))
+              (is-true (ast-graph::app-popup app))
+              (is (not (ast-graph::may-go-on-p "hide unused code")))
+              ;; Claude never gets the thanks, but all else.
+              (hears "Claude, what is this?")
+              (is (equal '("what is this?") asked))
+              (ast-graph::show-answer app "What is this?" "A test.")
+              (is (early "Thanks."))
+              (hears "Thanks.")
+              (is (null (ast-graph::app-popup app)))
+              (hears "Thank you.")
+              (is (= 1 (length asked)))
+              (is (eq :claude (ast-graph::voice-mode voice)))
+              (hears "Close it.")
+              (is (equal "Close it." (first asked)) "There is nothing to close, so Claude gets it")
+              (hears "Thanks. What calls it?")
+              (is (equal "Thanks. What calls it?" (first asked)))
+              ;; While it works, thanks close nothing and stop nothing.
+              (ast-graph::show-answer app "What is this?" "A test.")
+              (setf (ast-graph::claude-process (ast-graph::voice-claude voice)) :at-work)
+              (is (not (early "Thanks.")))
+              (hears "Thanks.")
+              (is-true (ast-graph::app-popup app))
+              (is (quiet-p))
+              (is (eq :at-work (ast-graph::claude-process (ast-graph::voice-claude voice))))
+              (is (not (ast-graph::claude-stopped (ast-graph::voice-claude voice))))
+              (setf (ast-graph::claude-process (ast-graph::voice-claude voice)) nil
+                    (ast-graph::voice-mode voice) :commands)
+              ;; Questions, and what isn't an explanation, stay.
+              (dolist (text '("Thanks." "Close it."))
+                (ast-graph::choose app "Run it? " (list (cons "Yes" #'identity) (cons "No" #'identity)))
+                (hears text)
+                (is-true (app-minibuffer app))
+                (is-true (ast-graph::app-popup app) "The box under a question")
+                (is (quiet-p))
+                (setf (app-minibuffer app) nil)
+                (hears "Zoom in on helpr.")
+                (is-true (app-minibuffer app) "Which one?")
+                (hears text)
+                (is-true (app-minibuffer app))
+                (is (quiet-p))
+                (setf (app-minibuffer app) nil)
+                (setf (ast-graph::app-popup app) (ast-graph::make-popup :title "The tests passed"))
+                (hears text)
+                (is-true (ast-graph::app-popup app))
+                (setf (ast-graph::app-popup app) (ast-graph::make-microphone-panel))
+                (hears text)
+                (is-true (ast-graph::app-popup app))
+                (setf (ast-graph::app-popup app) nil)
+                (code))
+              ;; For another program
+              (setf (ast-graph::voice-heard voice) nil)
+              (drive-close)
+              (is (null (ast-graph::app-popup app)))
+              (signals error (drive-close)))))))))
+
+(test a-noise-takes-no-notice-away
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice)))
+    (ast-graph::take-text app voice "Zoom sideways and back.")
+    (let ((trouble (ast-graph::voice-trouble voice)))
+      (is-true trouble)
+      (ast-graph::take-text app voice "")
+      (is (eq trouble (ast-graph::voice-trouble voice))))))
 
 ;;; Listening only while the window has the keyboard
 

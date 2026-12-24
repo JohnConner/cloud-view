@@ -91,7 +91,9 @@
 (defun voice-tips (app voice)
   "What to say now, what fits the moment first."
   (let ((working (claude-process (voice-claude voice))))
-    (cond ((eq :claude (voice-mode voice))
+    (append
+     (when (closes-now-p app voice :thanks) '("Say \"thanks\" to close this"))
+     (cond ((eq :claude (voice-mode voice))
            (if working
                '("Claude is at work. \"Stop\" ends that" "\"View command\" ends it too, and takes commands")
                '("What you say goes to Claude" "\"View command\" goes back to commands"
@@ -101,10 +103,12 @@
              "C-c v or \"stop listening\" turns it off"))
           (t (append (and working '("Claude is still at work. \"Claude, stop\" ends that"))
                      (tips-of-the-moment app)
-                     (usual-tips app))))))
+                     (usual-tips app)))))))
 
 (defun next-tip (ticker tips)
-  "The first of TIPS that this round hasn't had. After the last one a new round begins."
+  "The first of TIPS that this round hasn't had. After the last one a new round begins. A tip that
+didn't fit for a while comes again as soon as it does."
+  (setf (ticker-shown ticker) (intersection (ticker-shown ticker) tips :test #'string=))
   (flet ((new () (find-if-not (lambda (tip) (member tip (ticker-shown ticker) :test #'string=)) tips)))
     (let ((tip (or (new)
                    (progn (setf (ticker-shown ticker) '()) (new)))))

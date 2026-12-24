@@ -63,3 +63,12 @@
 - **Fix**: `(push (truename "./") asdf:*central-registry*)` in place of `asdf:load-asd`. That place is searched first.
 - **Rule**: after adding tests, see that the number of checks has grown, and that the log compiles files of the copy
   that is meant.
+
+## A noise took the reason away
+
+- **What went wrong**: after "There is nothing called ..." any noise that the recognizer wrote nothing for cleared
+  the red text, and the line at the bottom showed "Heard: ..." for the phrase before it once more.
+- **Why**: `take-text` cleared why the last phrase did nothing before it looked whether there was a new one.
+- **Fix**: `take-text` in `src/voice.lisp` ignores empty text. Branch `thanks-closes`, test
+  `a-noise-takes-no-notice-away`.
+- **Rule**: what comes from the microphone is often nothing. Look at that first, before changing any state.

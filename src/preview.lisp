@@ -97,7 +97,7 @@ The second value is the CST of the docstring."
 (defun source-popup (node x y)
   "A popup with the source of the definition NODE."
   (let* ((definition (node-definition node)) (text (file-text (definition-file definition)))
-         (popup (make-popup :title (node-label node) :node node :x x :y y
+         (popup (make-popup :title (node-label node) :node node :explains t :x x :y y
                             :color (kind-color (definition-kind definition))))
          (place (format nil "~(~A~) in ~(~A~), ~A"
                         (or (head-name (definition-cst definition)) "form")

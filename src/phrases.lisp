@@ -163,7 +163,10 @@ has no number, because then it may be a name: compile times."
        (list (phrase "(?:show )?(files|definitions|forms)") "level" :name)
        (list (phrase "show (?:me )?" *article* "(packages|classes|conditions|impact|everything)") "show"
              :name)
-       (list (phrase "(?:show|hide)(?: me)? " *article* "(?:code|source(?: code)?)") "code" ""))))
+       (list (phrase "(?:show|hide)(?: me)? " *article* "(?:code|source(?: code)?)") "code" "")
+       (list (phrase "(?:thanks|thank you)(?: (?:very much|so much|a lot|again|claude|claud|cloud|clod))*")
+             "close" "")
+       (list (phrase "close(?: (?:it|this|that|" *article* "(?:answer|box|popup)))?") "close" ""))))
   "What can be said, in the order to try it.")
 
 (defparameter *command-words*
@@ -185,7 +188,8 @@ has no number, because then it may be a name: compile times."
     "reset the window" "fit the picture" "less detail" "more detail" "package level" "file level"
     "definition level" "form level" "files" "definitions" "forms" "packages" "classes" "conditions"
     "impact" "everything" "show the source" "function" "macro" "class" "method" "variable"
-    "parameter" "lisp")
+    "parameter" "lisp" "thanks" "thank you very much" "thanks a lot" "thank you so much" "close it"
+    "close the answer" "close the box" "close the popup")
   "What Parakeet should expect to hear besides names. It has each word of *PHRASES*.")
 
 (defparameter *phrase-scanners*
@@ -228,6 +232,11 @@ has no number, because then it may be a name: compile times."
   "True if TEXT looks for something with words that are also said to others: go to bed."
   (ppcre:scan "^(?:go to|go in|look in|look into|find|where is|where's) " (plain-words text)))
 
+(defun closing-words (text)
+  "How TEXT asks to close what explains something: :THANKS, :CLOSE, or NIL if it doesn't."
+  (when (equal "close" (understand text))
+    (if (uiop:string-prefix-p "thank" (plain-words text)) :thanks :close)))
+
 (defun lone-stop-p (text)
   (ppcre:scan "^(?:stop|end)(?: the)?$" (plain-words text)))
 
@@ -235,9 +244,13 @@ has no number, because then it may be a name: compile times."
   (ppcre:scan "^(?:refresh|reload)$" (plain-words text)))
 
 (defparameter *words-that-follow*
-  (remove-duplicates (append (loop for words in *command-words* append (uiop:split-string words))
-                             *small-numbers* *tens* '("20"))
-                     :test #'string-equal))
+  ;; Thanks can follow anything, and changes nothing.
+  (remove "thanks"
+          (remove-duplicates (append (loop for words in *command-words*
+                                           append (uiop:split-string words))
+                                     *small-numbers* *tens* '("20"))
+                             :test #'string-equal)
+          :test #'string=))
 
 (defun may-go-on-p (text)
   "True if the command TEXT may be the beginning of another one. A single word always may, because

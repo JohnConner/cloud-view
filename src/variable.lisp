@@ -17,12 +17,17 @@
   (first 0)   ; the line at the top
   (shown 1)   ; how many lines fit
   x y         ; where the user clicked
-  (box nil))  ; (x y width height) once it has been drawn
+  (box nil)   ; (x y width height) once it has been drawn
+  (explains nil)) ; true for an answer, code or a value, which "thanks" closes. The rest stays
 
 (defun box-at-p (box x y)
   (when box
     (destructuring-bind (left top width height) box
       (and (<= left x (+ left width)) (<= top y (+ top height))))))
+
+(defun explanation-open-p (app)
+  "True if a popup explains something, and nothing is asked over it."
+  (and (app-popup app) (popup-explains (app-popup app)) (null (app-minibuffer app))))
 
 (defun popup-at-p (popup x y) (box-at-p (popup-box popup) x y))
 
@@ -132,7 +137,7 @@ in value-printer.lisp."
   (let* ((definition (node-definition node)) (place (app-attached app))
          (popup (make-popup :title (format nil "~A  ~(~A~)" (definition-label definition)
                                            (definition-package definition))
-                            :header '("Reading its value...") :x x :y y)))
+                            :header '("Reading its value...") :x x :y y :explains t)))
     (select app (or (node-owner node) node))
     (setf (app-popup app) popup)
     (bt:make-thread

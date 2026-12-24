@@ -773,6 +773,7 @@ driven. `cloud-view --tell help` lists all commands.
 | `around [NAME]`, `wider`, `narrower`, `path NAME` | what is around a definition, or the way to another |
 | `show packages`, `classes`, `conditions`, `impact`, `unused` or `everything` | the other views |
 | `code`, `edit [NAME]` | show the source in a popup, or open it in Emacs |
+| `close` | close the popup with an answer, code or a value |
 | `profile [NAME]` | measure CPU time and memory of the test suite, and then show NAME |
 | `test`, `coverage`, `check` | the same as `C-c t`, `r` and `C-c e` |
 | `memory`, `hide-unused`, `stop` | with timings: the other measure, what took no time, and the end of the run |
@@ -851,6 +852,7 @@ has nothing with the name that you said, it says so in red.
 | "more detail", "less detail", "file level" | the [level of detail](#levels-of-detail) |
 | "show packages", "classes", "conditions", "impact", "everything" | the other views |
 | "show the code" | the source of the selection in a popup |
+| "thanks", "thank you very much", "close it" | close the box with an answer from Claude, code or a value |
 | "profile", "get me a memory and CPU profile on file reader" | measure the test suite, and show that part |
 | "memory", "hide unused code", "stop profiling" | with timings. "Stop" alone counts only during a run, and "refresh" alone only without one, because it ends the run |
 | "run the tests", "run test packages", "coverage" | the same as `C-c t` and `r` |
@@ -874,6 +876,9 @@ why?" The viewer runs Claude Code for this, which looks at the window, drives it
 box. It remembers what was said before, as long as the viewer runs. While it works, say "stop", or
 press `C-g`, to end that. "View command" ends it too, and the next phrase is a command again. It can
 also go before a command: "view command, pan left".
+
+"Thanks" closes the box when you have read it. That is never sent to Claude, and while Claude still works
+it does nothing. Neither do questions, the results of tests or the panels for settings go away with it.
 
 Claude listens on for half a minute after the last word, and then takes commands again, so that what
 you say to others isn't sent. Say "Claude" to go on.

@@ -217,7 +217,7 @@
   (setf (app-popup app)
         (make-popup
          :title (format nil "~A, call ~:D" (tracing-label tracing) (traced-call-number call))
-         :color (kind-color :function) :x x :y y
+         :color (kind-color :function) :x x :y y :explains t
          :header (list (format nil "In the thread ~A~@[, ~A~]"
                                (clip (traced-call-thread call) 60)
                                (and (traced-call-seconds call)

@@ -145,7 +145,7 @@ sentences, unless they ask for more. Say what you found or did, and what you cou
 
 (defun show-answer (app request answer)
   (setf (app-popup app)
-        (make-popup :title "CLAUDE" :color '(0.80 0.64 1.0) :x 60 :y 60
+        (make-popup :title "CLAUDE" :color '(0.80 0.64 1.0) :x 60 :y 60 :explains t
                     :header (append (wrap-words (format nil "You: ~A" request) *popup-columns*)
                                     (list ""))
                     :lines (or (wrap-words (clean-text answer) *popup-columns*)

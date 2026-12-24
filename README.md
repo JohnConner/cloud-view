@@ -272,8 +272,8 @@ The viewer listens from the start while its window has the keyboard, once the sp
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
   numbered list comes up, and you say the number. If something isn't a command, the line at the bottom says so in red.
 - **"Claude"** comes before anything else: "Claude, what does this function do, and who calls it?" Claude Code
-  looks at the viewer, drives it, and answers in a box. "View command", or half a minute
-  without a word, ends that.
+  looks at the viewer, drives it, and answers in a box. "Thanks" closes the box. "View command", or half a minute
+  without a word, ends the talk.
 
 A short pause ends what you say.
 

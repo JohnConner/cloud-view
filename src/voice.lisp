@@ -264,13 +264,27 @@ one."
     (cond ((string= "" (plain-words text)))
           ((ppcre:scan "^(?:stop|end) (?:listening|voice)$" (plain-words rest)) (turn-voice app nil))
           (t
-           (when who
-             (speak-to app voice who)
-             (setf (voice-heard voice) nil))
-           (unless (string= "" (plain-words rest))
-             (ecase (voice-mode voice)
-               (:commands (obey app voice rest))
-               (:claude (tell-claude app voice rest))))))))
+           (let* ((closing (closing-words rest)) (closes (closes-now-p app voice closing)))
+             ;; To thank Claude is not to begin a talk.
+             (when (and who (not (and (eq :claude who) (or closes (eq :thanks closing)))))
+               (speak-to app voice who)
+               (setf (voice-heard voice) nil))
+             (cond ((string= "" (plain-words rest)))
+                   (closes (setf (app-popup app) nil
+                                 (voice-heard voice) (clip text 60)))
+                   ;; One says these to others too, and Whisper writes thank you for a noise.
+                   ((eq :thanks closing))
+                   ((and closing (eq :commands (voice-mode voice))))
+                   (t (ecase (voice-mode voice)
+                        (:commands (obey app voice rest))
+                        (:claude (tell-claude app voice rest))))))))))
+
+(defun closes-now-p (app voice closing)
+  "True if CLOSING, from CLOSING-WORDS, closes the popup that is open. Thanks are for an answer that is
+there, so they do nothing while Claude still works on the next one."
+  (and closing (explanation-open-p app)
+       (not (and (claude-process (voice-claude voice))
+                 (or (eq :thanks closing) (eq :claude (voice-mode voice)))))))
 
 (defun tell-claude (app voice text)
   (let ((claude (voice-claude voice)))
@@ -441,7 +455,11 @@ projects is new. Otherwise that is made first if NAME isn't on it."
   "True if TEXT is a command that is clear, and that more words could not change."
   (destructuring-bind (who text) (split-address text)
     (multiple-value-bind (command argument) (understand text)
-      (cond ((or (null command) (not (eq :commands (or who (voice-mode voice))))
+      (cond ((equal "close" command)
+             ;; Close may be the beginning of something to Claude.
+             (and (string/= "close" (plain-words text))
+                  (closes-now-p app voice (closing-words text))))
+            ((or (null command) (not (eq :commands (or who (voice-mode voice))))
                  (app-minibuffer app) (microphone-panel-p (app-popup app)))
              nil)
             ((string= "open" command)
@@ -715,10 +733,16 @@ it depends on the project, so the answer comes a little later."
 
 (defun take-text (app voice text)
   "Do what TEXT asks for. While the user chooses a microphone, only show it."
-  (setf (voice-trouble voice) nil)
-  (if (microphone-panel-p (app-popup app))
-      (setf (voice-heard voice) (clip text 60))
-      (hear-text app voice (without-closing-word text))))
+  (cond ((microphone-panel-p (app-popup app))
+         ;; That is what Whisper writes for a noise.
+         (unless (ppcre:scan "(?i)^\\W*thank you\\W*$" text)
+           (setf (voice-trouble voice) nil
+                 (voice-heard voice) (clip text 60))))
+        ;; A noise takes nothing away that is still to be read.
+        ((string= "" (plain-words text)))
+        (t (setf (voice-trouble voice) nil
+                 (voice-heard voice) nil)
+           (hear-text app voice (without-closing-word text)))))
 
 (defun start-voice (app)
   (let* ((settings (voice-settings)) (model (speech-model))
