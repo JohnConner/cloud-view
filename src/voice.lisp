@@ -28,7 +28,9 @@
 (defstruct voice
   thread
   (stop nil)       ; true when it should end
-  (state :listening) ; or :HEARING, :THINKING
+  (state :listening) ; or :HEARING, :THINKING, :PAUSED
+  (away nil)       ; since when the window doesn't have the keyboard, in internal real time, or NIL
+  (pauses 0)       ; how often that has begun
   (mode :commands) ; or :CLAUDE
   (claude (make-claude))
   (last-word 0)    ; when something was last said to Claude, or by it
@@ -187,6 +189,8 @@ system has chosen. SDL converts to what we want."
     (setf (voice-level voice) (max (loudness frame) (* 0.9 (or (voice-level voice) 0)))
           (voice-needed voice) (loudness-needed ear))))
 
+(defun drop-sound (device) (sdl2-ffi.functions:sdl-clear-queued-audio device))
+
 (defun read-frame (device buffer)
   "The next frame of sound as a vector, or NIL if there is no whole one yet. BUFFER has room for
 one."
@@ -235,6 +239,11 @@ one."
         (values (list :commands rest)))
       (list nil text)))
 
+(defun leave-claude (app voice)
+  "Stop what Claude does, and that it can drive the viewer if only speaking to it has allowed that."
+  (stop-claude (voice-claude voice))
+  (when (shiftf (voice-opened voice) nil) (stop-control app)))
+
 (defun speak-to (app voice who)
   "From now on what is said is for WHO: :CLAUDE or :COMMANDS."
   (unless (eq who (voice-mode voice))
@@ -245,9 +254,7 @@ one."
       (unless (app-control app)
         (start-control app)
         (setf (voice-opened voice) t)))
-    (when (eq :claude (voice-mode voice))
-      (stop-claude (voice-claude voice))
-      (when (shiftf (voice-opened voice) nil) (stop-control app)))
+    (when (eq :claude (voice-mode voice)) (leave-claude app voice))
     (setf (voice-mode voice) who))
   (setf (voice-last-word voice) (get-universal-time)))
 
@@ -281,7 +288,37 @@ one."
   (when (and (eq :claude (voice-mode voice)) (null (claude-process (voice-claude voice)))
              (> (- (get-universal-time) (voice-last-word voice)) *claude-stays*))
     (speak-to app voice :commands)
-    (setf (voice-heard voice) nil)))
+    (setf (voice-heard voice) nil))
+  ;; What it was still at when the window lost the keyboard has ended.
+  (when (and (eq :commands (voice-mode voice)) (voice-opened voice)
+             (null (claude-process (voice-claude voice))))
+    (leave-claude app voice)))
+
+;;; While another window has the keyboard
+
+(defun pause-voice (app voice)
+  "Close the microphone until RESUME-VOICE. The recognizer stays, and so does a request that Claude
+has already, but what is said afterwards is for commands."
+  (unless (voice-away voice)
+    (incf (voice-pauses voice))
+    (setf (voice-away voice) (get-internal-real-time))
+    (when (eq :claude (voice-mode voice))
+      (if (claude-process (voice-claude voice))
+          (setf (voice-mode voice) :commands)
+          (speak-to app voice :commands)))))
+
+(defun resume-voice (voice) (setf (voice-away voice) nil))
+
+(defun give-way (app voice)
+  "Another viewer has opened the microphone."
+  (pause-voice app voice)
+  (say app "Another viewer listens now. This one goes on when its window gets the keyboard again"))
+
+(defun note-focus (app focused)
+  "The window has the keyboard now, or not."
+  (setf (app-focused app) focused)
+  (let ((voice (app-voice app)))
+    (when voice (if focused (resume-voice voice) (pause-voice app voice)))))
 
 (defun obey (app voice text)
   "Do what the spoken TEXT means, or ask which thing it means."
@@ -460,7 +497,8 @@ nothing else is worth a question."
     (choose app (format nil "Which one? Say its number, or cancel. ~A: " what) choices)
     (setf (voice-choices voice) (cons (app-minibuffer app) (mapcar #'cdr choices)))))
 
-;;; If several viewers run, only the one where this was turned on last should obey.
+;;; It listens only while its window has the keyboard, so of several viewers only one does. In case
+;;; two of them think so, the one that has opened the microphone last goes on.
 
 (defun microphone-file ()
   (uiop:parse-native-namestring
@@ -495,7 +533,6 @@ are other projects to open."
 
 (defun listen-to-microphone (app voice model)
   "Hear and obey until VOICE is stopped. This runs in a thread of its own."
-  (take-microphone)
   (when (parakeet-there-p) (setf (voice-parakeet voice) (start-parakeet)))
   (every-second app voice)
   (unwind-protect (listen-until-stopped app voice model)
@@ -503,31 +540,58 @@ are other projects to open."
     (when (voice-spare voice) (dismiss (shiftf (voice-spare voice) nil)))
     (when (voice-parakeet voice) (end-parakeet (voice-parakeet voice)))))
 
+(defparameter *away-delay* 0.3
+  "For how many seconds the microphone stays open without the focus, which can flicker. Nothing
+that comes from it then is used.")
+
+(defun seconds-since (time)
+  (/ (- (get-internal-real-time) time) internal-time-units-per-second))
+
 (defun listen-until-stopped (app voice model)
-  (let* ((name (voice-microphone voice)) (device (open-chosen-microphone app name))
-         (ear (make-ear)))
-    (setf (voice-last-sound voice) (get-universal-time))
-    (unwind-protect
-         (cffi:with-foreign-object (buffer :int16 *frame-size*)
-           (loop for turn from 1
-                 until (voice-stop voice)
-                 do (unless (equal name (voice-microphone voice)) ; the user has chosen another
-                      (close-microphone (shiftf device nil))
-                      (setf name (voice-microphone voice)
-                            device (open-chosen-microphone app name)
-                            ear (make-ear)
-                            (voice-last-sound voice) (get-universal-time)))
-                    ;; About once in a second
-                    (when (zerop (mod turn 40))
-                      (unless (microphone-ours-p) (error "Another viewer listens now"))
-                      (every-second app voice))
-                    (let ((frame (read-frame device buffer)))
-                      (cond (frame
-                             (measure-sound voice ear frame)
-                             (take-frame app voice model ear frame))
-                            (t (keep-ready app voice model ear)
-                               (sleep 0.02))))))
-      (when device (close-microphone device)))))
+  "Take what the microphone hears. It is closed while the window doesn't have the keyboard."
+  (let ((name nil) (device nil) (ear (make-ear)) (pauses (voice-pauses voice)))
+    (flet ((close-it () (when device (close-microphone (shiftf device nil)))))
+      (unwind-protect
+           (cffi:with-foreign-object (buffer :int16 *frame-size*)
+             (loop for turn from 1
+                   for away = (voice-away voice)
+                   until (voice-stop voice)
+                   do ;; What was being said when the keyboard went elsewhere is dropped.
+                      (unless (= pauses (voice-pauses voice))
+                        (setf pauses (voice-pauses voice)
+                              (voice-level voice) nil)
+                        (forget-trial voice)
+                        (forget-frames ear))
+                      ;; About once in a second
+                      (when (zerop (mod turn 40)) (every-second app voice))
+                      (cond (away
+                             (setf (voice-state voice) :paused)
+                             (when device
+                               (drop-sound device)
+                               (when (> (seconds-since away) *away-delay*) (close-it)))
+                             (keep-ready app voice model ear)
+                             (sleep 0.02))
+                            ((null device)
+                             (take-microphone)
+                             (setf name (voice-microphone voice)
+                                   device (open-chosen-microphone app name)
+                                   (voice-last-sound voice) (get-universal-time)
+                                   (voice-state voice) :listening))
+                            ((not (equal name (voice-microphone voice))) ; the user has chosen another
+                             (close-it)
+                             (setf ear (make-ear)))
+                            ((and (zerop (mod turn 40)) (not (microphone-ours-p)))
+                             (run-in-viewer app (lambda () (give-way app voice)))
+                             ;; Until that has happened
+                             (loop until (or (voice-away voice) (voice-stop voice)) do (sleep 0.02)))
+                            (t
+                             (let ((frame (read-frame device buffer)))
+                               (cond (frame
+                                      (measure-sound voice ear frame)
+                                      (take-frame app voice model ear frame))
+                                     (t (keep-ready app voice model ear)
+                                        (sleep 0.02))))))))
+        (close-it)))))
 
 (defun keep-ready (app voice model ear)
   "See that Parakeet, or a Whisper, can take the next sound."
@@ -633,19 +697,19 @@ it depends on the project, so the answer comes a little later."
 (defun finish-trial (app voice)
   "Wait for the text of what was said, and do it."
   (setf (voice-state voice) :thinking)
-  (loop until (or (voice-stop voice)
+  (loop until (or (voice-stop voice) (voice-away voice)
                   (and (scribe-done (voice-trial voice))
                        ;; What has failed with Parakeet is tried once more.
                        (not (and (voice-parakeet voice) (scribe-problem (voice-trial voice))))))
         do (sleep 0.01)
            (when (voice-parakeet voice) (replace-parakeet app voice (speech-model))))
-  (let ((trial (voice-trial voice)))
-    (unless (voice-stop voice)
+  (let ((trial (voice-trial voice)) (pauses (voice-pauses voice)))
+    (unless (or (voice-stop voice) (voice-away voice))
       (let ((text (scribe-text trial)))
         (when (scribe-problem trial) (error "~A" (scribe-problem trial)))
         (setf (voice-trial voice) nil)
         (run-in-viewer app (lambda ()
-                             (unless (voice-stop voice)
+                             (unless (or (voice-stop voice) (/= pauses (voice-pauses voice)))
                                (handler-case (take-text app voice text)
                                  (error (condition) (say app "~A" condition))))))))))
 
@@ -659,7 +723,8 @@ it depends on the project, so the answer comes a little later."
 (defun start-voice (app)
   (let* ((settings (voice-settings)) (model (speech-model))
          (voice (make-voice :microphone (getf settings :microphone)
-                            :volume (getf settings :volume))))
+                            :volume (getf settings :volume)
+                            :away (if (app-focused app) nil (get-internal-real-time)))))
     (setf (app-voice app) voice
           (voice-thread voice)
           (bt:make-thread
@@ -676,7 +741,8 @@ it depends on the project, so the answer comes a little later."
 (defun stop-voice (app)
   (let ((voice (shiftf (app-voice app) nil)))
     (when voice
-      (when (eq :claude (voice-mode voice)) (speak-to app voice :commands))
+      (leave-claude app voice)
+      (setf (voice-mode voice) :commands)
       (setf (voice-stop voice) t)
       (say app "Not listening any more"))))
 

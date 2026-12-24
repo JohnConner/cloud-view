@@ -53,3 +53,13 @@
   `a-shared-library-keeps-nothing-open`.
 - **Rule**: when dependencies decide whether projects belong together, try it with a library that both use. If what
   a rule does goes against what James asked for, change the rule or ask.
+
+## The tests ran on another copy
+
+- **What went wrong**: in a worktree all tests passed, but there were no more checks than before the new ones. They
+  were those of `master`.
+- **Why**: `local-projects` had just got a link `cloud-view` to the main copy. `asdf:test-system` looks for the
+  system again after `asdf:load-asd`, and the link won.
+- **Fix**: `(push (truename "./") asdf:*central-registry*)` in place of `asdf:load-asd`. That place is searched first.
+- **Rule**: after adding tests, see that the number of checks has grown, and that the log compiles files of the copy
+  that is meant.

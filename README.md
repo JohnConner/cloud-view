@@ -265,7 +265,7 @@ made with `save-lisp-and-die`. The manual says
 
 ### Speaking to it
 
-The viewer listens from the start, once the speech program is there:
+The viewer listens from the start while its window has the keyboard, once the speech program is there:
 
 - **Commands** are set phrases, and need no word before them: "pan left", "rotate clockwise thirty degrees",
   "zoom in three times", "zoom in on path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests", "open project school tracker".
@@ -280,7 +280,8 @@ A short pause ends what you say.
 Parakeet, or Whisper if that isn't there, writes down what you say, on your own computer. Parakeet is
 faster, and knows all names in the project. What you say to Claude is sent to Claude as
 text, and so is what it looks at in the viewer. What you say without that word stays on your
-computer, and does nothing unless all of it is a command. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
+computer, and does nothing unless all of it is a command. The microphone is closed while another
+window has the keyboard. A notice shows who is listening, and `C-c v` turns the microphone off and on. `C-c i`
 chooses the microphone and sets the input volume, with a meter that shows whether you are heard. The
 [manual](docs/manual.md#speaking-to-it) lists all phrases.
 
@@ -608,7 +609,8 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 ### Working on it
 
 Run the tests with `(ql:quickload :cloud-view/tests)` and then
-`(asdf:test-system :cloud-view)`.
+`(asdf:test-system :cloud-view)`. If a link in `local-projects` leads to another copy, put this directory
+into `asdf:*central-registry*` before, or that copy is tested.
 
 The help page is made from the commands themselves. After changing one, run
 `(ast-graph::write-help-file)`; the tests fail if the page is out of date.

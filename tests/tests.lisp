@@ -4201,6 +4201,192 @@ place of the library. It sees SOUND, the bytes, and WORDS, how many it should kn
         (settle)
         (is (< 4.5 (/ (size) start) 5.5))))))
 
+;;; Listening only while the window has the keyboard
+
+(defun call-with-listener (function &key (text "Pan left.") (ours (constantly t)))
+  "Run a listening thread with a microphone and a recognizer that are stand-ins. Calls FUNCTION
+with the app, its voice, and a function that says which microphones were opened and closed, latest
+first. While SPEAK is true, which the fourth argument sets, someone speaks. The fifth sets whether the
+recognizer has finished."
+  (let* ((app (app-at (outer))) (voice (ast-graph::make-voice)) (log '()) (speak nil) (done t)
+         (ast-graph::*trial-frames* 2))
+    (setf (ast-graph::app-voice app) voice)
+    (with-replaced (ast-graph::open-chosen-microphone (lambda (app name)
+                                                        (declare (ignore app name))
+                                                        (push :open log) 1))
+      (with-replaced (ast-graph::close-microphone (lambda (device)
+                                                    (declare (ignore device))
+                                                    (push :closed log)))
+        (with-replaced (ast-graph::drop-sound #'identity)
+          (with-replaced (ast-graph::take-microphone (constantly nil))
+            (with-replaced (ast-graph::microphone-ours-p ours)
+              (with-replaced (ast-graph::keep-ready (constantly nil))
+                (with-replaced (ast-graph::dismiss #'identity)
+                  (with-replaced (ast-graph::read-frame
+                                  (lambda (device buffer)
+                                    (declare (ignore device buffer))
+                                    (sleep 0.002)
+                                    (first (sound 0.03 (if speak 5000 60)))))
+                    (with-replaced (ast-graph::begin-trial
+                                    (lambda (voice model samples)
+                                      (declare (ignore model samples))
+                                      (let ((scribe (ast-graph::make-scribe :given t)))
+                                        (setf (ast-graph::voice-trial voice) scribe)
+                                        (bt:make-thread
+                                         (lambda ()
+                                           (loop until done do (sleep 0.005))
+                                           (setf (ast-graph::scribe-text scribe) text
+                                                 (ast-graph::scribe-done scribe) t))))))
+                      (let ((thread (bt:make-thread
+                                     (lambda ()
+                                       (ast-graph::listen-until-stopped app voice #p"model")))))
+                        (unwind-protect
+                             (funcall function app voice (lambda () log)
+                                      (lambda (value) (setf speak value))
+                                      (lambda (value) (setf done value)))
+                          (setf done t (ast-graph::voice-stop voice) t)
+                          (bt:join-thread thread))
+                        log))))))))))))
+
+(defun window-event (app name)
+  (ast-graph::handle-window-event
+   app (ecase name
+         (:gained sdl2-ffi:+sdl-windowevent-focus-gained+)
+         (:lost sdl2-ffi:+sdl-windowevent-focus-lost+)
+         (:minimized sdl2-ffi:+sdl-windowevent-minimized+)
+         (:resized sdl2-ffi:+sdl-windowevent-size-changed+))
+   800 600))
+
+(test listening-only-with-the-keyboard
+  (let ((log (call-with-listener
+              (lambda (app voice log speak done)
+                (declare (ignore speak done))
+                (flet ((state-p (state) (wait-until app (lambda () (eq state (ast-graph::voice-state voice))))))
+                  (is-true (wait-until app (lambda () (equal '(:open) (funcall log)))))
+                  (window-event app :resized)
+                  (is (null (ast-graph::voice-paused-p voice)))
+                  (dolist (event '(:lost :minimized))
+                    (window-event app event)
+                    (is-true (ast-graph::voice-paused-p voice) "At once")
+                    (is (search "PAUSED" (first (ast-graph::describe-voice voice))))
+                    (is (search "Paused" (ast-graph::describe-sound voice)))
+                    (is-true (wait-until app (lambda () (eq :closed (first (funcall log))))))
+                    (is-true (state-p :paused))
+                    (is (eq voice (ast-graph::app-voice app)) "It is still turned on")
+                    (window-event app :gained)
+                    (is-true (wait-until app (lambda () (eq :open (first (funcall log))))))
+                    (is-true (state-p :listening))
+                    (is (search "LISTENING FOR COMMANDS" (first (ast-graph::describe-voice voice)))))
+                  ;; A flicker doesn't close it.
+                  (window-event app :lost)
+                  (sleep 0.05)
+                  (window-event app :gained)
+                  (is (null (wait-until-later app (lambda () (eq :closed (first (funcall log))))))))))))
+    (is (equal '(:closed :open :closed :open :closed :open) log) "Closed at the end")))
+
+(test what-is-said-when-the-keyboard-goes
+  (let ((taken '()))
+    (flet ((left () (count "Pan left." taken :test #'string=)))
+      (with-replaced (ast-graph::take-text (lambda (app voice text)
+                                             (declare (ignore app voice))
+                                             (push text taken)))
+        (call-with-listener
+         (lambda (app voice log speak done)
+           (declare (ignore log))
+           (flet ((say-it ()
+                    (funcall speak t) (sleep 0.1) (funcall speak nil))
+                  (hearing-p ()
+                    (wait-until app (lambda () (eq :hearing (ast-graph::voice-state voice))))))
+             (say-it)
+             (is-true (wait-until app (lambda () (= 1 (left)))))
+             ;; In the middle of a word, even if the window has it back at once
+             (funcall speak t)
+             (is-true (hearing-p))
+             (window-event app :lost)
+             (funcall speak nil)
+             (sleep 0.05)
+             (window-event app :gained)
+             (is (null (wait-until-later app (lambda () (< 1 (left))))))
+             ;; While it is being written down
+             (funcall done nil)
+             (say-it)
+             (is-true (wait-until app (lambda () (eq :thinking (ast-graph::voice-state voice)))))
+             (window-event app :lost)
+             (funcall done t)
+             (is (null (wait-until-later app (lambda () (< 1 (left))))))
+             (say-it)                   ; to another window
+             (window-event app :gained)
+             (is (null (wait-until-later app (lambda () (< 1 (left))))))
+             ;; When it is written down already, but not done yet
+             (say-it)
+             (loop repeat 100
+                   until (ast-graph::app-results app) do (sleep 0.01))
+             (sleep 0.3)
+             (window-event app :lost)
+             (window-event app :gained)
+             (is (null (wait-until-later app (lambda () (< 1 (left))))))
+             ;; And then it hears again.
+             (say-it)
+             (is-true (wait-until app (lambda () (= 2 (left))))))))))))
+
+(test two-viewers-that-listen
+  (let ((ours t))
+    (call-with-listener
+     (lambda (app voice log speak done)
+       (declare (ignore speak done))
+       (is-true (wait-until app (lambda () (funcall log))))
+       (setf ours nil)
+       (is-true (wait-until app (lambda () (eq :closed (first (funcall log))))))
+       (is (search "Another viewer listens" (app-message app)))
+       (is (eq voice (ast-graph::app-voice app)))
+       (setf ours t)
+       (window-event app :gained)
+       (is-true (wait-until app (lambda () (eq :open (first (funcall log)))))))
+     :ours (lambda () ours))))
+
+(test claude-goes-on-without-the-keyboard
+  (let ((controls '()) (stopped 0))
+    (with-replaced (ast-graph::start-control (lambda (app &optional directory)
+                                               (declare (ignore app directory))
+                                               (push :on controls)))
+      (with-replaced (ast-graph::stop-control (lambda (app) (declare (ignore app)) (push :off controls)))
+        (with-replaced (ast-graph::stop-claude (lambda (claude)
+                                                 (setf (ast-graph::claude-process claude) nil)
+                                                 (incf stopped)))
+          (with-replaced (ast-graph::claude-program (lambda () "claude"))
+            (let* ((app (app-at (outer))) (voice (ast-graph::make-voice)) (claude (ast-graph::voice-claude voice)))
+              (setf (ast-graph::app-voice app) voice)
+              ;; Without a request, that ends as with "view command".
+              (ast-graph::speak-to app voice :claude)
+              (window-event app :lost)
+              (is (eq :commands (ast-graph::voice-mode voice)))
+              (is (equal '(:off :on) controls))
+              (window-event app :gained)
+              (ast-graph::speak-to app voice :claude)
+              (setf (ast-graph::claude-process claude) :at-work stopped 0)
+              (window-event app :lost)
+              (is (eq :commands (ast-graph::voice-mode voice)) "What is said later is for commands")
+              (is (search "Claude goes on" (second (ast-graph::describe-voice voice))))
+              (ast-graph::leave-claude-in-time app voice)
+              (is (= 0 stopped))
+              (is (eq :on (first controls)) "It can still drive")
+              (window-event app :gained)
+              (is (search "CLAUDE IS AT WORK" (first (ast-graph::describe-voice voice))))
+              ;; Once it has answered, it can't any more.
+              (setf (ast-graph::claude-process claude) nil)
+              (ast-graph::leave-claude-in-time app voice)
+              (is (eq :off (first controls)))
+              ;; Turning the microphone off ends it as well.
+              (ast-graph::speak-to app voice :claude)
+              (setf (ast-graph::claude-process claude) :at-work)
+              (window-event app :lost)
+              (ast-graph::stop-voice app)
+              (is (eq :off (first controls)))
+              (is (null (ast-graph::claude-process claude)))
+              ;; Nothing turns it on again.
+              (window-event app :gained)
+              (is (null (ast-graph::app-voice app))))))))))
+
 (test the-closing-word
   (flet ((closed (text rest ends)
            (is (equal (list rest ends)

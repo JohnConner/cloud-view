@@ -78,7 +78,7 @@ their own, such as [packages](#packages), explain them at the top.
 - **Violet**, at the lower right: other programs can drive the viewer. It has the last thing that
   one did, and a click stops it. See
   [Letting another program drive](#letting-another-program-drive).
-- **Green, orange or red**, at the lower right: the microphone is on. Green takes commands, and with orange what you say goes to Claude. Red says why the last
+- **Green, orange or red**, at the lower right: the microphone is on. Green takes commands, and with orange what you say goes to Claude. Gray means that it is closed while another window has the keyboard. Red says why the last
   command did nothing. It has what was heard last, and a click turns it off. See [Speaking to it](#speaking-to-it).
 - **Blue**, at the bottom: code that took next to no time is hidden, and `h` shows it. See
   [Going into a file or a definition](#going-into-a-file-or-a-definition).
@@ -797,8 +797,13 @@ computer if that program sends it somewhere, as Claude Code does with what it re
 
 Once the [speech program](#setting-up-speech) is there, the viewer listens from the start. `C-c v`, or
 saying "stop listening", turns the microphone off, also for the next time, and `C-c v` turns it on
-again. A notice at the lower right shows as long as it is on, with what was heard last. If several
-viewers run, only the last one listens.
+again. A notice at the lower right shows as long as it is on, with what was heard last.
+
+It listens only while its window has the keyboard. When you go to another window, or minimize this one, the
+microphone closes, and what you were saying is dropped. It opens again when you come back, unless you had
+turned it off. A command that was understood is still carried out, and so is a request that Claude has already.
+After the pause what you say is for commands, so say "Claude" again to go on with it. If several viewers run, the
+one with the keyboard listens.
 
 Say a command at any time, without a word before it. For anything else, say "Claude" first, alone or in
 the same breath. The notice is green for commands, and orange while what you say goes to Claude.
@@ -900,7 +905,8 @@ them, and copies those for one of them if you like. The viewer doesn't run them.
 - **Parakeet** is used if it is there. It needs a directory with the library
   [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), version 0.6, and a model whose name
   is like `parakeet-*.gguf`, together 800 MB. The commands get them for Linux on x86-64, and check that
-  the files are the right ones. It takes about 1.2 GB of memory while the viewer listens.
+  the files are the right ones. It takes about 1.2 GB of memory, also while the viewer
+  pauses because another window has the keyboard, so that it can go on at once. `C-c v` gives that back.
 - **Whisper** is smaller. It needs the program `whisper-cli` and one of its models. The largest one whose
   name is like `ggml-*.bin` is used, so you can try a larger one, which hears better and takes longer. If
   Parakeet stops working, Whisper goes on if it is there, and a message says so.

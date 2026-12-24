@@ -53,7 +53,8 @@
 (defun describe-sound (voice)
   "What to do about how loud it is, or NIL, and whether that is a warning."
   (let ((level (voice-level voice)) (time (get-universal-time)))
-    (cond ((eq :thinking (voice-state voice)) "Writing down what you said...")
+    (cond ((voice-paused-p voice) "Paused: another window has the keyboard.")
+          ((eq :thinking (voice-state voice)) "Writing down what you said...")
           ((null level) "Waiting for sound...")
           ((< (- time (voice-cut-off voice)) 3)
            (values "Too loud for the microphone. Turn it down in the system's sound settings." t))

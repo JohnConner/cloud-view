@@ -737,23 +737,33 @@ and that the microphone is on. A click stops it."
                     (clip (format nil "Last: ~A" (or (app-control-last app) "nothing yet")) 46))))
     (when voice
       (apply #'draw-corner-notice app
-             (if (voice-trouble voice)
-                 '(1.0 0.45 0.50)
-                 (ecase (voice-mode voice)
-                   (:commands '(0.45 0.93 0.72)) (:claude '(1.0 0.62 0.45))))
+             (cond ((voice-paused-p voice) '(0.66 0.68 0.74))
+                   ((voice-trouble voice) '(1.0 0.45 0.50))
+                   (t (ecase (voice-mode voice)
+                        (:commands '(0.45 0.93 0.72)) (:claude '(1.0 0.62 0.45)))))
              "C-c v" height (describe-voice voice)))))
+
+(defun voice-paused-p (voice)
+  "True while the microphone is closed because another window has the keyboard, or not open yet."
+  (and (or (voice-away voice) (eq :paused (voice-state voice))) t))
 
 (defun describe-voice (voice)
   "The lines of the notice about the microphone."
-  (let ((heard (voice-heard voice)) (trouble (voice-trouble voice)) (state (voice-state voice)))
+  (let ((heard (voice-heard voice)) (trouble (voice-trouble voice)) (state (voice-state voice))
+        (working (claude-process (voice-claude voice))))
     (list (format nil "~A  C-c v turns it off"
-                  (cond ((eq :thinking state) "WRITING DOWN WHAT YOU SAID...")
-                        ((and (eq :claude (voice-mode voice)) (claude-process (voice-claude voice)))
-                         "CLAUDE IS AT WORK.")
+                  (cond ((voice-paused-p voice) "PAUSED, NOT LISTENING.")
+                        ((eq :thinking state) "WRITING DOWN WHAT YOU SAID...")
+                        ((and working (eq :claude (voice-mode voice))) "CLAUDE IS AT WORK.")
+                        (working "LISTENING FOR COMMANDS. CLAUDE IS AT WORK.")
                         (t (ecase (voice-mode voice)
                              (:commands "LISTENING FOR COMMANDS.")
                              (:claude "WHAT YOU SAY GOES TO CLAUDE.")))))
-          (cond (trouble (format nil "~A: ~A" trouble heard))
+          (cond ((voice-paused-p voice)
+                 (if working
+                     "Claude goes on, and its answer comes here"
+                     "It goes on when this window has the keyboard again"))
+                (trouble (format nil "~A: ~A" trouble heard))
                 (heard (format nil "Heard: ~A" heard))
                 (t (ecase (voice-mode voice)
                      (:commands "Say: zoom in on, and a name, or: Claude.  C-c i: microphone")

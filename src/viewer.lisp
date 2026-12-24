@@ -156,6 +156,20 @@
              (or (null (app-minibuffer app)) (minibuffer-pick (app-minibuffer app))) (not (app-help-p app))
              (node-under-mouse app))))
 
+(defun handle-window-event (app event width height)
+  "EVENT is the number of one of SDL's window events, and WIDTH and HEIGHT are what it says."
+  (cond ((= event sdl2-ffi:+sdl-windowevent-size-changed+)
+         (setf (app-width app) (max 1 width) (app-height app) (max 1 height)))
+        ((= event sdl2-ffi:+sdl-windowevent-leave+) (setf (app-mouse-x app) -1000))
+        ((= event sdl2-ffi:+sdl-windowevent-focus-gained+) (note-focus app t))
+        ((or (= event sdl2-ffi:+sdl-windowevent-focus-lost+)
+             (= event sdl2-ffi:+sdl-windowevent-minimized+))
+         (note-focus app nil))))
+
+(defun window-focused-p (window)
+  "Whether WINDOW has the keyboard now. It can open behind others."
+  (logtest sdl2-ffi:+sdl-window-input-focus+ (sdl2-ffi.functions:sdl-get-window-flags window)))
+
 (defvar *running-app* nil "The APP whose window opened last.")
 
 (defun run-viewer (app)
@@ -191,13 +205,11 @@
               (app-window app) win)
         (sdl2-ffi.functions:sdl-start-text-input)
         (funcall shown)
+        (note-focus app (window-focused-p win))
         (when (listens-from-start-p) (start-voice app))
         (sdl2:with-event-loop (:method :poll)
           (:windowevent (:event event :data1 width :data2 height)
-                        (when (= event sdl2-ffi:+sdl-windowevent-size-changed+)
-                          (setf (app-width app) (max 1 width) (app-height app) (max 1 height)))
-                        (when (= event sdl2-ffi:+sdl-windowevent-leave+)
-                          (setf (app-mouse-x app) -1000)))
+                        (handle-window-event app event width height))
           (:mousewheel (:y y :precise-y precise)
                        (handle-wheel app y (precise-amount y precise)))
           (:mousemotion (:x x :y y :xrel dx :yrel dy) (handle-motion app x y dx dy))
