@@ -30,6 +30,8 @@
   "System name -> file, for .asd files that were opened by path.")
 (defvar *other-asds* (make-hash-table :test 'equal :synchronized t)
   "System name -> file, for systems in an .asd file that is named after another one.")
+(defvar *known-asds* (make-hash-table :test 'equal :synchronized t)
+  "System name -> file, for what SCAN-PROJECTS has found.")
 (defvar *package-systems* (make-hash-table :test 'equal :synchronized t)
   "Package name -> system name, from REGISTER-SYSTEM-PACKAGES forms.")
 
@@ -42,7 +44,13 @@
   "The .asd file for the system NAME, without loading it, or NIL."
   (or (find-primary-asd-file (primary-name name))
       ;; ASDF, too, knows these only when it has seen the file.
-      (gethash name *other-asds*)))
+      (existing-file (gethash name *other-asds*))
+      ;; Quicklisp doesn't notice a file that was added inside a local project.
+      (existing-file (gethash (primary-name name) *known-asds*))))
+
+(defun existing-file (file)
+  "FILE, unless it is NIL or not there any more."
+  (and file (probe-file file)))
 
 (defun find-primary-asd-file (name)
   (flet ((existing (path)

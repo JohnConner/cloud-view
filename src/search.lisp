@@ -23,27 +23,12 @@
   (write-data-file (search-list-file) (list :cloud-view-search-list projects)))
 
 (defun project-choices ()
-  "An alist from the names of the projects on this machine to where they come from:
-Quicklisp's local-projects first, then its downloaded libraries, then what else ASDF finds."
-  (let ((seen (make-hash-table :test 'equal)) (choices '()))
-    (flet ((add (names origin)
-             (dolist (name (sort (mapcar #'string-downcase names) #'string<))
-               ;; Tests and the like are found with the project they belong to.
-               (unless (or (find #\/ name) (gethash name seen))
-                 (setf (gethash name seen) t)
-                 (push (cons name origin) choices))))
-           (ql (package symbol)
-             (and (find-package package) (uiop:find-symbol* symbol package nil))))
-      (ignore-errors
-       (when (ql :ql :list-local-systems)
-         (add (funcall (ql :ql :list-local-systems)) "local project")))
-      (ignore-errors
-       (when (ql :ql-dist :all-dists)
-         (dolist (dist (funcall (ql :ql-dist :all-dists)))
-           (add (mapcar (ql :ql-dist :name) (funcall (ql :ql-dist :installed-systems) dist))
-                "downloaded library"))))
-      (add (installed-system-names) "found by ASDF"))
-    (nreverse choices)))
+  "An alist from the names of the projects on this machine to where they come from. Tests and the
+like are found with the project they belong to."
+  (when (eq :unknown *projects*) (scan-projects))
+  (loop for project in (known-projects)
+        unless (find #\/ (found-name project))
+          collect (cons (found-name project) (found-origin project))))
 
 (defun typed-projects (text)
   "The designators in TEXT, which has a name or path, or several with spaces, commas or
@@ -133,21 +118,21 @@ line breaks between them. The second value has those that there are none of."
   (say app "~D project~:P to search. s searches them and what you have opened"
        (length (search-list-projects list))))
 
+(defun rows-to-choose (projects)
+  "PROJECTS and all others, with where they come from. Those on the list come first, and keep
+their place while this is open."
+  (let ((choices (project-choices)))
+    (append (loop for name in projects
+                  collect (or (assoc name choices :test #'string=)
+                              (cons name (if (path-designator-p name) "path" "not found"))))
+            (remove-if (lambda (choice) (member (car choice) projects :test #'string=)) choices))))
+
 (setf *command-group* "Searching many projects")
 
 (defcommand edit-search-list ("l") (app)
   "Choose the projects that s searches"
-  (let* ((projects (read-search-list)) (choices (project-choices))
-         (list (make-search-list
-                :projects projects
-                ;; Those on the list come first. They keep their place while this is open.
-                :choices (append (loop for name in projects
-                                       collect (or (assoc name choices :test #'string=)
-                                                   (cons name (if (path-designator-p name)
-                                                                  "path" "not found"))))
-                                 (remove-if (lambda (choice)
-                                              (member (car choice) projects :test #'string=))
-                                            choices)))))
+  (let* ((projects (read-search-list))
+         (list (make-search-list :projects projects :choices (rows-to-choose projects))))
     (flet ((guarded (function &rest arguments)
              (lambda ()
                (handler-case (apply function app list arguments)
@@ -170,7 +155,16 @@ line breaks between them. The second value has those that there are none of."
                    (cons "C-j" (guarded #'accept-project))
                    (cons "M-a" (guarded #'change-all-shown t))
                    (cons "M-d" (guarded #'change-all-shown nil))))
-      (setf (search-list-minibuffer list) (app-minibuffer app)))))
+      (setf (search-list-minibuffer list) (app-minibuffer app))
+      (look-for-projects app (lambda ()
+                               (setf (search-list-choices list)
+                                     (append (rows-to-choose projects)
+                                             ;; What was typed meanwhile
+                                             (remove-if (lambda (choice)
+                                                          (assoc (car choice) (rows-to-choose projects)
+                                                                 :test #'string=))
+                                                        (search-list-choices list))))
+                               (refresh-matches app (search-list-minibuffer list)))))))
 
 ;;; What is in the projects
 

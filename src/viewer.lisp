@@ -163,6 +163,7 @@
                     (error (condition)
                       (say app "Emacs can't reach this viewer: ~A" condition)
                       nil))))
+    (look-for-projects app)
     (unwind-protect (run-window app)
       (setf (app-window app) nil)
       (end-tracing app)

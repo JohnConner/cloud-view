@@ -195,21 +195,33 @@
 
 (defun stems (words) (mapcar #'word-stem (uiop:split-string words)))
 
-(defun words-for-speech (visit)
-  "The words of the commands, and the names of what VISIT has, as one says them. A name that is
+(defun own-project-p (project)
+  (member (found-origin project) '("local project" "opened from a path") :test #'string=))
+
+(defun words-for-speech (visit &optional (projects (known-projects)))
+  "The words of the commands, and the names of PROJECTS and of what VISIT has, as one says them. A name that is
 a command but for an ending, like zoomed-in, is left out, so that the command wins."
   (let ((known (make-hash-table :test #'equal)) (names '()) (count 0))
     (dolist (words *command-words*) (setf (gethash (stems words) known) t))
-    (flet ((add (node)
-             (let* ((name (said-name (node-label node))) (stems (stems name)))
+    (flet ((add (name)
+             (let* ((name (said-name name)) (stems (stems name)))
                (when (and (< count *most-names*) (string/= "" name)
                           (not (gethash name known)) (not (gethash stems known)))
                  (setf (gethash name known) t)
                  (incf count)
                  (push name names)))))
+      ;; If there are too many, the user's own projects matter most, then the files and packages
+      ;; on screen, and the libraries least.
+      (dolist (project projects)
+        (when (own-project-p project)
+          (add (found-name project))
+          (when (found-directories project) (add (first (found-directories project))))))
       (when visit
-        ;; If there are too many, the files and packages matter most.
         (let ((nodes (remove-if #'node-owner (graph-nodes (visit-graph visit)))))
-          (loop for node across nodes when (or (hub-p node) (cube-p node)) do (add node))
-          (loop for node across nodes unless (or (hub-p node) (cube-p node)) do (add node)))))
+          (loop for node across nodes when (or (hub-p node) (cube-p node)) do (add (node-label node)))
+          (loop for node across nodes
+                unless (or (hub-p node) (cube-p node)) do (add (node-label node)))))
+      (dolist (project projects)
+        ;; Nobody says the slash of a part like ironclad/digests.
+        (unless (find #\/ (found-name project)) (add (found-name project)))))
     (append *command-words* (nreverse names))))

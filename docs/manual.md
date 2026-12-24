@@ -7,6 +7,7 @@ overview, the setup and the table of keys, and says where the data and cache dir
 ## Contents
 
 - [What you see](#what-you-see): [lines](#the-colors-of-lines), [notices](#notices), [version](#the-version)
+- [Projects to open](#projects-to-open)
 - [Loading](#loading)
 - [Mouse](#mouse)
 - [Levels of detail](#levels-of-detail)
@@ -88,6 +89,31 @@ The upper right corner and the window's title have the version and the git commi
 that runs, for example `0.2.0 3a51540`. A `+` after it means that files had been changed since
 that commit. It is noted when the viewer starts, so after an update the old one stays there
 until you start the viewer again.
+
+## Projects to open
+
+`C-x C-f` lists the projects that can be opened by name, and so does saying "open project". Type a part of the
+name. A space does for a hyphen, and the name of the directory counts too. A path works for anything else.
+
+The list has what this SBCL would find itself, in this order:
+
+- what is in Quicklisp's `local-projects`, including links to directories elsewhere
+- what you have opened from a path since the viewer started
+- the libraries that Quicklisp has downloaded
+- what ASDF finds in its other places: `asdf:*central-registry*`, and the
+  [source registry](https://asdf.common-lisp.dev/asdf.html#Controlling-where-ASDF-searches-for-systems), which
+  is `~/common-lisp`, `CL_SOURCE_REGISTRY` and ASDF's configuration files, among others.
+
+A project in any other directory isn't found by name until you open it by its path once. To have it on the
+list always, put a link to it into `local-projects`:
+
+```sh
+ln -s ~/code/my-project ~/quicklisp/local-projects/
+```
+
+The viewer looks in the background when it starts, when the list opens, and when a name isn't on it, so a new
+project needs no restart. It only looks for files, and evaluates nothing. For that reason it leaves out entries
+of `asdf:*central-registry*` that are expressions and not paths.
 
 ## Loading
 
@@ -719,7 +745,7 @@ driven. `cloud-view --tell help` lists all commands.
 
 | To drive | |
 |---|---|
-| `open PROJECT`, `back`, `forward`, `refresh` | the project |
+| `open PROJECT`, `back`, `forward`, `refresh` | the project. A name is enough for all that [can be opened by name](#projects-to-open) |
 | `select NAME`, `zoom-on NAME` | find something, or also bring it to the middle, large |
 | `focus [NAME]` | select something and bring it to the middle. The zoom and the rotation stay as they are |
 | `pan left`, `right`, `up` or `down`, `[PERCENT]` | look further to that side, by a quarter of the window or as much as you say |
@@ -791,7 +817,9 @@ has nothing with the name that you said, the notice turns red and says so.
 | "profile", "get me a memory and CPU profile on file reader" | measure the test suite, and show that part |
 | "memory", "hide unused code", "stop profiling" | with timings. "Stop" alone counts only during a run, and "refresh" alone only without one, because it ends the run |
 | "run the tests", "run test packages", "coverage" | the same as `C-c t` and `r` |
-| "open project ...", "back", "forward", "refresh" | the project |
+| "open project school tracker", "open library cl ppcre" | open any project that [can be opened by name](#projects-to-open) |
+| "open project" | the same list as `C-x C-f`, to choose with the keyboard or the mouse |
+| "back", "forward", "refresh" | the project |
 
 **Names** are said the way they read, without hyphens and stars: "path reset" is `path-reset`, and
 "main" is `main.lisp`. The kind can come first: "function run", "macro with opened code", "package
@@ -865,8 +893,8 @@ them, and copies those for one of them if you like. The viewer doesn't run them.
 used even if Parakeet is there. To go from Whisper to Parakeet, take the commands from
 [here](#commands-for-parakeet), or remove the model from `speech/` and press `C-c v`.
 
-**What it expects to hear.** Parakeet gets the words of the commands, and the names of all packages, files
-and definitions in the project, up to 3000. The viewer takes them from the source once, when you open the
+**What it expects to hear.** Parakeet gets the words of the commands, the names of your own projects, those of
+all packages, files and definitions in the open one, and those of libraries, up to 3000 names. The viewer takes them from the source once, when you open the
 project. A name that is like a command but for its ending, such as `zoomed-in`, is left out, so that the
 command wins. Whisper has only room for some names that are on screen.
 

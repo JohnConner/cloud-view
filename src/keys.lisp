@@ -65,6 +65,14 @@
     (when (minibuffer-change mini)
       (funcall (minibuffer-change mini) (minibuffer-text mini)))))
 
+(defun refresh-matches (app mini)
+  "Look for the matches again if MINI still asks. What is highlighted stays so."
+  (when (eq mini (app-minibuffer app))
+    (let* ((index (minibuffer-index mini)) (chosen (and index (nth index (minibuffer-matches mini)))))
+      (update-matches app)
+      (let ((place (and chosen (position chosen (minibuffer-matches mini) :test #'equal))))
+        (when place (setf (minibuffer-index mini) place))))))
+
 (defun read-from-minibuffer (app prompt accept &rest options)
   (setf (app-minibuffer app) (apply #'make-minibuffer :prompt prompt :accept accept options)
         (app-help-p app) nil
@@ -249,21 +257,18 @@
 
 (setf *command-group* "Moving between projects")
 
-(defun system-names (app)
-  (when (eq :unknown (app-system-names app))
-    (setf (app-system-names app) (installed-system-names)))
-  (app-system-names app))
-
 (defcommand find-project ("C-x C-f") (app)
   "Open a project by system name, package name or path"
-  (let ((systems (matching (system-names app))))
-    (read-from-minibuffer app "Open project: "
-                          (lambda (text)
-                            (unless (string= text "") (visit-designator app text)))
-                          :candidates (lambda (text)
-                                        (if (path-designator-p text)
-                                            (path-candidates text)
-                                            (funcall systems text))))))
+  (read-from-minibuffer app "Open project: "
+                        (lambda (text)
+                          (unless (string= text "") (visit-designator app text)))
+                        :candidates (lambda (text)
+                                      (if (path-designator-p text)
+                                          (path-candidates text)
+                                          (project-candidates text))))
+  ;; There may be new ones.
+  (let ((mini (app-minibuffer app)))
+    (look-for-projects app (lambda () (refresh-matches app mini)))))
 
 (defcommand switch-to-package ("C-x b") (app)
   "Switch to a project already on the trail"

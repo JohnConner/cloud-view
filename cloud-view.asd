@@ -12,6 +12,7 @@
                (:file "reader")
                (:file "system")
                (:file "project")
+               (:file "projects")
                (:file "graph")
                (:file "emacs")
                (:file "profile")

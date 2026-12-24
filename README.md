@@ -266,7 +266,7 @@ made with `save-lisp-and-die`. The manual says
 The viewer listens from the start, once the speech program is there:
 
 - **Commands** are set phrases, and need no word before them: "pan left", "rotate clockwise thirty degrees",
-  "zoom in three times", "zoom in on path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests".
+  "zoom in three times", "zoom in on path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests", "open project school tracker".
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
   numbered list comes up, and you say the number. If something isn't a command, a red notice says so.
 - **"Claude"** comes before anything else: "Claude, what does this function do, and who calls it?" Claude Code
@@ -324,7 +324,7 @@ Meta, as in Emacs, so it does not close the window.
 
 | Keys | |
 |---|---|
-| `C-x C-f` | open a project |
+| `C-x C-f` | open a project, from a list of all that Quicklisp and ASDF find |
 | `C-x b` | switch to a project on the trail |
 | `M-,`, `C-x <right>` | back, forward |
 | `C-x k` | close this project and go back |

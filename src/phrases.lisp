@@ -122,6 +122,7 @@ has no number, because then it may be a name: compile times."
        (list (phrase "edit " name) "edit" :name)
        (list (phrase "open (?:up )?" *article* "((?:file|function|macro|class|method|variable|parameter) .+)")
              "edit" :name)
+       (list (phrase "open (?:up )?(?:the |a |another |my )?(?:project|package|system|library)") "open" "")
        (list (phrase "open (?:up )?" *article* "(?:project|package|system|library) (.+)") "open"
              :name)
        ;; Only a file ends like this, so it needs no word for what it is.
@@ -175,6 +176,7 @@ has no number, because then it may be a name: compile times."
     "zoom in once" "zoom in twice" "zoom in three times" "zoom out four times" "zoom in one more time"
     "focus" "focus on" "focus in on" "focus on this" "center on" "the selection"
     "edit" "edit file" "edit that in Emacs" "open up" "open project"
+    "open another project"
     "open system" "open library" "get me a" "give me" "show me" "make" "memory and CPU profile"
     "profile" "profiling" "run the tests" "start the test suite" "test packages" "test coverage"
     "stop" "end the run" "switch to CPU time" "memory use" "show unused code" "hide unused code"
@@ -275,20 +277,40 @@ others say it too. After zooming so many times there is nothing left to say."
                              finally (return (append new (list left))))))
     (first (last row))))
 
+(defun name-distance (said name)
+  "How far SAID is from NAME, both as SPOKEN-FORM has them: from 0 to 0.4, or NIL if it is further."
+  (let ((longest (max (length said) (length name))))
+    ;; Most names are too long or too short, and need no closer look.
+    (when (and (plusp (length name)) (<= (abs (- (length said) (length name))) (* 0.4 longest)))
+      (let ((distance (/ (edit-distance said name) longest))) (and (<= distance 0.4) distance)))))
+
+(defun closest (things distance limit)
+  "Up to LIMIT of the list THINGS, by what the function DISTANCE says of them, unless that is NIL."
+  (loop for (nil . thing) in (stable-sort (loop for thing in things
+                                                for far = (funcall distance thing)
+                                                when far collect (cons far thing))
+                                          #'< :key #'car)
+        repeat limit
+        collect thing))
+
 (defun similar-names (visit text &optional (limit 5))
   "The nodes whose names sound most like TEXT, the closest first."
   (multiple-value-bind (kind name) (split-kind (squeeze text))
     (let ((said (spoken-form name)))
-      (loop for (nil . node)
-              in (sort (loop for node across (graph-nodes (visit-graph visit))
-                             for label = (spoken-form (node-label node))
-                             for longest = (max (length said) (length label))
-                             ;; Most names are too long or too short, and need no closer look.
-                             when (and (null (node-owner node)) (plusp (length label))
-                                       (or (null kind) (funcall kind node))
-                                       (<= (abs (- (length said) (length label))) (* 0.4 longest)))
-                               append (let ((distance (/ (edit-distance said label) longest)))
-                                        (and (<= distance 0.4) (list (cons distance node)))))
-                       #'< :key #'car)
-            repeat limit
-            collect node))))
+      (closest (coerce (graph-nodes (visit-graph visit)) 'list)
+               (lambda (node)
+                 (and (null (node-owner node)) (or (null kind) (funcall kind node))
+                      (name-distance said (spoken-form (node-label node)))))
+               limit))))
+
+(defun similar-projects (projects text &optional (limit 9))
+  "Those of PROJECTS whose names sound most like TEXT, or have it in them, the closest first."
+  (let ((said (spoken-form text)))
+    (closest projects
+             (lambda (project)
+               (let ((distances (remove nil (mapcar (lambda (name) (name-distance said name))
+                                                    (cons (found-said project)
+                                                          (found-said-directories project))))))
+                 (cond (distances (reduce #'min distances))
+                       ((and (> (length said) 2) (search said (found-said project))) 0.4))))
+             limit)))

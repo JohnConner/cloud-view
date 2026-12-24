@@ -84,28 +84,6 @@ It may leave with THROW, so call it only where nothing is half done.")
                        (file-length in)))
       0))
 
-;;; Finding systems
-
-(defun installed-system-names ()
-  "Every system name we can find on this machine, for completion."
-  (let ((names (and (sbcl-source-directory) (list "sbcl"))))
-    (flet ((add (name) (push (string-downcase name) names))
-           (ql (package symbol)
-             (and (find-package package) (uiop:find-symbol* symbol package nil))))
-      (ignore-errors
-       (asdf:ensure-source-registry)
-       (maphash (lambda (name path) (declare (ignore path)) (add name))
-                (symbol-value (uiop:find-symbol* :*source-registry* :asdf/source-registry))))
-      (ignore-errors
-       (when (ql :ql :list-local-systems)
-         (mapc #'add (funcall (ql :ql :list-local-systems)))))
-      (ignore-errors
-       (when (ql :ql-dist :all-dists)
-         (dolist (dist (funcall (ql :ql-dist :all-dists)))
-           (dolist (system (funcall (ql :ql-dist :installed-systems) dist))
-             (add (funcall (ql :ql-dist :name) system)))))))
-    (sort (remove-duplicates names :test #'string=) #'string<)))
-
 ;;; Reading definitions
 
 (defun designator-name (form)
@@ -125,13 +103,17 @@ It may leave with THROW, so call it only where nothing is half done.")
          (ref-p (cst-form first))
          (ref-name (cst-form first)))))
 
+(defun proper-part (list)
+  "The elements of LIST, which may end with a dot and something else."
+  (loop while (consp list) collect (pop list)))
+
 (defun parse-package-form (form system file start)
   "A PACKAGE-INFO for a DEFPACKAGE or UIOP:DEFINE-PACKAGE form."
   (let ((pkg (make-package-info :name (designator-name (second form))
                                 :system system :file file :start start)))
-    (dolist (option (cddr form) (and (pkg-name pkg) pkg))
-      (when (and (consp option) (keywordp (first option)) (listp (cdr option)))
-        (let ((names (remove nil (mapcar #'designator-name (rest option)))))
+    (dolist (option (proper-part (cddr form)) (and (pkg-name pkg) pkg))
+      (when (and (consp option) (keywordp (first option)))
+        (let ((names (remove nil (mapcar #'designator-name (proper-part (rest option))))))
           (case (first option)
             (:nicknames (setf (pkg-nicknames pkg) (append names (pkg-nicknames pkg))))
             ((:use :mix) (setf (pkg-uses pkg) (append (pkg-uses pkg) names)))
@@ -145,7 +127,7 @@ It may leave with THROW, so call it only where nothing is half done.")
              (dolist (name (rest names))
                (setf (gethash name (pkg-imports pkg)) (first names))))
             (:local-nicknames
-             (dolist (pair (rest option))
+             (dolist (pair (proper-part (rest option)))
                (when (and (consp pair) (consp (cdr pair)))
                  (push (cons (designator-name (first pair)) (designator-name (second pair)))
                        (pkg-local-nicknames pkg)))))))))))
@@ -1032,4 +1014,5 @@ its files, and a function that calls another one with the features they are read
                       (not (string-equal (pkg-system pkg) string))
                       (find-system (pkg-system pkg)))
                  (load-project (pkg-system pkg))
-                 (error 'project-not-found :designator string)))))))
+                 (load-system-project (or (find-known-system string)
+                                          (error 'project-not-found :designator string)))))))))

@@ -2895,6 +2895,9 @@ to another shell."
     (means "Edit file 'main.lisp'." "edit" "file main.lisp")
     (means "Open the file main" "edit" "file main")
     (means "Open project outer" "open" "outer")
+    (means "Open the project school tracker." "open" "school tracker")
+    (dolist (text '("Open project." "open a project" "open another project" "open up my project"))
+      (means text "open"))
     (means "Get me a memory and CPU profile on file main." "profile" "file main")
     (means "Get me a CPU profile" "profile")
     (means "Run test packages" "test")
@@ -2982,7 +2985,7 @@ to another shell."
       (press app "C-g")
       (is (eq visit (first (app-visits app)))))))
 
-;;; Claude
+;;; Projects to open by name
 
 (defmacro with-replaced ((name function) &body body)
   "Run BODY while NAME does what FUNCTION does."
@@ -2991,6 +2994,199 @@ to another shell."
        (unwind-protect
             (progn (setf (fdefinition ',name) ,function) ,@body)
          (setf (fdefinition ',name) ,before)))))
+
+(defvar *evaluated* nil "What the reading of an .asd file or of ASDF's configuration evaluated.")
+
+(defun write-project (directory path)
+  "Write PATH.asd below DIRECTORY, with a source file, and with what would tell if it were evaluated."
+  (let* ((file (uiop:subpathname directory (concatenate 'string path ".asd")))
+         (name (pathname-name file)))
+    (ensure-directories-exist file)
+    (with-open-file (out file :direction :output)
+      (format out "(setf ast-graph/tests::*evaluated* t)~%#.(setf ast-graph/tests::*evaluated* t)~%~
+                   (asdf:defsystem ~S :components ((:file ~S)))~%" name name))
+    (with-open-file (out (make-pathname :type "lisp" :defaults file) :direction :output)
+      (format out "(defun main-of-~A ())~%" name))
+    file))
+
+(defun call-with-registries (function)
+  "Call FUNCTION with a directory that Quicklisp takes for its local projects. ASDF finds others in
+a tree and in its central registry, and there is one downloaded library."
+  (call-with-project-copy
+   (lambda (directory)
+     (let* ((places (ast-graph::quicklisp-function :ql :*local-project-directories*))
+            (directories (symbol-value places)) (central asdf:*central-registry*)
+            (local (uiop:subpathname directory "local/"))
+            (library (write-project directory "software/down-lib-1.0/down-lib")))
+       (dolist (path '("local/school-tracker/school-tracker" "local/school-tracker/school-tracker-tests"
+                       "local/Odd Place/src/other-name" "tree/deep/in/reg-lib" "central/old-way"
+                       "tree/copy/school-tracker"))
+         (write-project directory path))
+       (setf *evaluated* nil)
+       (unwind-protect
+            (with-replaced (ast-graph::downloaded-systems (lambda () `(("down-lib" ,library))))
+              (setf (symbol-value places) (list local)
+                    asdf:*central-registry* (list (uiop:subpathname directory "central/")
+                                                  '(progn (setf *evaluated* t) nil))
+                    ast-graph::*projects* :unknown)
+              (asdf:initialize-source-registry
+               `(:source-registry (:tree ,(uiop:subpathname directory "tree/"))
+                                  :ignore-inherited-configuration))
+              (funcall function local))
+         (setf (symbol-value places) directories asdf:*central-registry* central)
+         (asdf:clear-source-registry)
+         (asdf:initialize-source-registry nil)
+         ;; One that still looks sees what is usual then.
+         (bt:with-lock-held (ast-graph::*projects-lock*)
+           (setf ast-graph::*projects* :unknown)
+           (clrhash ast-graph::*known-asds*)))))))
+
+(defun project-names ()
+  "What was found, without what tests opened from paths, and what every SBCL has."
+  (loop for project in (ast-graph::known-projects)
+        for name = (ast-graph::found-name project)
+        unless (or (equal "opened from a path" (ast-graph::found-origin project))
+                   (uiop:string-prefix-p "sb-" name) (string= "sbcl" name))
+          collect name))
+
+(test projects-that-can-be-opened
+  (call-with-registries
+   (lambda (local)
+     (is (equal '() (project-names)) "Nobody has looked yet")
+     (ast-graph::scan-projects)
+     (is (equal '("other-name" "school-tracker" "school-tracker-tests" "down-lib" "old-way" "reg-lib")
+                (project-names)))
+     (is (null (uiop:directory-files local)) "Nothing is written there")
+     (is (equal '("local project" "downloaded library" "found by ASDF")
+                (mapcar (lambda (name) (cdr (assoc name (ast-graph::project-choices) :test #'equal)))
+                        '("school-tracker" "down-lib" "reg-lib"))))
+     (dolist (name (project-names))
+       (is (= 1 (length (ast-graph::system-files (ast-graph::find-system name)))) "~A" name))
+     (is (null *evaluated*))
+     (let ((before ast-graph::*projects*))
+       (ast-graph::scan-projects)
+       (is (eq before ast-graph::*projects*)))
+     (flet ((called (text) (mapcar #'ast-graph::found-name (ast-graph::projects-called text))))
+       (is (equal '("school-tracker") (called "school tracker")))
+       (is (equal '("school-tracker") (called "School-Tracker dot asd")))
+       (is (equal '("school-tracker-tests") (called "school tracker tests")))
+       (is (equal '("other-name") (called "odd place")) "The directory")
+       (is (null (called "school"))))
+     (is (equal '("school-tracker" "school-tracker-tests") (ast-graph::project-candidates "school t")))
+     (is (equal '("other-name") (ast-graph::project-candidates "odd")))
+     ;; The user's own ones are the first that Parakeet knows, also if there is no room for more.
+     (let* ((ast-graph::*most-names* 5) (count (length ast-graph::*command-words*))
+            (words (nthcdr count (ast-graph::words-for-speech
+                                  (first (app-visits (app-at (outer))))))))
+       (is (equal '("other name" "odd place" "school tracker") (subseq words 0 3)))
+       (is (= 5 (length words)))))))
+
+(test projects-opened-by-voice
+  (call-with-registries
+   (lambda (local)
+     (let* ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))
+       (flet ((hears (text) (ast-graph::take-text app voice text))
+              (opened-p (name) (wait-until app (lambda () (string= name (current-name app)))))
+              (trouble () (wait-until app (lambda () (ast-graph::voice-trouble voice)))))
+         ;; To find the fixtures, ASDF itself has evaluated its central registry.
+         (setf *evaluated* nil)
+         ;; It looks first if it has not yet.
+         (hears "Open project school tracker.")
+         (is-true (opened-p "school-tracker"))
+         (is (= 2 (length (app-visits app))) "With the trail")
+         (is (null (ast-graph::voice-trouble voice)))
+         (flet ((complete (text) (ast-graph::complete-p app voice text)))
+           (is-true (complete "Open project reg lib."))
+           (dolist (text '("Open project." "Open project school tracker." "Open project odd place."
+                           "Open project school."))
+             (is (not (complete text)) "~A" text)))
+         ;; Not quite the name
+         (hears "Open project rec lib.")
+         (is-true (wait-until app (lambda () (app-minibuffer app))))
+         (is (string= "school-tracker" (current-name app)))
+         (hears "One.")
+         (is-true (opened-p "reg-lib"))
+         (is (= 3 (length (app-visits app))))
+         (hears "Open project odd place.")
+         (is-true (opened-p "other-name"))
+         ;; What isn't there is said in red. As soon as it is there, it can be opened.
+         (hears "Open project brand new thing.")
+         (is (search "There is no project called brand new thing" (trouble)))
+         (is (null (app-minibuffer app)))
+         (write-project local "school-tracker/inside/brand-new-thing")
+         (hears "Open project brand new thing.")
+         (is-true (opened-p "brand-new-thing"))
+         ;; Something that was opened from a path has a name, too.
+         (hears "Open project outer.")
+         (is-true (opened-p "outer"))
+         ;; Without a name, the keyboard says which.
+         (hears "Open project.")
+         (is (string= "Open project: " (ast-graph::minibuffer-prompt (app-minibuffer app))))
+         (is (null (set-difference '("other-name" "school-tracker")
+                                   (subseq (ast-graph::minibuffer-matches (app-minibuffer app)) 0 5)
+                                   :test #'string=)))
+         (write-project local "later/later-one")
+         (press app "C-g" "C-x" "C-f" "l" "a" "t" "e" "r" "SPC" "o")
+         (is (wait-until app (lambda ()
+                               (equal '("later-one")
+                                      (ast-graph::minibuffer-matches (app-minibuffer app))))))
+         (press app "RET")
+         (is-true (opened-p "later-one"))
+         (is (null *evaluated*)))))))
+
+(test projects-opened-by-other-programs
+  (call-with-registries
+   (lambda (local)
+     (let ((app (app-at (outer))))
+       (call-with-control
+        app
+        (lambda (ask path)
+          (declare (ignore path))
+          (setf *evaluated* nil)
+          (is (says-p "Project: school-tracker" (funcall ask "open" "school tracker")))
+          (is (says-p "Project: other-name" (funcall ask "open" "odd place")))
+          (is (says-p "No project, package or file called brand new thing"
+                      (funcall ask "open" "brand new thing")))
+          (write-project local "brand-new-thing/brand-new-thing")
+          (is (says-p "Project: brand-new-thing" (funcall ask "open" "brand new thing")))
+          (write-project local "odd place/one-more")
+          (ast-graph::scan-projects)
+          (is (says-p "2 projects are called ODD place" (funcall ask "open" "ODD place")))
+          (is (null *evaluated*))))))))
+
+(test names-of-systems-that-moved
+  "A file that is gone doesn't hide the new one."
+  (call-with-registries
+   (lambda (local)
+     (let ((old (write-project local "first/moved-system")))
+       (ast-graph::open-asd old)
+       (is-true (ast-graph::find-system "moved-system"))
+       (uiop:delete-directory-tree (uiop:pathname-directory-pathname old) :validate t)
+       (is (null (ast-graph::find-system "moved-system")))
+       (let ((new (write-project local "second/inside/moved-system")))
+         (is (equal (truename new)
+                    (ast-graph::system-asd (ast-graph::find-known-system "moved system")))))))))
+
+(test package-forms-with-a-dot
+  "As in (:import-from #.(name) . #.symbols), which can't be known."
+  (dolist (form '((:defpackage "A" (:export "X" . "Y") . "Z")
+                  (:defpackage "A" (:local-nicknames ("L" "LONG") . "Y") (:use . "B") (:export "X"))))
+    (let ((package (ast-graph::parse-package-form form "a" nil 0)))
+      (is (string= "A" (ast-graph::pkg-name package)))
+      (is-true (gethash "X" (ast-graph::pkg-exports package))))))
+
+(test words-for-new-projects
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice)) (before ast-graph::*projects*))
+    (unwind-protect
+         (progn
+           (ast-graph::note-words app voice)
+           (setf ast-graph::*projects*
+                 (list (ast-graph::make-found "new-one" nil "local project" '())))
+           (ast-graph::note-words app voice)
+           (is (member "new one" (ast-graph::voice-words voice) :test #'equal)))
+      (setf ast-graph::*projects* before))))
+
+;;; Claude
 
 (load (asdf:system-relative-pathname "cloud-view" "src/json.lisp"))
 

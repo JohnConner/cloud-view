@@ -45,7 +45,7 @@
   (parakeet nil)   ; the PARAKEET that writes down what is said, or NIL if Whisper does it
   (hint *hint-start*) ; words that may come up, for Whisper
   (words *command-words*) ; the same for Parakeet
-  (words-of nil)   ; the project that WORDS are for
+  (words-of nil)   ; the project, and the list of all projects, that WORDS are for
   (spare nil)      ; the SCRIBE that waits for the next sound
   (trial nil)      ; the SCRIBE that writes down what may be all that was said
   (verdict nil)    ; (TRIAL TRUE-P): whether the text of TRIAL is a command that can't go on
@@ -313,9 +313,55 @@ one."
                           (obey-command app voice command argument
                                         (everyday-words-p text)))))))))))
 
-(defun spoken-project (app name)
-  "The installed project that sounds like NAME, or NAME itself."
-  (or (find (spoken-form name) (system-names app) :key #'spoken-form :test #'string=) name))
+(defun projects-to-open (app)
+  "What has been opened, by its name, and all other projects."
+  (let ((opened (remove-duplicates
+                 (loop for opened being the hash-values of (app-opened app)
+                       for project = (visit-project (opened-visit opened))
+                       collect (make-found (project-name project) nil "opened before" '()
+                                           (project-designator project)))
+                 :key #'found-name :test #'string-equal)))
+    (append opened (remove-if (lambda (project)
+                                (find (found-name project) opened :key #'found-name
+                                                                  :test #'string-equal))
+                              (known-projects)))))
+
+(defun projects-heard (app name)
+  "The FOUND-PROJECTs that the spoken NAME may mean, and as the second value whether that is sure."
+  (let* ((projects (projects-to-open app)) (said (spoken-form name))
+         (sure (or (projects-called name projects)
+                   ;; The name of a package that was seen in one
+                   (loop for package being the hash-keys of *package-index* using (hash-value found)
+                         when (and (pkg-system found) (string= said (spoken-form package)))
+                           return (projects-called (pkg-system found) projects)))))
+    (if sure (values sure t) (values (similar-projects projects name) nil))))
+
+(defun describe-found-project (project)
+  (format nil "~A  ~A~@[  ~A~]" (found-name project) (found-origin project)
+          (let ((file (found-file project)))
+            (and file (uiop:native-namestring (uiop:pathname-directory-pathname file))))))
+
+(defun open-spoken (app voice name &optional looked)
+  "Open the project that the spoken NAME means, or ask which. LOOKED is true if the list of the
+projects is new. Otherwise that is made first if NAME isn't on it."
+  (multiple-value-bind (projects sure) (projects-heard app name)
+    (flet ((use (project) (carry-out-spoken app "open" (found-designator project))))
+      (cond ((and sure (null (rest projects))) (use (first projects)))
+            ((not (or sure looked))
+             (say app "Looking for ~A..." name)
+             (let ((heard (voice-heard voice)))
+               (look-for-projects
+                app (lambda ()
+                      ;; Unless something else was said or begun since
+                      (when (and (eq heard (voice-heard voice)) (not (voice-stop voice))
+                                 (null (app-minibuffer app)) (null (app-loading app)))
+                        (say app "")
+                        (handler-case (open-spoken app voice name t)
+                          (error (condition) (say app "~A" condition))))))))
+            (projects (ask-which app voice (format nil "open ~A" name) projects #'use
+                                 #'describe-found-project))
+            (t (setf (voice-trouble voice)
+                     (clip (format nil "There is no project called ~A" name) 60)))))))
 
 (defun heard-as-lisp (name)
   "NAME with .lisp at its end if it was heard as list, or NIL."
@@ -359,11 +405,14 @@ one."
                  (app-minibuffer app) (microphone-panel-p (app-popup app)))
              nil)
             ((string= "open" command)
-             (let ((said (spoken-form argument)) (names (mapcar #'spoken-form (system-names app))))
-               (and (member said names :test #'string=)
-                    (notany (lambda (name) (and (< (length said) (length name))
-                                                (uiop:string-prefix-p said name)))
-                            names))))
+             (multiple-value-bind (projects sure) (projects-heard app argument)
+               (let ((said (spoken-form argument)))
+                 (and sure (null (rest projects)) (string= said (found-said (first projects)))
+                      (loop for project in (projects-to-open app)
+                              never (some (lambda (name) (and (< (length said) (length name))
+                                                              (uiop:string-prefix-p said name)))
+                                          (cons (found-said project)
+                                                (found-said-directories project))))))))
             ((or (string= "" argument) (not (member command *commands-with-names* :test #'string=)))
              (not (may-go-on-p text)))
             ;; The kind of thing, without its name
@@ -377,31 +426,33 @@ one."
 (defun obey-command (app voice command argument &optional exactly)
   "Carry COMMAND out, or ask which thing ARGUMENT means. If that has to be called EXACTLY so,
 nothing else is worth a question."
-  (if (or (string= "" argument) (not (member command *commands-with-names* :test #'string=)))
-      (carry-out-spoken app command (if (string= "open" command)
-                                        (spoken-project app argument)
-                                        argument))
-      (multiple-value-bind (nodes sure) (things-heard app argument)
-        (when exactly
-          (setf nodes (remove-if-not (lambda (node) (called-exactly-p node argument)) nodes)))
-        (flet ((use (node) (carry-out-spoken app command node)))
-          ;; Not SAY, because Claude can ask for that, and this may have been said to someone else.
-          (cond ((null nodes)
-                 (setf (voice-trouble voice)
-                       (clip (format nil "There is nothing called ~A here" argument) 60)))
-                ;; What only sounds alike is worth a question, also if it is the only one.
-                ((and sure (null (rest nodes))) (use (first nodes)))
-                (t (ask-which app voice (format nil "~A ~A" command argument) nodes #'use)))))))
+  (cond
+    ((string= "open" command)
+     (if (string= "" argument) (find-project app) (open-spoken app voice argument)))
+    ((or (string= "" argument) (not (member command *commands-with-names* :test #'string=)))
+     (carry-out-spoken app command argument))
+    (t
+     (multiple-value-bind (nodes sure) (things-heard app argument)
+       (when exactly
+         (setf nodes (remove-if-not (lambda (node) (called-exactly-p node argument)) nodes)))
+       (flet ((use (node) (carry-out-spoken app command node)))
+         ;; Not SAY, because Claude can ask for that, and this may have been said to someone else.
+         (cond ((null nodes)
+                (setf (voice-trouble voice)
+                      (clip (format nil "There is nothing called ~A here" argument) 60)))
+               ;; What only sounds alike is worth a question, also if it is the only one.
+               ((and sure (null (rest nodes))) (use (first nodes)))
+               (t (ask-which app voice (format nil "~A ~A" command argument) nodes #'use))))))))
 
 (defparameter *most-choices* 9)
 
-(defun ask-which (app voice what nodes function)
-  "Have the user say or choose which of NODES to call FUNCTION with."
+(defun ask-which (app voice what nodes function &optional (describe #'describe-found))
+  "Have the user say or choose which of NODES to call FUNCTION with. DESCRIBE gives the text for one."
   (let* ((nodes (subseq nodes 0 (min *most-choices* (length nodes))))
          (choices (loop for node in nodes
                         for number from 1
                         collect (let ((node node))
-                                  (cons (format nil "~D  ~A" number (describe-found node))
+                                  (cons (format nil "~D  ~A" number (funcall describe node))
                                         (lambda () (funcall function node)))))))
     (choose app (format nil "Which one? Say its number, or cancel. ~A: " what) choices)
     (setf (voice-choices voice) (cons (app-minibuffer app) (mapcar #'cdr choices)))))
@@ -431,11 +482,13 @@ nothing else is worth a question."
                            (setf (voice-hint voice) (speech-hint app))))))
 
 (defun note-words (app voice)
-  "Find the words for Parakeet once for each project that is opened, or read again."
-  (let* ((visit (current-visit app)) (project (and visit (visit-project visit))))
-    (unless (eq project (voice-words-of voice))
-      (setf (voice-words voice) (words-for-speech visit)
-            (voice-words-of voice) project))))
+  "Find the words for Parakeet once for each project that is opened, or read again, and when there
+are other projects to open."
+  (let* ((visit (current-visit app)) (project (and visit (visit-project visit)))
+         (projects (known-projects)))
+    (unless (and (eq project (car (voice-words-of voice))) (eq projects (cdr (voice-words-of voice))))
+      (setf (voice-words voice) (words-for-speech visit projects)
+            (voice-words-of voice) (cons project projects)))))
 
 (defun listen-to-microphone (app voice model)
   "Hear and obey until VOICE is stopped. This runs in a thread of its own."

@@ -55,8 +55,7 @@
   (search-index (make-hash-table :test 'equal :synchronized t)) ; designator -> SEARCHED
   (use-index (make-hash-table :test 'equal :synchronized t)) ; designator -> USED-NAMES
   (results '())          ; functions from other threads, run by the event loop
-  (lock (bt:make-lock "cloud-view"))
-  (system-names :unknown))
+  (lock (bt:make-lock "cloud-view")))
 
 (defun current-visit (app) (first (app-visits app)))
 
