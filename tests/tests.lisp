@@ -4454,6 +4454,27 @@ place of the library. It sees SOUND, the bytes, and WORDS, how many it should kn
     (is (every #'stringp (ast-graph::voice-tips (make-app) voice)) "With no project")
     (is (< 30 seen))))
 
+;; What the manual says can be said, with a name in place of three dots
+(test phrases-in-the-manual
+  (let ((commands '()) (rows 0) (text (uiop:read-file-string (fixture "../../docs/manual.md"))))
+    (dolist (line (rest (member "| Say | |" (uiop:split-string text :separator '(#\Newline))
+                                :test #'string=)))
+      (unless (uiop:string-prefix-p "|" line) (return))
+      (incf rows)
+      (dolist (said (quoted-parts line))
+        (let ((said (ppcre:regex-replace "\\.\\.\\.$" said "path reset")))
+          (multiple-value-bind (command) (ast-graph::understand said)
+            (when command (pushnew command commands :test #'string=))
+            (is-true (or command
+                         (first (ast-graph::split-address said))
+                         (member said '("over" "stop listening") :test #'string-equal))
+                     "~A" said)))))
+    (is (< 25 rows))
+    ;; And it leaves none out.
+    (loop for (nil command) in ast-graph::*phrases*
+          unless (string= "" command)
+            do (is-true (member command commands :test #'string=) "~A is not in the manual" command))))
+
 (test tips-that-move
   (let ((ticker (ast-graph::make-ticker)) (tips '("one" "two" "three")) (asked 0))
     (labels ((tape () (ast-graph::ticker-tape ticker))

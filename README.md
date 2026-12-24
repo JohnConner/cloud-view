@@ -218,9 +218,9 @@ nothing in the project could catch.*
 - **Only running the tests** (`C-c t`), to read what they say.
 - **Playback** (`m`): the run again on a time bar, to see which code was busy when.
 
-![35 definitions and cubes, with thick lines between the busiest](docs/pictures/top-level.png)
+![34 definitions and cubes, with thick lines between the busiest](docs/pictures/top-level.png)
 
-*The top level of Cloud View with timings. The other 989 definitions and cubes took next to no
+*The top level of Cloud View with timings. The other 1070 definitions and cubes took next to no
 time and are left out.*
 
 ![The busy functions of project.lisp from left to right](docs/pictures/inside.png)
@@ -243,7 +243,7 @@ curves back to where it begins, and at the right what it calls.*
 
 ![The same run, paused partway, with a bar for the whole run](docs/pictures/playback.png)
 
-*`m`: playing a run back, paused 0.76 seconds in.*
+*`m`: playing a run back, paused 0.98 seconds in.*
 
 ### Looking into a running Lisp
 
@@ -268,7 +268,9 @@ made with `save-lisp-and-die`. The manual says
 The viewer listens from the start while its window has the keyboard, once the speech program is there:
 
 - **Commands** are set phrases, and need no word before them: "pan left", "pan right three times",
-  "rotate ninety degrees", "rotate polar ninety degrees", "magnify three times", "magnify path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests", "open project school tracker".
+  "rotate ninety degrees", "rotate polar ninety degrees", "magnify three times", "magnify path reset",
+  "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the
+  tests", "open project school tracker".
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
   numbered list comes up, and you say the number. If something isn't a command, the line at the bottom says so in red.
 - **"Claude"** comes before anything else: "Claude, what does this function do, and who calls it?" Claude Code
@@ -284,7 +286,7 @@ computer, and does nothing unless all of it is a command. The microphone is clos
 window has the keyboard. The line at the bottom shows who is listening, with tips on what to say moving by
 beside it, and `C-c v` turns the microphone off and on. `C-c i`
 chooses the microphone and sets the input volume, with a meter that shows whether you are heard. The
-[manual](docs/manual.md#speaking-to-it) lists all phrases.
+[manual](docs/manual.md#commands) lists all phrases.
 
 ### Letting Claude drive
 
@@ -594,6 +596,7 @@ It is a native program in Common Lisp, drawn with SDL2 and OpenGL.
 - `src/test-run.lisp` runs the tests and shows what they say
 - `src/control.lisp` lets other programs see and drive the viewer, and `src/control-client.lisp` is
   what `--tell` runs
+- `src/ticker.lisp` draws the state of the microphone and the moving tips in the line at the bottom
 - `src/microphone.lisp` is the panel that chooses the microphone and the input volume
 - `src/parakeet.lisp` has Parakeet write down what was said and tells it the names in the project, and
   `src/parakeet-helper.lisp` is the part that runs in a Lisp of its own with the library

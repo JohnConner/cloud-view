@@ -82,3 +82,15 @@
   `phrases-that-are-spoken`.
 - **Rule**: when punctuation is dropped from what was heard, look first at what else it can mean. If it stays
   unclear, as in "rotate-90", refuse it instead of guessing.
+
+## The manual listed phrases that did nothing
+
+- **What went wrong**: the table of spoken commands had "classes", "conditions" and others as they are, but
+  only "show classes" was understood. Three captions in the README had numbers from older pictures, and one
+  picture had a trail that the viewer no longer makes.
+- **Why**: the tips were tested, but the manual was not. The pictures were retaken without reading what stands
+  below them. That is a guess from the history.
+- **Fix**: test `phrases-in-the-manual`, which tries each phrase of the table and sees that no command is left
+  out. Branch `docs-voice`.
+- **Rule**: a list in the manual of what works needs a test that reads it. After retaking a picture, compare its
+  caption with it.

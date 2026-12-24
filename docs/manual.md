@@ -811,8 +811,9 @@ Say a command at any time, without a word before it. For anything else, say "Cla
 the same breath.
 
 **Where it ends.** A pause ends what you say. A command that is complete, such as "magnify
-main.lisp", is done as soon as it is written down. So are "magnify three times" and "rotate left ninety degrees". One that
-could go on, such as "magnify", "pan right" or "rotate ninety degrees", or a name that begins a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
+main.lisp", is done as soon as it is written down. So are "magnify three times" and "rotate left ninety
+degrees". One that could go on, such as "magnify", "pan right" or "rotate ninety degrees", or a name that begins
+a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
 can think in between. "Over" as the last word still ends a request at once.
 
 ### The line at the bottom
@@ -841,21 +842,23 @@ has nothing with the name that you said, it says so in red.
 |---|---|
 | "pan left", "pan up twenty percent" | look further to that side, by a quarter of the window or as much as you say |
 | "pan right three times", "pan left twice" | so many quarters, in one movement |
+| "move right", "scroll down", "move the view to the left" | the same as panning, with all that can follow it |
 | "rotate ninety degrees", "rotate left ninety degrees", "rotate 45 degrees to the left", "rotate" | turn the graph around the axis that goes up through it: to the right, unless you say left, and by 15 degrees if you say no number |
 | "rotate polar ninety degrees", "rotate polar down 30 degrees", "polar rotate" | turn it over: up, unless you say down. Up moves its front up, so that you see more of it from below. It can go all the way around |
 | "rotate minus ninety degrees", "rotate polar negative 45 degrees" | the opposite way. "Rotate left minus ninety degrees" goes to the right |
 | "rotate three times", "rotate ninety degrees twice" | the same as saying it so often, in one movement of at most once around |
 | "rotate clockwise", "rotate counterclockwise 45 degrees" | turn the picture |
+| "turn right", "spin ninety degrees" | the same as "rotate", but not without a side or a number |
 | "zoom" | one step of the mouse wheel, around the mouse |
-| "magnify", "magnify a little more", "zoom out", "zoom out further", "fit" | the size. "Fit" also makes the picture upright again |
+| "magnify", "magnify a little more", "larger", "zoom out", "zoom out further", "smaller", "fit" | the size. "Fit" also makes the picture upright again. "Zoom in" does the same as "magnify" everywhere |
 | "magnify three times", "zoom out twice", "zoom 5 times" | the same as saying it so often, in one movement. It takes whole numbers from 1, and stops where the zoom ends |
 | "magnify path reset", "magnify on records dot lisp", "magnify this" | bring something, or the selection, to the middle, large. If the picture is large already, the size stays as it is |
 | "focus path reset", "focus on records dot lisp", "center on helper", "focus" | select something, or take the selection, and bring it to the middle. The zoom and the rotation stay as they are. "Center" alone is the same as "fit" |
-| "select ...", "find ..." | select something |
+| "select ...", "find ...", "go to ...", "where is ..." | select something |
 | "edit file main", "edit path reset", "edit this", "open main dot lisp" | open it in Emacs |
-| "go into ...", "go out", "top level" | go into a file or definition, and back out |
-| "more detail", "less detail", "file level" | the [level of detail](#levels-of-detail) |
-| "show packages", "classes", "conditions", "impact", "everything" | the other views |
+| "go into ...", "look inside", "go out", "top level" | go into a file or definition, and back out |
+| "more detail", "less detail", "package level", "file level", "show definitions", "forms" | the [level of detail](#levels-of-detail) |
+| "show packages", "show classes", "show conditions", "show impact", "show everything" | the other views |
 | "show the code" | the source of the selection in a popup |
 | "thanks", "thank you very much", "close it" | close the box with an answer from Claude, code or a value |
 | "profile", "get me a memory and CPU profile on file reader" | measure the test suite, and show that part |
@@ -864,6 +867,15 @@ has nothing with the name that you said, it says so in red.
 | "open project school tracker", "open library cl ppcre" | open any project that [can be opened by name](#projects-to-open) |
 | "open project" | the same list as `C-x C-f`, to choose with the keyboard or the mouse |
 | "back", "forward", "refresh" | the project |
+| "stop listening" | turn the microphone off |
+| "over" | as the last word: do it at once, without waiting for the pause |
+| "Claude, what does this do?", "view command" | speak to [Claude](#claude), and back to commands |
+
+Panning and turning take a moment, and end exactly where you said. What you say meanwhile is added to it, and
+dragging with the mouse ends it.
+
+"Pan right" is sometimes written down as "turn right", which rotates the graph. If that happens to you, say
+"move right".
 
 **Names** are said the way they read, without hyphens and stars: "path reset" is `path-reset`, and
 "main" is `main.lisp`. The kind can come first: "function run", "macro with opened code", "package
