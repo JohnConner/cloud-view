@@ -21,3 +21,13 @@
 - **Fix**: `existing-file` in `src/system.lisp`. Branch `open-project`, test `names-of-systems-that-moved`.
 - **Rule**: check that a remembered path still exists before it is preferred to another way of finding the file.
   When a test fails only now and then, find the cause before running it again.
+
+## Typing part of one choice took another
+
+- **What went wrong**: at the question before a project closes, typing "close" chose "save the timings, then
+  close". The test for it passed once, and failed later when two files got the same name in one second.
+- **Why**: `choose` takes the first label that has the typed text anywhere, and that word was in two labels. The
+  test only looked at the project that opened, not at whether anything had been saved.
+- **Fix**: another label in `src/closing.lisp`. Branch `select-from-any-level`, test
+  `asking-before-something-is-lost`.
+- **Rule**: give each choice a word that no other label has, and test also that nothing else was done.

@@ -115,7 +115,7 @@ names. If something would be lost, the user decides first, and THEN is called on
                    (list (cons (format nil "stay in ~A" here)
                                (lambda () (say app "~A was not opened" (project-name project)))))
                    (when (unsaved-timings app)
-                     (list (cons (format nil "save the timings, then close ~A" here)
+                     (list (cons "save the timings first" ; without "close", so that typing that isn't this
                                  (lambda ()
                                    (stop-job app)
                                    (save-unsaved-timings app)

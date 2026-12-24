@@ -3374,8 +3374,9 @@ cv-alone needs nothing."
        (let ((app (asked-app (lambda (app visit)
                                (funcall (timings) app visit)
                                (ast-graph::hide-timings app visit)))))
-         (answer app "close cv-top")
-         (is (equal '("cv-alone") (trail app)) "Only one of the choices has that alone"))
+         (answer app "close")
+         (is (equal '("cv-alone") (trail app)))
+         (is (= 1 (length (ast-graph::saved-profile-names))) "Those from before"))
        ;; A run is stopped only then.
        (let* ((stopped nil)
               (job (ast-graph::make-job :stop (lambda () (setf stopped t))))
