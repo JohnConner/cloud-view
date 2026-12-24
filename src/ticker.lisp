@@ -68,10 +68,12 @@
                             (known-projects))))
         (remove nil
                 (list
-                 (and function (format nil "Say \"zoom in on ~A\"" (spoken-example function)))
+                 (and function (format nil "Say \"magnify ~A\"" (spoken-example function)))
                  (and file (format nil "\"Focus ~A\" moves it to the middle" (spoken-example file)))
-                 "\"Zoom in 3 times\", or \"zoom out twice\""
-                 "\"Pan left\", or \"rotate clockwise 30 degrees\""
+                 "\"Magnify 3 times\", or \"zoom out twice\""
+                 "\"Pan left\", or \"pan right 3 times\""
+                 "\"Rotate 90 degrees\", or \"rotate minus 90 degrees\" to turn it back"
+                 "\"Rotate polar 90 degrees\" turns it up, and \"rotate polar down\" the other way"
                  (if other
                      (format nil "\"Open project ~A\", or \"open project\" for the list"
                              (spoken-form-in-words (found-name other)))

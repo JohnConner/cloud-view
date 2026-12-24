@@ -500,7 +500,10 @@ nothing else is worth a question."
                       (clip (format nil "There is nothing called ~A here" argument) 60)))
                ;; What only sounds alike is worth a question, also if it is the only one.
                ((and sure (null (rest nodes))) (use (first nodes)))
-               (t (ask-which app voice (format nil "~A ~A" command argument) nodes #'use))))))))
+               (t (ask-which app voice
+                             (format nil "~A ~A" (if (string= "zoom-on" command) "magnify" command)
+                                     argument)
+                             nodes #'use))))))))
 
 (defparameter *most-choices* 9)
 

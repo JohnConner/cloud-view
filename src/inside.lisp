@@ -612,6 +612,7 @@ what the project behind the cube CENTER uses here."
 ;;; Going in and out
 
 (defun camera-state (app)
+  (finish-gliding app)
   (list (app-rot-x app) (app-rot-y app) (app-distance app) (app-auto-fit app)
         (app-center app) (app-pan app) (app-focus app) (app-focus-size app)
         (app-magnification app) (app-roll app)))

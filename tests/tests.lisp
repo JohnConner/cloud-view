@@ -2758,12 +2758,44 @@ to another shell."
          (refused "focus" "nowhere-to-be-found")
          (ok "pan" "right")
          (is (null (ast-graph::app-focus app)))
-         (is (= (* -0.25 (ast-graph::app-width app)) (first (ast-graph::app-pan app))))
+         (ast-graph::finish-gliding app)
+         (is (near (* -0.25 (ast-graph::app-width app)) (first (ast-graph::app-pan app))))
          (ok "pan" "up 10%")
-         (is (= (* 0.1 (ast-graph::app-height app)) (second (ast-graph::app-pan app))))
+         (ok "pan" "right 3 times")
+         (ok "pan" "left 5% 2 times")
+         (ast-graph::finish-gliding app)
+         (is (near (* 0.1 (ast-graph::app-height app)) (second (ast-graph::app-pan app))))
+         (is (near (* -0.9 (ast-graph::app-width app)) (first (ast-graph::app-pan app))))
          (ok "rotate" "clockwise 90 degrees")
          (ok "rotate" "counterclockwise 30")
+         (ast-graph::finish-gliding app)
          (is (= 60 (ast-graph::app-roll app)))
+         (loop for (command words across tilt)
+                 in '(("rotate" "90" 90 0) ("rotate" "" 15 0) ("rotate" "-90 degrees" -90 0)
+                      ("rotate" "minus 90" -90 0) ("rotate" "negative 90" -90 0) ("rotate" "−90" -90 0)
+                      ("rotate" "–90" -90 0) ("rotate" "left -90" 90 0) ("rotate" "left 30" -30 0)
+                      ("rotate" "20 degrees 3 times" 60 0) ("rotate" "3 times" 45 0)
+                      ("rotate" "polar 90" 0 -90) ("rotate" "polar down 90" 0 90)
+                      ("rotate" "polar" 0 -15) ("rotate" "polar -90" 0 90) ("rotate" "polar 2 times" 0 -30)
+                      ("turn" "up 30" 0 -30) ("turn" "right" 15 0) ("turn" "down 10 2x" 0 20))
+               do (setf (ast-graph::app-rot-y app) 0.0 (ast-graph::app-rot-x app) 20.0)
+                  (ok command words)
+                  (ast-graph::finish-gliding app)
+                  (is (= across (ast-graph::app-rot-y app)) "~A ~A" command words)
+                  (is (= (+ 20 tilt) (ast-graph::app-rot-x app)) "~A ~A" command words))
+         (dolist (words '("0" "361" "-361" "- 90" "--90" "1.5" "sideways" "polar left 90" "right 90 0 times"
+                          "right -3 times" "90 2.5 times"))
+           (refused "rotate" words)
+           (is (null (ast-graph::app-turning app)) "~A" words))
+         (dolist (words '("" "3 times" "right -20" "right 0 times" "right 2.5 times" "right -3 times"))
+           (refused "pan" words)
+           (is (null (ast-graph::app-panning app)) "~A" words))
+         (ok "magnify")
+         (is (plusp (ast-graph::app-zoom-left app)))
+         (ok "magnify" "3 times")
+         (refused "magnify" "-1")
+         (ok "magnify-on" "helper")
+         (is (string= "helper" (node-label (ast-graph::app-focus app))))
          (ok "zoom-in")
          (is (plusp (ast-graph::app-zoom-left app)))
          (ok "zoom-in" "3")
@@ -2851,6 +2883,55 @@ to another shell."
     (means "Rotate counterclockwise forty-five degrees" "rotate" "counterclockwise 45")
     (means "rotate counter-clockwise a hundred and twenty degrees" "rotate" "counterclockwise 120")
     (means "Rotate 15° clockwise" "rotate" "clockwise 15")
+    ;; Without a side it goes to the right, or up with polar.
+    (loop for (text argument)
+            in '(("Rotate 90 degrees." "right 90") ("rotate" "right") ("Rotate it." "right")
+                 ("Rotate ninety degrees to the left" "left 90") ("Rotate left 90 degrees" "left 90")
+                 ("Rotate to the right by 30" "right 30") ("Rotate 90-degree" "right 90")
+                 ("turn left" "left") ("Turn 90 degrees" "right 90") ("Spin it up 30 degrees" "up 30")
+                 ("Rotate polar 90 degrees." "up 90") ("Polar rotate ninety degrees." "up 90")
+                 ("Rotate polar down 30 degrees" "down 30") ("Rotate polar 30 degrees up" "up 30")
+                 ("rotate polar" "up") ("Rotate 30 degrees polar" "up 30")
+                 ;; Below zero, however that is written
+                 ("Rotate minus 90 degrees." "right -90") ("Rotate negative ninety degrees." "right -90")
+                 ("Rotate -90 degrees" "right -90") ("Rotate −90 degrees" "right -90")
+                 ("Rotate − 90 degrees" "right -90") ("Rotate –90 degrees" "right -90")
+                 ("Rotate -90°" "right -90") ("Rotate minus forty-five degrees" "right -45")
+                 ("Rotate left minus 90 degrees" "left -90") ("Rotate polar minus 90 degrees" "up -90")
+                 ("Rotate clockwise minus 30 degrees" "clockwise -30")
+                 ;; A dash with a space after it, or a long one, is a pause.
+                 ("Rotate - 90 degrees" "right 90") ("Rotate – 90 degrees" "right 90")
+                 ("Rotate — 90 degrees" "right 90") ("Rotate—90 degrees" "right 90")
+                 ("Rotate left - 90 degrees" "left 90")
+                 ("Rotate three times" "right 3 times") ("Rotate polar twice" "up 2 times")
+                 ("Rotate 90 degrees 3 times." "right 90 3 times")
+                 ("Rotate left 90 degrees twice" "left 90 2 times")
+                 ;; Refused later, with the reason
+                 ("Rotate -3 times" "right -3 times") ("Rotate minus three times" "right minus three times"))
+          do (means text "rotate" argument))
+    (loop for (text argument)
+            in '(("Pan right three times" "right 3 times") ("Pan right 3 times." "right 3 times")
+                 ("Pan left twice" "left 2 times") ("Pan up once" "up 1 times")
+                 ;; As Parakeet writes them
+                 ("Pan left ones." "left 1 times") ("Pair up three times." "up 3 times") ("Pan right 3x" "right 3 times")
+                 ("Pan right to times" "right 2 times") ("Pan right for times" "right 4 times")
+                 ("Pan to the right three more times" "right 3 times") ("Pan right 20" "right 20")
+                 ("Pan right 20%" "right 20") ("Move the view to the left" "left")
+                 ("Pan right minus 20" "right -20") ("Pan right 2.5 times" "right 2.5 times")
+                 ("Pan right -2 times" "right -2 times") ("Pan right a few times" "right a few times"))
+          do (means text "pan" argument))
+    (loop for (text command argument)
+            in '(("Magnify." "zoom-in" "") ("Magnify 3 times" "zoom-in" "3 times")
+                 ("magnify twice" "zoom-in" "2 times") ("Magnify ones." "zoom-in" "1 times")
+                 ("Magnify on ones" "zoom-on" "ones") ("Magnify a bit more" "zoom-in" "")
+                 ("Magnify zero times" "zoom-in" "0 times") ("Magnify this" "zoom-on" "")
+                 ("Magnify records dot lisp" "zoom-on" "records dot lisp")
+                 ("Magnify on records dot lisp" "zoom-on" "records dot lisp")
+                 ("Magnify in on path reset" "zoom-on" "path reset") ("Magnify in place" "zoom-on" "in place")
+                 ;; As Parakeet writes it
+                 ("MagnifyRecords.list." "zoom-on" "records.list")
+                 ("Magnify on magnify rows" "zoom-on" "magnify rows"))
+          do (means text command argument))
     (means "Zoom." "zoom")
     (means "Zoom in" "zoom-in")
     (means "Zoom out, please." "zoom-out")
@@ -2938,6 +3019,12 @@ to another shell."
                   ;; The name is missing.
                   "zoom in on" "zoom in on the" "zoom to" "focus on" "focus in" "focus in on the" "center on" "profile on" "go in to"
                   "zoom out records" "zoom by 20 percent" "zoom in 20 percent"
+                  "magnify on" "magnify on the" "magnify out" "magnify 20 percent" "magnifying glass"
+                  ;; Everyday talk
+                  "turn it" "spin" "turn right here" "turn up the volume" "turn off the light" "polar bear" "pair up"
+                  "pan" "pan three times" "rotate the picture" "rotate polar left 30 degrees"
+                  ;; This hyphen could be a minus or not.
+                  "rotate-90 degrees"
                   ;; This is what one says to try a microphone.
                   "test" "tests" "the test"
                   ;; Only all that is said counts.
@@ -3735,9 +3822,15 @@ cv-side needs too, and cv-alone needs nothing."
                       "Rotate 30 degrees clockwise" "Show the code." "Run the tests." "More detail."
                       "Go out." "Read it again." "Zoom in three times." "Zoom out twice."
                       "Zoom 3 times." "Zoom in once." "Zoom in to times."
+                      "Magnify helper." "Magnify three times." "Magnify main dot lisp."
+                      "Pan right 3 times." "Pan left twice." "Rotate three times." "Rotate 90 degrees twice."
+                      "Rotate left 90 degrees." "Rotate 90 degrees to the left." "Rotate left minus 90 degrees."
+                      "Rotate polar up 90 degrees." "Rotate polar 3 times."
                       "Focus helper." "Focus on main dot lisp." "Center helper."))
         (is-true (complete text) "~A" text))
       (dolist (text '("Zoom in." "Zoom." "Zoom out." "Pan left." "Pan left twenty." "Rotate clockwise."
+                      "Magnify." "Magnify this." "Magnify help." "Rotate." "Rotate 90 degrees."
+                      "Rotate minus 90 degrees." "Rotate polar." "Rotate polar 90 degrees." "Rotate left."
                       "Rotate clockwise thirty." "Profile." "Get me a CPU profile" "Edit." "Edit this."
                       "Go back." "Zoom in on this." "Zoom in on file." "Show files." "Out." "Stop."
                       ;; Not quite the name, more than one thing, nothing, and no command
@@ -3926,12 +4019,15 @@ cv-side needs too, and cv-alone needs nothing."
     (let ((phrases (stems (mapcar #'first ast-graph::*phrases*) "[a-z]{2,}"))
           (words (stems ast-graph::*command-words* "[a-z]+")))
       (is (null (set-difference phrases
-                                (append (stems '("by at an my of for counter dot list cloud clod") "[a-z]+") words)
+                                (append (stems '("by at an my of for counter dot list cloud clod rotation pair ones") "[a-z]+") words)
                                 :test #'string=)))
       ;; Those that don't come from there
       (is (null (set-difference words
                                 (append (stems '("view command" "claude" "over" "cancel" "a" "lisp"
-                                                 "stop listening" "counterclockwise" "three" "four")
+                                                 "stop listening" "counterclockwise" "three" "four"
+                                                 ;; See SPOKEN-MOVEMENT and WITH-OLDER-WORDS.
+                                                 "left right up down clockwise anti degrees percent"
+                                                 "ninety minus negative magnify")
                                                "[a-z]+")
                                         phrases)
                                 :test #'string=))))))
@@ -4167,6 +4263,111 @@ place of the library. It sees SOUND, the bytes, and WORDS, how many it should kn
         (is (search "whole number of times, 1 or more" (ast-graph::voice-trouble voice)))
         (is (= left (ast-graph::app-zoom-left app)))))))
 
+(defun after-saying (app &rest phrases)
+  "Say PHRASES to APP, each when it stands still, and return where its nodes are in the window."
+  (let ((voice (ast-graph::make-voice :mode :commands)))
+    (dolist (text phrases)
+      (ast-graph::take-text app voice text)
+      (frames app 60)
+      (is (null (ast-graph::voice-trouble voice)) "~A" text)))
+  (map 'list (lambda (node) (on-screen app node)) (graph-nodes (ast-graph::current-graph app))))
+
+(defun same-places-p (a b)
+  (every (lambda (a b) (every (lambda (a b) (< (abs (- a b)) 0.2)) a b)) a b))
+
+(defun still-app (&rest phrases)
+  (let ((app (app-at (outer))))
+    (dotimes (i 100) (step-physics (ast-graph::current-graph app)))
+    (frames app 300)
+    (apply #'after-saying app phrases)
+    app))
+
+(test turning-comes-back
+  ;; Seen as a whole, and enlarged and off the middle, where it turns around what is in the window
+  (dolist (before '(() ("Magnify twice." "Pan right." "Pan up 10%." "Rotate clockwise 20 degrees.")))
+    (loop for turns in '(("Rotate 90 degrees." "Rotate 90 degrees." "Rotate 90 degrees." "Rotate 90 degrees.")
+                         ("Rotate polar 90 degrees." "Rotate polar 90 degrees."
+                          "Rotate polar 90 degrees." "Rotate polar 90 degrees.")
+                         ("Rotate 90 degrees." "Rotate minus 90 degrees.")
+                         ("Rotate polar 90 degrees." "Rotate polar negative 90 degrees.")
+                         ("Rotate left 40 degrees." "Rotate left -40 degrees.")
+                         ("Rotate clockwise 30 degrees." "Rotate clockwise minus 30 degrees.")
+                         ("Rotate 90 degrees 4 times.") ("Rotate polar 45 degrees 8 times.")
+                         ("Rotate polar 90 degrees." "Rotate 70 degrees." "Rotate -70 degrees."
+                          "Rotate polar -90 degrees.")
+                         ("Pan right 3 times." "Pan left." "Pan left twice."))
+          do (let* ((app (apply #'still-app before)) (places (after-saying app)))
+               ;; A single phrase here is once around.
+               (when (rest turns)
+                 (is (not (same-places-p places (after-saying app (first turns)))) "~A" (first turns)))
+               ;; Another one, whose nodes are elsewhere
+               (let* ((app (apply #'still-app before)) (places (after-saying app)))
+                 (is (same-places-p places (apply #'after-saying app turns)) "~A ~A" before turns)))))
+  ;; What is said while it still turns is added.
+  (let ((app (still-app)) (voice (ast-graph::make-voice :mode :commands)))
+    (ast-graph::take-text app voice "Rotate 90 degrees.")
+    (frames app 5)
+    (ast-graph::take-text app voice "Rotate 90 degrees.")
+    (frames app 60)
+    (is (= 180 (ast-graph::app-rot-y app))))
+  ;; Around at most once, but it ends at the right place.
+  (let ((app (still-app "Rotate 100 degrees 11 times.")))
+    (is (= 20 (ast-graph::app-rot-y app)))))
+
+(test turning-and-panning-take-some-frames
+  (flet ((steps (text value)
+           (let ((app (still-app)) (voice (ast-graph::make-voice :mode :commands)))
+             (ast-graph::take-text app voice text)
+             (cons (funcall value app) (loop repeat 40 do (frames app 1) collect (funcall value app))))))
+    (loop for (text value goal)
+            in (list (list "Rotate 90 degrees." #'ast-graph::app-rot-y 90)
+                     (list "Rotate polar down 90 degrees." #'ast-graph::app-rot-x 110)
+                     (list "Pan left 3 times." (lambda (app) (first (ast-graph::app-pan app))) 900))
+          do (let* ((values (steps text value)) (way (- goal (first values))))
+               (is (apply #'<= values) "Never back: ~A" text)
+               (is (near goal (first (last values))) "~A" text)
+               (is (loop for (a b) on values while b always (< (- b a) (* 0.1 way))) "No jump: ~A" text))))
+  ;; The mouse, and what brings something else to the middle, end what is left.
+  (let ((app (still-app)) (voice (ast-graph::make-voice :mode :commands)))
+    (ast-graph::take-text app voice "Rotate 90 degrees.")
+    (frames app 5)
+    (ast-graph::turn-with-mouse app 2 0)
+    (let ((turned (ast-graph::app-rot-y app)))
+      (frames app 60)
+      (is (= turned (ast-graph::app-rot-y app))))
+    (ast-graph::take-text app voice "Pan right 3 times.")
+    (frames app 5)
+    (ast-graph::take-text app voice "Focus helper.")
+    (frames app 300)
+    (is (in-the-middle-p app (selected app)))
+    (ast-graph::take-text app voice "Pan right 3 times.")
+    (frames app 5)
+    (press app "C-l")
+    (frames app 60)
+    (is (equal '(0.0 0.0) (ast-graph::app-pan app)))
+    ;; Going to another view keeps the angle that was asked for.
+    (setf (ast-graph::app-rot-y app) 0.0)
+    (ast-graph::take-text app voice "Rotate 90 degrees.")
+    (frames app 5)
+    (ast-graph::reset-view app)
+    (is (= 90 (ast-graph::app-rot-y app)))))
+
+(test what-a-movement-refuses
+  (let ((app (still-app)) (voice (ast-graph::make-voice :mode :commands)))
+    (loop for (text reason) in '(("Pan right zero times." "whole number of times, 1 or more")
+                                 ("Pan right minus three times." "whole number of times, 1 or more")
+                                 ("Rotate -3 times." "whole number of times, 1 or more")
+                                 ("Rotate polar 2.5 times." "whole number of times, 1 or more")
+                                 ("Magnify minus two times." "whole number of times, 1 or more")
+                                 ("Rotate 400 degrees." "from 1 to 360") ("Rotate minus 400 degrees." "from 1 to 360")
+                                 ("Pan right minus 20." "from 1 to 200") ("Rotate-90 degrees." "Not a command"))
+          do (ignore-errors (ast-graph::take-text app voice text))
+             (is (search reason (ast-graph::voice-trouble voice)) "~A" text)
+             (is (not (ast-graph::camera-moves-p app)) "~A" text))
+    ;; The question which one is meant has the word that was said.
+    (ignore-errors (ast-graph::take-text app voice "Magnify halper."))
+    (is (search "magnify halper" (ast-graph::minibuffer-prompt (app-minibuffer app))))))
+
 (test zooming-from-one-thing-to-the-next
   (let ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))
     (labels ((size () (/ (ast-graph::app-magnification app) (ast-graph::app-distance app)))
@@ -4229,7 +4430,7 @@ place of the library. It sees SOUND, the bytes, and WORDS, how many it should kn
       (check "inside")
       ;; The names are those of things that are there.
       (ast-graph::show-whole app)
-      (let ((tip (find "zoom in on" (ast-graph::voice-tips app voice) :test #'search)))
+      (let ((tip (find "\"magnify " (ast-graph::voice-tips app voice) :test #'search)))
         (multiple-value-bind (command name) (ast-graph::understand (first (quoted-parts tip)))
           (is (string= "zoom-on" command))
           (is-true (nth-value 1 (ast-graph::things-heard app name)))))

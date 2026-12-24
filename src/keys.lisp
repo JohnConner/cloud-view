@@ -629,7 +629,7 @@ of FACTOR would soon be too large for a number."
       t)))
 
 (defcommand zoom-in ("C-v" "<next>") (app)
-  "Zoom in, or scroll down in a popup"
+  "Magnify, or scroll down in a popup"
   (or (scroll-page app 1) (zoom app 1.25)))
 
 (defcommand zoom-out ("M-v" "<prior>") (app)

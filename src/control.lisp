@@ -440,11 +440,14 @@ before the rest of the project."
            nil))
         (t (zoom-by app (/ (parse-number amount 1 1000) 100.0) 1))))
 
-(define-remote "zoom-in" (app times "[TIMES]") "Enlarge the picture by half, once or so many times"
+(define-remote "magnify" (app times "[TIMES]") "Enlarge the picture by half, once or so many times"
     (:changes t)
   (zoom-by app 1.5 (parse-times times)))
 
-(define-remote "zoom-out" (app times "[TIMES]") "Undo one zoom-in, or so many" (:changes t)
+(define-remote "zoom-in" (app times "[TIMES]") "The same as magnify" (:changes t)
+  (zoom-by app 1.5 (parse-times times)))
+
+(define-remote "zoom-out" (app times "[TIMES]") "Undo one magnify, or so many" (:changes t)
   (zoom-by app (/ 1.5) (parse-times times)))
 
 (defparameter *zoomed-in* 2.0 "From this size on, ZOOM-ON keeps what the user has.")
@@ -477,9 +480,13 @@ on the way there."
     (setf (app-auto-fit app) t
           (app-zoom-left app) 0.0)))
 
-(define-remote "zoom-on" (app name "[NAME]")
+(define-remote "magnify-on" (app name "[NAME]")
     "Bring the selection or NAME to the middle, large, or as large as the picture is already: a package, file, function, variable..."
     (:changes t)
+  (zoom-on app (chosen-node app name))
+  nil)
+
+(define-remote "zoom-on" (app name "[NAME]") "The same as magnify-on" (:changes t)
   (zoom-on app (chosen-node app name))
   nil)
 
@@ -512,46 +519,80 @@ on the way there."
                     (find-named app name)))
   nil)
 
+;;; Panning and turning: to which side, how far, and how often
+
+(defun plain-minus (text)
+  "TEXT with - before each number below zero, however that is written. A dash with a space after it
+is none, and a long one never is."
+  (ppcre:regex-replace-all "(^|\\s)(?:(?:minus|negative) -?|− ?|–)(?=\\d)" text "\\1-"))
+
+(defun split-movement (text sides default)
+  "The side, the number and how often in TEXT, like: left 20 3 times. Each may be missing: the side is
+then DEFAULT, the number is empty, and the times are 1."
+  (let* ((text (plain-minus (squeeze text))) (space (position #\Space text))
+         (side (find (subseq text 0 space) sides :test #'string-equal))
+         (rest (cond ((null side) text) (space (subseq text (1+ space))) (t ""))))
+    (destructuring-bind (number times)
+        (cond ((not (ppcre:scan "(?:\\dx| x| times?)$" rest)) (list rest ""))
+              ((ppcre:register-groups-bind (number times)
+                   ("^(-?\\d+(?: ?%| percent| degrees?)?) (\\S.* ?(?:times?|x))$" rest)
+                 (list number times)))
+              (t (list "" rest)))
+      (values (or side default) number (parse-times times)))))
+
+(defparameter *most-times* 1000 "More often than this makes no difference.")
+
 (defparameter *pan-step* 25 "How far to pan, in percent of the window.")
 
-(define-remote "pan" (app words "left|right|up|down [PERCENT]")
-    "Look further to that side, by a quarter of the window or PERCENT of it" (:changes t)
+(define-remote "pan" (app words "left|right|up|down [PERCENT] [N times]")
+    "Look further to that side, by a quarter of the window or PERCENT of it, once or so many times"
+    (:changes t)
   (visit-on-screen app)
-  (let* ((space (position #\Space words))
-         (side (position (subseq words 0 space) '("left" "right" "up" "down")
-                         :test #'string-equal))
-         (part (/ (parse-number (if space (subseq words (1+ space)) "") 1 200 *pan-step*) 100.0)))
+  (multiple-value-bind (side percent times) (split-movement words '("left" "right" "up" "down") nil)
     (unless side (error "Pan left, right, up or down"))
-    ;; The picture goes the other way.
-    (destructuring-bind (x y) (nth side '((1 0) (-1 0) (0 1) (0 -1)))
-      (pan app (* x part (app-width app)) (* y part (app-height app)))
-      (setf (app-auto-fit app) nil)))
+    (let ((part (/ (* (min times *most-times*) (parse-number percent 1 200 *pan-step*)) 100.0)))
+      ;; The picture goes the other way.
+      (destructuring-bind (x y)
+          (cdr (assoc side '(("left" 1 0) ("right" -1 0) ("up" 0 1) ("down" 0 -1)) :test #'string=))
+        (pan-smoothly app (* x part (app-width app)) (* y part (app-height app)))
+        (setf (app-auto-fit app) nil))))
   nil)
 
-(defun turn-by (app right down roll)
+(defparameter *turn-step* 15 "How far to turn, in degrees.")
+
+(defparameter *turns*
+  '(("right" 1 0 0) ("left" -1 0 0) ("up" 0 -1 0) ("down" 0 1 0)
+    ("clockwise" 0 0 1) ("counterclockwise" 0 0 -1))
+  "Where each word turns: across, around the axis that goes up through the graph, the tilt, and the
+picture itself.")
+
+(defun turn-by-words (app words)
+  "Turn as WORDS say, like: left 90 degrees 3 times. A number below zero goes the other way."
   (visit-on-screen app)
-  (setf (app-pivot app) (find-pivot app))
-  (unwind-protect (turn-camera app (float right 1.0) (float down 1.0) (float roll 1.0))
-    (setf (app-pivot app) nil))
+  (let* ((words (squeeze words)) (polar (ppcre:scan "(?i)^polar(?= |$)" words)))
+    (multiple-value-bind (side degrees times)
+        (split-movement (if polar (string-left-trim " " (subseq words 5)) words)
+                        (if polar '("up" "down") (mapcar #'first *turns*))
+                        (if polar "up" "right"))
+      (when (ppcre:scan "^[^-\\d]" degrees)
+        (error "Rotate right, left, up, down, clockwise or counterclockwise, or polar up or down"))
+      (let* ((back (ppcre:scan "^-\\d" degrees))
+             (angle (* times (parse-number (if back (subseq degrees 1) degrees) 1 360 *turn-step*)))
+             ;; Once around at most
+             (angle (if (> angle 360) (1+ (mod (1- angle) 360)) angle))
+             (angle (if back (- angle) angle)))
+        (apply #'turn-smoothly app
+               (mapcar (lambda (way) (float (* way angle) 1.0))
+                       (rest (assoc side *turns* :test #'string=)))))))
   nil)
 
-(define-remote "rotate" (app words "clockwise|counterclockwise [DEGREES]")
-    "Turn the picture, by 15 degrees if nothing is given" (:changes t)
-  (let* ((space (position #\Space words)) (way (subseq words 0 space))
-         (degrees (parse-number (if space (subseq words (1+ space)) "") 1 360 15)))
-    (cond ((string-equal way "clockwise") (turn-by app 0 0 degrees))
-          ((string-equal way "counterclockwise") (turn-by app 0 0 (- degrees)))
-          (t (error "Rotate clockwise or counterclockwise")))))
+(define-remote "rotate" (app words "[polar] [right|left|up|down|clockwise|counterclockwise] [DEGREES] [N times]")
+    "Turn the graph to the right, or with polar up, or as said, by 15 degrees or DEGREES. Below 0 goes the other way. Clockwise turns the picture"
+    (:changes t)
+  (turn-by-words app words))
 
-(define-remote "turn" (app words "left|right|up|down [DEGREES]")
-    "Turn the cloud in space to look at another side of it, by 15 degrees or DEGREES" (:changes t)
-  (let* ((space (position #\Space words))
-         (side (position (subseq words 0 space) '("left" "right" "up" "down")
-                         :test #'string-equal))
-         (degrees (parse-number (if space (subseq words (1+ space)) "") 1 360 15)))
-    (unless side (error "Turn left, right, up or down"))
-    (destructuring-bind (x y) (nth side '((-1 0) (1 0) (0 -1) (0 1)))
-      (turn-by app (* x degrees) (* y degrees) 0))))
+(define-remote "turn" (app words "[WAY] [DEGREES] [N times]") "The same as rotate" (:changes t)
+  (turn-by-words app words))
 
 (define-remote "edit" (app name "[NAME]")
     "Open the file or definition in Emacs for the user" (:changes t)
@@ -730,7 +771,10 @@ program has asked for."
   (multiple-value-bind (command argument) (parse-control line)
     (let ((name (remote-command-name command)))
       (flet ((status () (ask-event-loop app (lambda () (describe-status app)))))
-        (cond ((string= name "picture") (take-picture app argument))
+        (cond ((string= name "picture")
+               ;; Not of the way to where the last command goes
+               (wait-while (lambda () (camera-moves-p app)) 2)
+               (take-picture app argument))
               ((string= name "wait")
                (wait-while (lambda () (or (app-loading app) (app-job app) (app-checking app)
                                           (app-minibuffer app)))

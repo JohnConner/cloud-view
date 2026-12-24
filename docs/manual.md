@@ -762,12 +762,13 @@ driven. `cloud-view --tell help` lists all commands.
 | To drive | |
 |---|---|
 | `open PROJECT`, `back`, `forward`, `refresh` | the project. A name is enough for all that [can be opened by name](#projects-to-open) |
-| `select NAME`, `zoom-on NAME` | find something, or also bring it to the middle, large |
+| `select NAME`, `magnify-on NAME` | find something, or also bring it to the middle, large |
 | `focus [NAME]` | select something and bring it to the middle. The zoom and the rotation stay as they are |
-| `pan left`, `right`, `up` or `down`, `[PERCENT]` | look further to that side, by a quarter of the window or as much as you say |
-| `rotate clockwise` or `counterclockwise`, `[DEGREES]` | turn the picture. `C-l` or `fit` makes it upright again |
-| `turn left`, `right`, `up` or `down`, `[DEGREES]` | turn the cloud in space, like dragging |
-| `zoom-in [TIMES]`, `zoom-out [TIMES]`, `zoom`, `zoom 3 times`, `zoom PERCENT`, `fit` | the size. A number alone is a percentage after `zoom`, and how many times after the other two |
+| `pan left`, `right`, `up` or `down`, `[PERCENT]`, `[N times]` | look further to that side, by a quarter of the window or as much as you say, once or so many times |
+| `rotate [right]`, `left`, `up` or `down`, `[DEGREES]`, `[N times]` | turn the graph in space, like dragging, by 15 degrees or as much as you say, 360 at most. `rotate 90` turns it to the right. A number below zero, `rotate -90`, goes the other way. `turn` does the same |
+| `rotate polar [up]` or `down`, `[DEGREES]`, `[N times]` | turn it over: up moves its front up, so that you see more of it from below |
+| `rotate clockwise` or `counterclockwise`, `[DEGREES]`, `[N times]` | turn the picture. `C-l` or `fit` makes it upright again |
+| `magnify [TIMES]`, `zoom-out [TIMES]`, `zoom`, `zoom 3 times`, `zoom PERCENT`, `fit` | the size. A number alone is a percentage after `zoom`, and how many times after the other two. `zoom-in` and `zoom-on` still work for `magnify` and `magnify-on` |
 | `level packages`, `files`, `definitions`, `forms`, `less` or `more` | the [level of detail](#levels-of-detail) |
 | `enter [NAME]`, `out`, `top` | go into a file or definition, and back out |
 | `around [NAME]`, `wider`, `narrower`, `path NAME` | what is around a definition, or the way to another |
@@ -809,9 +810,9 @@ one with the keyboard listens.
 Say a command at any time, without a word before it. For anything else, say "Claude" first, alone or in
 the same breath.
 
-**Where it ends.** A pause ends what you say. A command that is complete, such as "zoom in on
-main.lisp", is done as soon as it is written down. So is "zoom in three times". One that
-could go on, such as "zoom in", or a name that begins a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
+**Where it ends.** A pause ends what you say. A command that is complete, such as "magnify
+main.lisp", is done as soon as it is written down. So are "magnify three times" and "rotate left ninety degrees". One that
+could go on, such as "magnify", "pan right" or "rotate ninety degrees", or a name that begins a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
 can think in between. "Over" as the last word still ends a request at once.
 
 ### The line at the bottom
@@ -839,12 +840,16 @@ has nothing with the name that you said, it says so in red.
 | Say | |
 |---|---|
 | "pan left", "pan up twenty percent" | look further to that side, by a quarter of the window or as much as you say |
+| "pan right three times", "pan left twice" | so many quarters, in one movement |
+| "rotate ninety degrees", "rotate left ninety degrees", "rotate 45 degrees to the left", "rotate" | turn the graph around the axis that goes up through it: to the right, unless you say left, and by 15 degrees if you say no number |
+| "rotate polar ninety degrees", "rotate polar down 30 degrees", "polar rotate" | turn it over: up, unless you say down. Up moves its front up, so that you see more of it from below. It can go all the way around |
+| "rotate minus ninety degrees", "rotate polar negative 45 degrees" | the opposite way. "Rotate left minus ninety degrees" goes to the right |
+| "rotate three times", "rotate ninety degrees twice" | the same as saying it so often, in one movement of at most once around |
 | "rotate clockwise", "rotate counterclockwise 45 degrees" | turn the picture |
-| "turn left", "turn up 30 degrees" | turn the cloud in space |
 | "zoom" | one step of the mouse wheel, around the mouse |
-| "zoom in", "zoom in a little more", "zoom out", "zoom out further", "fit" | the size. "Fit" also makes the picture upright again |
-| "zoom in three times", "zoom out twice", "zoom 5 times" | the same as saying it so often, in one movement. It takes whole numbers from 1, and stops where the zoom ends |
-| "zoom in on path reset", "zoom records dot lisp", "zoom in on this" | bring something, or the selection, to the middle, large. If you have zoomed in already, the size stays as it is |
+| "magnify", "magnify a little more", "zoom out", "zoom out further", "fit" | the size. "Fit" also makes the picture upright again |
+| "magnify three times", "zoom out twice", "zoom 5 times" | the same as saying it so often, in one movement. It takes whole numbers from 1, and stops where the zoom ends |
+| "magnify path reset", "magnify on records dot lisp", "magnify this" | bring something, or the selection, to the middle, large. If the picture is large already, the size stays as it is |
 | "focus path reset", "focus on records dot lisp", "center on helper", "focus" | select something, or take the selection, and bring it to the middle. The zoom and the rotation stay as they are. "Center" alone is the same as "fit" |
 | "select ...", "find ..." | select something |
 | "edit file main", "edit path reset", "edit this", "open main dot lisp" | open it in Emacs |
@@ -865,8 +870,8 @@ has nothing with the name that you said, it says so in red.
 outer", "parameter count". If several things have the name, or if nothing quite does but something
 sounds like it, a numbered list comes up. Say the number, or "cancel". After "go to", "look in", "find"
 and "where is", which are also said to others, only the whole name counts. The small word before a name can
-be left out: "zoom in records" is "zoom in on records". Keep it for a name that begins with such a word
-or means something else after "zoom": "zoom in on in place", "zoom on more", "zoom in on
+be left out: "magnify records" is "magnify on records". Keep it for a name that begins with such a word
+or means something else after "magnify": "magnify on in place", "magnify on more", "magnify on
 three times".
 
 ### Claude

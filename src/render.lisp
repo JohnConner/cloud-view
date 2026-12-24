@@ -133,6 +133,8 @@ the camera stays, and only the picture changes."
   (let ((graph (current-graph app)) (focus (app-focus app)))
     (when graph
       (advance-zoom app)
+      (advance-turn app)
+      (advance-pan app)
       (multiple-value-bind (middle radius) (cloud-bounds graph)
         (setf (app-radius app) (max 3.0 radius))
         (let ((fit (focus-distance radius)))
@@ -232,11 +234,88 @@ the picture itself, clockwise."
         (and pivot (apply (make-projector app) pivot))
       (incf (app-rot-y app) dx)
       (incf (app-rot-x app) dy)
-      (setf (app-roll app) (float (mod (+ (app-roll app) roll) 360) 1.0))
+      (incf (app-roll app) roll)
       (when x
         (setf (app-center app)
               (mapcar (lambda (center pivot now) (+ center (- pivot now)))
                       (app-center app) pivot (point-at app x y depth)))))))
+
+;;; Turns and pans that are asked for with a number take some frames, and end exactly there.
+
+(defparameter *glide-frames* 24 "How many frames a turn or a pan by a command takes.")
+
+(defun glide-share (frame)
+  "What part of the way that is left to do in FRAME, counted from 0: slowly at both ends."
+  (flet ((done (frame) (let ((part (/ (float frame 1.0) *glide-frames*))) (* part part (- 3 (* 2 part))))))
+    (if (>= (1+ frame) *glide-frames*)
+        1.0
+        (/ (- (done (1+ frame)) (done frame)) (- 1.0 (done frame))))))
+
+(defun lasting-pivot (app)
+  "FIND-PIVOT, but the same as last time while that is still in the middle of the window. How far away
+the code there is depends on how it is turned, so turning back would else end somewhere else."
+  (let ((last (app-turned-around app)) (pivot (find-pivot app)))
+    (setf (app-turned-around app)
+          (if (and last pivot
+                   (multiple-value-bind (x y) (apply (make-projector app) last)
+                     (and x (< (abs (- x (/ (app-width app) 2.0))) 0.5)
+                          (< (abs (- y (/ (app-height app) 2.0))) 0.5))))
+              last
+              pivot))))
+
+(defun turn-smoothly (app across tilt roll)
+  "Turn the cloud by so many degrees over the next frames, after what is left of the last turn."
+  (let ((last (app-turning app)))
+    (setf (app-turning app)
+          (make-turning :across (+ (if last (turning-across last) (app-rot-y app)) across)
+                        :tilt (+ (if last (turning-tilt last) (app-rot-x app)) tilt)
+                        :roll (+ (if last (turning-roll last) (app-roll app)) roll)
+                        :pivot (lasting-pivot app)))))
+
+(defun advance-turn (app)
+  (let ((turning (app-turning app)))
+    (when turning
+      (let ((share (glide-share (turning-frame turning))) (dragged-around (app-pivot app)))
+        (flet ((part (goal now) (* share (- goal now))))
+          (setf (app-pivot app) (turning-pivot turning))
+          (turn-camera app (part (turning-across turning) (app-rot-y app))
+                       (part (turning-tilt turning) (app-rot-x app))
+                       (part (turning-roll turning) (app-roll app)))
+          (setf (app-pivot app) dragged-around))
+        (when (>= (incf (turning-frame turning)) *glide-frames*)
+          ;; Not the sum of the parts, which is a little off
+          (setf (app-rot-y app) (rem (turning-across turning) 360.0)
+                (app-rot-x app) (rem (turning-tilt turning) 360.0)
+                (app-roll app) (mod (turning-roll turning) 360.0)
+                (app-turning app) nil))))))
+
+(defun pan-smoothly (app dx dy)
+  "PAN over the next frames, after what is left of the last time."
+  (pan app 0.0 0.0)
+  (destructuring-bind (frame x y) (or (app-panning app) '(0 0.0 0.0))
+    (declare (ignore frame))
+    (setf (app-panning app) (list 0 (+ x dx) (+ y dy)))))
+
+(defun advance-pan (app)
+  (when (app-panning app)
+    (if (app-focus app)
+        ;; Something else is to come to the middle since.
+        (setf (app-panning app) nil)
+        (destructuring-bind (frame x y) (app-panning app)
+          (let* ((share (glide-share frame)) (dx (* share x)) (dy (* share y)))
+            (pan app dx dy)
+            (setf (app-panning app)
+                  (unless (>= (1+ frame) *glide-frames*) (list (1+ frame) (- x dx) (- y dy)))))))))
+
+(defun camera-moves-p (app)
+  "True while a command that moves the camera is still under way."
+  (or (app-turning app) (app-panning app) (/= 0 (app-zoom-left app))))
+
+(defun finish-gliding (app)
+  "Do at once what is left of a turn and a pan."
+  (loop while (or (app-turning app) (app-panning app))
+        do (advance-turn app)
+           (advance-pan app)))
 
 (defun set-camera (app)
   (let* ((near 0.1)

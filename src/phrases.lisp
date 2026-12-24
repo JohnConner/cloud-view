@@ -42,8 +42,8 @@
   "How often TEXT says, like: three times, twice, 3 x. That is an argument like 3 times. If it is a
 number, but no whole one, it is kept as it was said, so that the command can refuse it. NIL if TEXT
 has no number, because then it may be a name: compile times."
-  (or (ppcre:register-groups-bind (word) ("^(once|twice)(?: more| again)?$" text)
-        (if (string= word "once") "1 times" "2 times"))
+  (or (ppcre:register-groups-bind (word) ("^(once|ones|twice)(?: more| again)?$" text)
+        (if (string= word "twice") "2 times" "1 times"))
       (ppcre:register-groups-bind (said unit) ("^(.*?\\d|.+(?= ))(?: more)? ?(times?|[x×])$" text)
         (let* ((said (ppcre:regex-replace "^(?:by|for) (?=.)" (ppcre:regex-replace " more$" said "")
                                           ""))
@@ -72,6 +72,7 @@ has no number, because then it may be a name: compile times."
          (text (ppcre:regex-replace-all "\\([^)]*\\)|\\[[^\\]]*\\]" text " "))
          (text (ppcre:regex-replace-all "[°]" text " degrees "))
          (text (ppcre:regex-replace-all "%" text " percent "))
+         (text (substitute #\Space #\— text))
          ;; A dot inside a name stays: main.lisp
          (text (ppcre:regex-replace-all "[,;:!?\"“”]|\\.(?=\\s|$)" text " "))
          (text (ppcre:regex-replace-all "(^|\\s)'|'(?=\\s|$)" text " "))
@@ -82,12 +83,79 @@ has no number, because then it may be a name: compile times."
           until (string= shorter text) do (setf text shorter))
     text))
 
+(defun with-older-words (text)
+  "TEXT with zoom in for magnify, which means the same, as *PHRASES* has it. What Parakeet writes
+sometimes has no space after it: MagnifyRecords.list"
+  (ppcre:regex-replace "^magnify(?!ing)(?: in(?= on ))? ?(?=(.?))" text
+                       (lambda (match next)
+                         (declare (ignore match))
+                         (if (string= "" next) "zoom in" "zoom in "))
+                       :simple-calls t))
+
+(defparameter *movement-verbs*
+  "(?:(pan|pair|move|scroll)(?: the view)?|(rotate|turn|spin)(?: it)?|(polar) (?:rotate|rotation|turn|spin))"
+  "Panning, turning, and turning up or down. Pair up three times is how pan may be written.")
+
+(defun plain-movement (text)
+  "TEXT, from PLAIN-WORDS, with only those dashes left that make a number smaller than zero. One with
+a space after it is a pause that was written down. One right after a word, like rotate-90, stays, and
+then it is no command: that could mean either, and to turn the wrong way is worse."
+  (let ((text (plain-minus text)))
+    (loop for (dash plain) in '(("−" "-") ("(?:^|\\s)[-–]+(?=\\s|$)" " ")
+                                ;; 90-degree
+                                ("(?<=\\d)-(?=[a-z])" " "))
+          do (setf text (ppcre:regex-replace-all dash text plain)))
+    (squeeze text)))
+
+(defun spoken-amount (text)
+  "The number that TEXT is, below zero with minus or negative before it. Or NIL."
+  (multiple-value-bind (number below)
+      (ppcre:regex-replace "^(?:(?:minus|negative) -?|-)(?=\\w)" text "")
+    (let ((number (spoken-number number))) (and number (if below (- number) number)))))
+
+(defun spoken-movement (verb rest)
+  "The command and the argument for moving the view, like: rotate, left 90 3 times. VERB is a word
+like pan, turn or polar. REST is what was said after it: a side, how far and how often, in any order
+that makes sense. NIL if there is anything else in it."
+  (let ((rest (plain-movement rest)) (side nil) (number nil) (times nil)
+        (polar (string= "polar" verb)) (pan (member verb '("pan" "pair" "move" "scroll") :test #'string=)))
+    (flet ((take (expression)
+             (multiple-value-bind (match groups)
+                 (ppcre:scan-to-strings (format nil "(?:^| )(?:~A)(?= |$)" expression) rest)
+               (when match
+                 (setf rest (squeeze (ppcre:regex-replace (format nil "(?:^| )(?:~A)(?= |$)" expression)
+                                                          rest " ")))
+                 (if (plusp (length groups)) (aref groups 0) t)))))
+      (when (and (not pan) (take "polar")) (setf polar t))
+      (setf side (take (format nil "(?:to (?:the )?)?(right|left|up|down~A)"
+                               (if pan "" "|(?:counter|anti)?[- ]?clockwise"))))
+      (when (and side (search "clock" side))
+        (setf side (if (string= "clockwise" side) side "counterclockwise")))
+      ;; 90 degrees, and perhaps 3 times after that. Or one of them, which the unit tells apart.
+      (multiple-value-bind (match groups)
+          (ppcre:scan-to-strings (format nil "^(?:by )?(.+?) ~A(?: (.+))?$"
+                                         (if pan "percent" "degrees?"))
+                                 rest)
+        (cond (match (setf number (spoken-amount (aref groups 0))
+                           times (and (aref groups 1) (spoken-times (aref groups 1))))
+                     (when (or (null number) (and (aref groups 1) (null times)))
+                       (return-from spoken-movement nil)))
+              ((string= "" rest))
+              ((setf times (spoken-times rest)))
+              ((setf number (spoken-amount (ppcre:regex-replace "^by " rest ""))))
+              (t (return-from spoken-movement nil))))
+      ;; Pair up, alone, is said to others too, and so is turn it.
+      (when (if pan
+                (and side (or number times (string/= "pair" verb)))
+                (and (or side number times polar (string= "rotate" verb))
+                     (or (not polar) (member side '(nil "up" "down") :test #'equal))))
+        (values (if pan "pan" "rotate")
+                (format nil "~A~@[ ~D~]~@[ ~A~]" (or side (if polar "up" "right")) number times))))))
+
 (defparameter *article* "(?:(?:the|a|an|my) )?")
 
 (defparameter *phrases*
-  (let ((name "(?:(?:the|a|an) )?(?!the$)(.+)") (side "(right|left|up|down)")
-        (amount "(?: by)?(?: (.+?))?(?: percent)?") (angle "(?: by)?(?: (.+?))?(?: degrees?)?")
-        (clock "(clockwise|counter[- ]?clockwise|anti[- ]?clockwise)")
+  (let ((name "(?:(?:the|a|an) )?(?!the$)(.+)")
         ;; A small word before a name is easily left out, or not heard. Alone it is no name then,
         ;; because the rest is still missing: zoom in on
         (bare-name (format nil "(?:(?:the|a|an) )?(?!(?:(?:~A)(?: |$))+$)(.+)"
@@ -95,15 +163,11 @@ has no number, because then it may be a name: compile times."
         (more (format nil " (?:(?:a|some|even|just|much|way) )*(?:~A)"
                       "more|bit|little|little more|bit more|further|farther|closer|again"))
         (to-name "(?:on|onto|to|into|at)")
-        (times "(once.*|twice.*|.+ ?(?:times?|[x×]))"))
+        (times "(once.*|ones|twice.*|.+ ?(?:times?|[x×]))"))
     (flet ((phrase (&rest parts) (format nil "^(?:~{~A~})$" parts)))
       (list
        ;; (EXPRESSION COMMAND ARGUMENT): an argument is text, or what to do with the groups.
-       (list (phrase "(?:pan|move|scroll)(?: the view)?(?: to the)? " side amount) "pan" :amount)
-       (list (phrase "(?:rotate|turn|spin)(?: it)? " clock angle) "rotate" :amount)
-       (list (phrase "(?:rotate|turn|spin)(?: it)?(?: by)? (.+?)(?: degrees?)? " clock) "rotate"
-             :amount-first)
-       (list (phrase "(?:rotate|turn|spin)(?: it)?(?: to the)? " side angle) "turn" :amount)
+       (list (phrase *movement-verbs* "( .+)?") "" :movement)
        ;; Before the names. Zoom into times is how zoom in two times may be written.
        (list (phrase "zoom(?: back)? in ?" times) "zoom-in" :times)
        (list (phrase "zoom(?: back)? out " times) "zoom-out" :times)
@@ -171,8 +235,12 @@ has no number, because then it may be a name: compile times."
 
 (defparameter *command-words*
   '("view command" "Claude" "over" "cancel" "stop listening" "pan left" "pan right" "pan up"
-    "pan down" "move to the" "scroll the view" "rotate clockwise" "rotate counterclockwise"
-    "rotate anti clockwise" "turn it" "spin" "degrees" "percent" "zoom" "zoom in" "zoom in on"
+    "pan down" "pan right three times" "pan left twice" "pan right once" "pan left once" "move to the"
+    "scroll the view" "rotate" "rotate ninety degrees" "rotate minus ninety degrees"
+    "rotate negative ninety degrees" "rotate to the left" "rotate polar" "rotate polar ninety degrees"
+    "rotate polar up" "rotate polar down" "polar rotate" "rotate clockwise" "rotate counterclockwise"
+    "rotate anti clockwise" "turn it" "spin" "degrees" "percent" "magnify" "magnify on" "magnify this"
+    "magnify once" "magnify twice" "magnify three times" "zoom" "zoom in" "zoom in on"
     "zoom out" "zoom back out" "zoom onto" "zoom into" "larger" "smaller" "bigger" "closer"
     "zoom in a little more" "zoom in some more" "zoom in even closer" "zoom in just a bit"
     "zoom out much further" "zoom way out farther" "zoom in again"
@@ -197,33 +265,29 @@ has no number, because then it may be a name: compile times."
 
 (defun understand (text)
   "What to do for the spoken TEXT: a name of a command and an argument, or NIL."
-  (let ((text (plain-words text)))
+  (let ((text (with-older-words (plain-words text))))
     (loop for (expression command argument) in *phrase-scanners*
           do (multiple-value-bind (match groups) (ppcre:scan-to-strings expression text)
                (when match
-                 (flet ((amount (way said)
-                          (let ((number (and said (spoken-number said))))
-                            (cond ((null said) way)
-                                  (number (format nil "~A ~D" way number)))))
-                        (way (text) (cond ((string= text "clockwise") text)
-                                          ((search "clock" text) "counterclockwise")
-                                          (t text))))
-                   (let ((argument
-                           (case argument
-                             (:amount (amount (way (aref groups 0)) (aref groups 1)))
-                             (:amount-first (amount (way (aref groups 1)) (aref groups 0)))
-                             (:name (aref groups 0))
-                             (:times (spoken-times (aref groups 0)))
-                             (:plural (format nil "~As" (aref groups 0)))
-                             (t argument))))
-                     (when argument (return (values command argument))))))))))
+                 (when (eq :movement argument)
+                   (setf (values command argument)
+                         (spoken-movement (find-if #'identity groups)
+                                          (or (aref groups 3) ""))))
+                 (let ((argument
+                         (case argument
+                           (:name (aref groups 0))
+                           (:times (spoken-times (aref groups 0)))
+                           (:plural (format nil "~As" (aref groups 0)))
+                           (t argument))))
+                   (when argument (return (values command argument)))))))))
 
 (defun begins-like-command-p (text)
   "True if TEXT, which is no command, was probably meant to be one, and not for someone else."
-  (let ((words (uiop:split-string (plain-words text))))
+  (let ((words (ppcre:split "[ –-]+" (plain-words text))))
     (and (<= (length words) 8)
          (member (first words)
-                 '("pan" "move" "scroll" "rotate" "turn" "spin" "zoom" "focus" "center" "edit" "open"
+                 '("pan" "move" "scroll" "rotate" "turn" "spin" "polar" "magnify" "zoom" "focus"
+                   "center" "edit" "open"
                    "profile" "select" "find" "enter" "go" "look" "show" "hide" "run" "switch")
                  :test #'string=)
          t)))
@@ -244,22 +308,22 @@ has no number, because then it may be a name: compile times."
   (ppcre:scan "^(?:refresh|reload)$" (plain-words text)))
 
 (defparameter *words-that-follow*
-  ;; Thanks can follow anything, and changes nothing.
-  (remove "thanks"
-          (remove-duplicates (append (loop for words in *command-words*
-                                           append (uiop:split-string words))
-                                     *small-numbers* *tens* '("20"))
-                             :test #'string-equal)
-          :test #'string=))
+  ;; Thanks can follow anything, and changes nothing. Hardly anyone goes on with twice after a side
+  ;; and an angle, so waiting for that would only make them slower.
+  (set-difference (remove-duplicates (append (loop for words in *command-words*
+                                                   append (uiop:split-string words))
+                                             *small-numbers* *tens* '("20"))
+                                     :test #'string-equal)
+                  '("thanks" "once" "twice") :test #'string=))
 
 (defun may-go-on-p (text)
   "True if the command TEXT may be the beginning of another one. A single word always may, because
-others say it too. After zooming so many times there is nothing left to say."
+others say it too. After how many times to do it there is nothing left to say."
   (let ((text (plain-words text)))
     (multiple-value-bind (command argument) (understand text)
       (cond ((not (find #\Space text)) t)
-            ((and (member command '("zoom" "zoom-in" "zoom-out") :test #'equal)
-                  (string/= "" argument))
+            ((and (member command '("zoom" "zoom-in" "zoom-out" "pan" "rotate") :test #'equal)
+                  (uiop:string-suffix-p argument " times"))
              nil)
             (t (some (lambda (word) (understand (format nil "~A ~A" text word)))
                      *words-that-follow*))))))

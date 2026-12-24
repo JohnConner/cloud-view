@@ -8,7 +8,7 @@
 (defparameter *sample-rate* 16000 "What Whisper needs, in samples a second.")
 
 (defparameter *hint-start*
-  "Claude, what does this function do? Zoom in on path-reset. Pan left. Rotate clockwise 30 degrees. Edit file main.lisp. Profile. ")
+  "Claude, what does this function do? Magnify path-reset. Pan left 3 times. Rotate polar 90 degrees. Edit file main.lisp. Profile. ")
 
 (defstruct scribe
   process hint

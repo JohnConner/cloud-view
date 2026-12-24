@@ -72,3 +72,13 @@
 - **Fix**: `take-text` in `src/voice.lisp` ignores empty text. Branch `thanks-closes`, test
   `a-noise-takes-no-notice-away`.
 - **Rule**: what comes from the microphone is often nothing. Look at that first, before changing any state.
+
+## A minus sign was taken for a hyphen
+
+- **What went wrong**: "pan left -20" went 20 percent to the left, as if there were no minus. "Rotate -90 degrees"
+  would have turned the wrong way. It was found while adding numbers below zero, before anyone reported it.
+- **Why**: `spoken-number` makes a space of each hyphen, for "twenty-five", and lost the sign with it.
+- **Fix**: `spoken-amount` and `plain-minus` read the sign first. Branch `voice-rotate-pan-magnify`, test
+  `phrases-that-are-spoken`.
+- **Rule**: when punctuation is dropped from what was heard, look first at what else it can mean. If it stays
+  unclear, as in "rotate-90", refuse it instead of guessing.

@@ -4,6 +4,10 @@
 
 (defparameter *focus-size* 2.5)
 
+(defstruct turning
+  "A turn that takes several frames, to these angles in degrees around PIVOT or the APP-CENTER."
+  (frame 0) across tilt roll pivot)
+
 (defstruct app
   ;; Where the user is. The first of VISITS is on screen and the rest is the
   ;; trail behind it. FORWARD holds what PREVIOUS-PACKAGE left.
@@ -21,6 +25,9 @@
   (zoom-left 0.0)        ; logarithm of the zoom that the next frames still have to do
   (zoom-place nil)       ; (x y) in the window that stays where it is meanwhile
   (pivot nil)            ; point that a drag turns the cloud around, or NIL for CENTER
+  (turning nil)          ; the TURNING that the next frames still have to do, or NIL
+  (turned-around nil)    ; the pivot of the last one
+  (panning nil)          ; (FRAME X Y): how far the next frames still have to pan, or NIL
   (radius 5.0)
   ;; Window and mouse
   (width 1200) (height 800) font
@@ -190,13 +197,17 @@
         (app-magnification app) 1.0
         (app-roll app) 0.0
         (app-zoom-left app) 0.0
-        (app-pan app) (list 0.0 0.0)))
+        (app-panning app) nil
+        (app-pan app) (list 0.0 0.0))
+  (when (app-turning app) (setf (turning-roll (app-turning app)) 0.0)))
 
 (defun reset-view (app)
   "RESET-CAMERA, and look at a flat view straight, but at a cloud from above."
   (let ((flat (flat-view (current-visit app))))
+    (finish-gliding app)
     (reset-camera app)
-    (setf (app-hover app) nil)
+    (setf (app-hover app) nil
+          (app-turned-around app) nil)
     (cond (flat (setf (app-rot-x app) 0.0 (app-rot-y app) 0.0))
           ((zerop (app-rot-x app)) (setf (app-rot-x app) 20.0)))))
 

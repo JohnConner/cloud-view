@@ -267,8 +267,8 @@ made with `save-lisp-and-die`. The manual says
 
 The viewer listens from the start while its window has the keyboard, once the speech program is there:
 
-- **Commands** are set phrases, and need no word before them: "pan left", "rotate clockwise thirty degrees",
-  "zoom in three times", "zoom in on path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests", "open project school tracker".
+- **Commands** are set phrases, and need no word before them: "pan left", "pan right three times",
+  "rotate ninety degrees", "rotate polar ninety degrees", "magnify three times", "magnify path reset", "focus on path reset", "edit file main", "get me a memory and CPU profile on file reader", "run the tests", "open project school tracker".
   Names are of any package, file, function, macro or variable. If several fit, or none quite does, a
   numbered list comes up, and you say the number. If something isn't a command, the line at the bottom says so in red.
 - **"Claude"** comes before anything else: "Claude, what does this function do, and who calls it?" Claude Code
@@ -292,13 +292,14 @@ Saying "Claude" lets it drive the viewer until you switch back. For Claude Code 
 other program that runs under your account, press `C-c d`:
 
     ./cloud-view --tell status
-    ./cloud-view --tell zoom-on function path-reset
+    ./cloud-view --tell magnify-on function path-reset
+    ./cloud-view --tell rotate polar 90 degrees
     ./cloud-view --tell source
 
 - **It sees** the project, the view, what is selected, a list of what is on screen, the code of
   each definition and file, and pictures of the window.
 - **It drives** with a fixed list of commands: open a project, find something by name, pan,
-  rotate, zoom, go in and out, open a file in Emacs, profile, run the tests and so on.
+  rotate, magnify, go in and out, open a file in Emacs, profile, run the tests and so on.
 - **You keep the say.** A violet notice shows while this is on, with the last command. Another
   program can't press keys, have an expression evaluated, or answer when the viewer asks whether
   code may run. The [manual](docs/manual.md#letting-another-program-drive) has all of it.
@@ -367,7 +368,7 @@ page keys the same as `C-v` and `M-v`.
 | `r` | run the tests and dim what they never reach |
 | `t` | the calls of a function in a running Lisp |
 | `+`, `-` | show, hide the syntax tree of a definition |
-| `C-v`, `M-v`, `C-l` | zoom in, zoom out, fit what is shown in the window |
+| `C-v`, `M-v`, `C-l` | magnify, zoom out, fit what is shown in the window |
 | `SPC` | freeze or resume the layout |
 | `o` | arrange the cloud anew |
 

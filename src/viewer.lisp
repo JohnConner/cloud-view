@@ -77,10 +77,13 @@
             (case button
               (1 (cond (grip (drag-nodes app grip x y))
                        (t (turn-with-mouse app dx dy))))
-              (t (pan app dx dy)))))))))
+              (t (setf (app-panning app) nil)
+                 (pan app dx dy)))))))))
 
 (defun turn-with-mouse (app dx dy)
   "Turn the cloud the way the mouse went, also when the picture is turned."
+  ;; Who drags has another way in mind than what was asked for before.
+  (setf (app-turning app) nil)
   (let ((roll (* (app-roll app) (/ (float pi 1.0) 180))))
     (turn-camera app (* 0.5 (+ (* (cos roll) dx) (* (sin roll) dy)))
                  (* 0.5 (- (* (cos roll) dy) (* (sin roll) dx))))))
