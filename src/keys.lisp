@@ -607,6 +607,17 @@ found there shows, even if it took no time."
         (app-zoom-place app) (list x y))
   (incf (app-zoom-left app) (log factor)))
 
+(defparameter *smallest-picture* 0.05 "The least that the picture can be enlarged.")
+(defparameter *largest-picture* 400.0 "The most that the picture can be enlarged.")
+
+(defun zoom-often (app factor times &rest place)
+  "ZOOM by FACTOR so many TIMES in one movement, but only as far as the picture can go. The powers
+of FACTOR would soon be too large for a number."
+  (let* ((now (+ (log (app-magnification app)) (app-zoom-left app)))
+         (goal (+ now (* (max -1000 (min 1000 times)) (log factor))))
+         (goal (max (log *smallest-picture*) (min (log *largest-picture*) goal))))
+    (apply #'zoom app (exp (- goal now)) place)))
+
 (defun scroll-page (app direction)
   "Scroll the popup, if there is one, by a page. Returns true if so."
   (let ((popup (app-popup app)))

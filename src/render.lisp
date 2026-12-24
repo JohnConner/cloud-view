@@ -97,7 +97,7 @@ all. With few nodes that fills the window better than room for each way to turn 
 The camera stays where it is, so all of the picture grows alike, near or far. Moving the
 camera closer instead enlarges what is near more than the rest, and no single place in the
 window could stay put."
-  (let* ((old (app-magnification app)) (new (max 0.05 (min 400.0 (* factor old))))
+  (let* ((old (app-magnification app)) (new (max *smallest-picture* (min *largest-picture* (* factor old))))
          (factor (/ new old)))
     (setf (app-magnification app) new)
     (destructuring-bind (pan-x pan-y) (app-pan app)

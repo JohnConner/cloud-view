@@ -724,7 +724,7 @@ driven. `cloud-view --tell help` lists all commands.
 | `pan left`, `right`, `up` or `down`, `[PERCENT]` | look further to that side, by a quarter of the window or as much as you say |
 | `rotate clockwise` or `counterclockwise`, `[DEGREES]` | turn the picture. `C-l` or `fit` makes it upright again |
 | `turn left`, `right`, `up` or `down`, `[DEGREES]` | turn the cloud in space, like dragging |
-| `zoom-in`, `zoom-out`, `zoom`, `zoom PERCENT`, `fit` | the size |
+| `zoom-in [TIMES]`, `zoom-out [TIMES]`, `zoom`, `zoom 3 times`, `zoom PERCENT`, `fit` | the size. A number alone is a percentage after `zoom`, and how many times after the other two |
 | `level packages`, `files`, `definitions`, `forms`, `less` or `more` | the [level of detail](#levels-of-detail) |
 | `enter [NAME]`, `out`, `top` | go into a file or definition, and back out |
 | `around [NAME]`, `wider`, `narrower`, `path NAME` | what is around a definition, or the way to another |
@@ -761,8 +761,8 @@ Say a command at any time, without a word before it. For anything else, say "Cla
 the same breath. The notice is green for commands, and orange while what you say goes to Claude.
 
 **Where it ends.** A pause ends what you say. A command that is complete, such as "zoom in on
-main.lisp", is done as soon as it is written down. One that could go on, such as "zoom in", or a name
-that begins a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
+main.lisp", is done as soon as it is written down. So is "zoom in three times". One that
+could go on, such as "zoom in", or a name that begins a longer one, takes a pause of about 0.7 seconds. For Claude it is 2.5 seconds, so that you
 can think in between. "Over" as the last word still ends a request at once.
 
 ### Commands
@@ -778,6 +778,7 @@ has nothing with the name that you said, the notice turns red and says so.
 | "turn left", "turn up 30 degrees" | turn the cloud in space |
 | "zoom" | one step of the mouse wheel, around the mouse |
 | "zoom in", "zoom in a little more", "zoom out", "zoom out further", "fit" | the size. "Fit" also makes the picture upright again |
+| "zoom in three times", "zoom out twice", "zoom 5 times" | the same as saying it so often, in one movement. It takes whole numbers from 1, and stops where the zoom ends |
 | "zoom in on path reset", "zoom records dot lisp", "focus on this" | bring something, or the selection, to the middle, large. If you have zoomed in already, the size stays as it is |
 | "select ...", "find ..." | select something |
 | "edit file main", "edit path reset", "edit this", "open main dot lisp" | open it in Emacs |
@@ -796,7 +797,8 @@ outer", "parameter count". If several things have the name, or if nothing quite 
 sounds like it, a numbered list comes up. Say the number, or "cancel". After "go to", "look in", "find"
 and "where is", which are also said to others, only the whole name counts. The small word before a name can
 be left out: "zoom in records" is "zoom in on records". Keep it for a name that begins with such a word
-or means something else after "zoom": "zoom in on in place", "zoom on more".
+or means something else after "zoom": "zoom in on in place", "zoom on more", "zoom in on
+three times".
 
 ### Claude
 

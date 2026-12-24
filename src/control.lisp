@@ -411,24 +411,36 @@ before the rest of the project."
           ((and numbers (<= low (first numbers) high)) (first numbers))
           (t (error "Give a whole number from ~D to ~D" low high)))))
 
-(defun zoom-by (app factor)
+(defun parse-times (text)
+  "How often TEXT says to do something: 3, 3 times or 3x, and once if there is no text."
+  (let ((times (if (string= "" text)
+                   1
+                   (ppcre:register-groups-bind (digits) ("^(\\d+)(?: ?x| times?)?$" text)
+                     (parse-integer digits)))))
+    (unless (and times (plusp times)) (error "Give a whole number of times, 1 or more"))
+    times))
+
+(defun zoom-by (app factor times)
   (visit-on-screen app)
-  (zoom app factor)
+  (zoom-often app factor times)
   nil)
 
-(define-remote "zoom" (app percent "[PERCENT]")
-    "Enlarge the picture like one step of the mouse wheel, or by PERCENT, less than 100 for smaller"
+(define-remote "zoom" (app amount "[PERCENT | N times]")
+    "Enlarge the picture like one step of the mouse wheel, or N steps, or by PERCENT, less than 100 for smaller"
     (:changes t)
-  (cond ((string/= "" percent) (zoom-by app (/ (parse-number percent 1 1000) 100.0)))
-        (t (visit-on-screen app)
-           (zoom-steps app 1)
-           nil)))
+  (cond ((or (string= "" amount) (ppcre:scan "(?:x| times?)$" amount))
+         (let ((times (parse-times amount)))
+           (visit-on-screen app)
+           (zoom-steps app times)
+           nil))
+        (t (zoom-by app (/ (parse-number amount 1 1000) 100.0) 1))))
 
-(define-remote "zoom-in" (app) "Enlarge the picture by half" (:changes t)
-  (zoom-by app 1.5))
+(define-remote "zoom-in" (app times "[TIMES]") "Enlarge the picture by half, once or so many times"
+    (:changes t)
+  (zoom-by app 1.5 (parse-times times)))
 
-(define-remote "zoom-out" (app) "Undo one zoom-in" (:changes t)
-  (zoom-by app (/ 1.5)))
+(define-remote "zoom-out" (app times "[TIMES]") "Undo one zoom-in, or so many" (:changes t)
+  (zoom-by app (/ 1.5) (parse-times times)))
 
 (defparameter *zoomed-in* 2.0 "From this size on, ZOOM-ON keeps what the user has.")
 

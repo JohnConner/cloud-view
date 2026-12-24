@@ -2607,6 +2607,15 @@ to another shell."
          (is (= 60 (ast-graph::app-roll app)))
          (ok "zoom-in")
          (is (plusp (ast-graph::app-zoom-left app)))
+         (ok "zoom-in" "3")
+         (ok "zoom-out" "2 times")
+         (ok "zoom" "3 times")
+         (ok "zoom" "150")
+         (dolist (times '("0" "-1" "1.5" "three" "50%" "0 times"))
+           (refused "zoom-in" times)
+           (refused "zoom-out" times))
+         (refused "zoom" "0 times")
+         (refused "zoom" "1.5 times")
          (ok "enter" "file main")
          (is (says-p "inside" (funcall ask "status")))
          (ok "out")
@@ -2709,6 +2718,31 @@ to another shell."
                     "zoom back" "zoom back out a bit" "smaller"))
       (means text "zoom-out"))
     (means "zoom a bit" "zoom")
+    (loop for (text times) in '(("three times" 3) ("3 times." 3) ("one time" 1) ("once" 1) ("twice" 2)
+                                ("3x" 3) ("3 x" 3) ("three x" 3) ("twenty-five times" 25)
+                                ("a hundred times" 100) ("1,000 times" 1000) ("a thousand times" 1000)
+                                ("123456789 times" 123456789) ("three more times" 3)
+                                ("one more time" 1) ("once more" 1) ("by 3 times" 3) ("for 3 times" 3)
+                                ;; Two and four, as they may be written
+                                ("to times" 2) ("too times" 2) ("for times" 4)
+                                ;; Refused later, with the reason
+                                ("zero times" 0) ("2.5 times" "2.5") ("minus two times" "minus two")
+                                ("-3 times" "-3") ("two and a half times" "two and a half")
+                                ("a few times" "a few"))
+          do (loop for (words command) in '(("Zoom in" "zoom-in") ("Zoom out" "zoom-out")
+                                            ("Zoom" "zoom") ("Zoom back in" "zoom-in")
+                                            ("Zoom back" "zoom-out"))
+                   do (means (format nil "~A ~A" words text) command (format nil "~A times" times))))
+    (means "Zoom into times." "zoom-in" "2 times")
+    ;; These are names.
+    (means "Zoom in on three times" "zoom-on" "three times")
+    (means "Zoom in on times" "zoom-on" "times")
+    (means "Zoom in compile times" "zoom-on" "compile times")
+    (means "Zoom in times" "zoom-on" "times")
+    (means "Zoom in a time" "zoom-on" "time")
+    (means "Zoom in to x" "zoom-on" "x")
+    (means "Zoom index" "zoom-on" "index")
+    (means "Zoom in once only" "zoom-on" "once only")
     (means "Open records dot lisp" "edit" "records dot lisp")
     (means "Open up main.list" "edit" "main.list")
     (means "Profile file main" "profile" "file main")
@@ -3025,7 +3059,8 @@ to another shell."
       (dolist (text '("Zoom in on helper." "Zoom in main dot lisp." "View command, zoom in on helper."
                       "Edit file main.list" "Pan left twenty percent." "Rotate clockwise 30 degrees."
                       "Rotate 30 degrees clockwise" "Show the code." "Run the tests." "More detail."
-                      "Go out." "Read it again."))
+                      "Go out." "Read it again." "Zoom in three times." "Zoom out twice."
+                      "Zoom 3 times." "Zoom in once." "Zoom in to times."))
         (is-true (complete text) "~A" text))
       (dolist (text '("Zoom in." "Zoom." "Zoom out." "Pan left." "Pan left twenty." "Rotate clockwise."
                       "Rotate clockwise thirty." "Profile." "Get me a CPU profile" "Edit." "Edit this."
@@ -3221,7 +3256,8 @@ to another shell."
       ;; Those that don't come from there
       (is (null (set-difference words
                                 (append (stems '("view command" "claude" "over" "cancel" "a" "lisp"
-                                                 "stop listening" "counterclockwise") "[a-z]+")
+                                                 "stop listening" "counterclockwise" "three" "four")
+                                               "[a-z]+")
                                         phrases)
                                 :test #'string=))))))
 
@@ -3428,6 +3464,33 @@ place of the library. It sees SOUND, the bytes, and WORDS, how many it should kn
                                               "Zoom.")))))
         (is (plusp (first spoken)))
         (is (equalp spoken (after (lambda (app) (ast-graph::handle-wheel app 1)))))))))
+
+(test zooming-several-times
+  (labels ((settle (app) (loop repeat 300 do (ast-graph::follow-camera app)))
+           (size-after (&rest phrases)
+             (let ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))
+               (settle app)
+               (dolist (text phrases) (ast-graph::obey app voice text) (settle app))
+               (ast-graph::app-magnification app)))
+           (same (a b) (is (< 0.999 (/ a b) 1.001) "~A and ~A" a b)))
+    (dolist (words '("Zoom in" "Zoom out" "Zoom"))
+      (same (size-after (format nil "~A three times." words)) (size-after words words words)))
+    (same (size-after "Zoom in 4 times." "Zoom out 4 times.") (size-after))
+    ;; It goes as far as it can, and comes back from there at once.
+    (same (size-after "Zoom in 123456789 times.") ast-graph::*largest-picture*)
+    (same (size-after "Zoom 5000 times.") ast-graph::*largest-picture*)
+    (same (size-after "Zoom out 5000 times.") ast-graph::*smallest-picture*)
+    (same (size-after "Zoom in 5000 times." "Zoom out.") (/ ast-graph::*largest-picture* 1.5)))
+  ;; One movement, over several frames
+  (let ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))
+    (ast-graph::take-text app voice "Zoom in 5000 times.")
+    (ast-graph::follow-camera app)
+    (is (< 1 (ast-graph::app-magnification app) 20))
+    (dolist (text '("Zoom in zero times." "Zoom out 2.5 times." "Zoom minus three times."))
+      (let ((left (ast-graph::app-zoom-left app)))
+        (ignore-errors (ast-graph::take-text app voice text))
+        (is (search "whole number of times, 1 or more" (ast-graph::voice-trouble voice)))
+        (is (= left (ast-graph::app-zoom-left app)))))))
 
 (test zooming-from-one-thing-to-the-next
   (let ((app (app-at (outer))) (voice (ast-graph::make-voice :mode :commands)))

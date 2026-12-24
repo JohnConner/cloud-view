@@ -130,8 +130,8 @@
   "Zoom like so many steps of the wheel: around the mouse, or the middle if it is elsewhere."
   (setf (app-focus app) nil)
   (if (< -1 (app-mouse-x app) (app-width app))
-      (zoom app (expt *zoom-step* steps) (app-mouse-x app) (app-mouse-y app))
-      (zoom app (expt *zoom-step* steps))))
+      (zoom-often app *zoom-step* steps (app-mouse-x app) (app-mouse-y app))
+      (zoom-often app *zoom-step* steps)))
 
 (defun precise-amount (amount precise)
   "PRECISE if it goes with AMOUNT. Versions of SDL before 2.0.18 don't set it."

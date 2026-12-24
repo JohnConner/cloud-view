@@ -34,6 +34,37 @@
                (setf last value))
               (t (return nil)))))))
 
+(defparameter *vague-numbers*
+  '("minus" "negative" "half" "quarter" "point" "thousand" "million" "few" "couple" "several" "many")
+  "What makes something a number that SPOKEN-NUMBER doesn't know.")
+
+(defun spoken-times (text)
+  "How often TEXT says, like: three times, twice, 3 x. That is an argument like 3 times. If it is a
+number, but no whole one, it is kept as it was said, so that the command can refuse it. NIL if TEXT
+has no number, because then it may be a name: compile times."
+  (or (ppcre:register-groups-bind (word) ("^(once|twice)(?: more| again)?$" text)
+        (if (string= word "once") "1 times" "2 times"))
+      (ppcre:register-groups-bind (said unit) ("^(.*?\\d|.+(?= ))(?: more)? ?(times?|[x×])$" text)
+        (let* ((said (ppcre:regex-replace "^(?:by|for) (?=.)" (ppcre:regex-replace " more$" said "")
+                                          ""))
+               ;; 1,000 without its comma
+               (digits (if (ppcre:scan "^\\d{1,3}(?: \\d{3})+$" said) (remove #\Space said) said))
+               (words (uiop:split-string (substitute #\Space #\- said))))
+          (flet ((number-p (word)
+                   (or (word-value word) (string= "hundred" word)
+                       (ppcre:scan "^\\d[\\d./]*$" word)
+                       (member word *vague-numbers* :test #'string=))))
+            (cond ((ppcre:scan "^\\d+$" digits) (format nil "~D times" (parse-integer digits)))
+                  ;; Two and four are easily written as other words. To x is no number, though.
+                  ((and (string= "times" unit) (member said '("to" "too") :test #'string=)) "2 times")
+                  ((and (string= "times" unit) (string= "for" said)) "4 times")
+                  ((ppcre:scan "^(?:a |one )?thousand$" said) "1000 times")
+                  ((and (some #'number-p words)
+                        (every (lambda (word)
+                                 (or (number-p word) (member word '("" "a" "and" "of") :test #'string=)))
+                               words))
+                   (format nil "~A times" (or (spoken-number said) said)))))))))
+
 (defun plain-words (text)
   "TEXT as the recognizer wrote it, in small letters, without punctuation and politeness."
   (let* ((text (string-downcase text))
@@ -63,7 +94,8 @@
                            "on|onto|to|into|at|in|of|for|the|a|an"))
         (more (format nil " (?:(?:a|some|even|just|much|way) )*(?:~A)"
                       "more|bit|little|little more|bit more|further|farther|closer|again"))
-        (to-name "(?:on|onto|to|into|at)"))
+        (to-name "(?:on|onto|to|into|at)")
+        (times "(once.*|twice.*|.+ ?(?:times?|[x×]))"))
     (flet ((phrase (&rest parts) (format nil "^(?:~{~A~})$" parts)))
       (list
        ;; (EXPRESSION COMMAND ARGUMENT): an argument is text, or what to do with the groups.
@@ -72,6 +104,11 @@
        (list (phrase "(?:rotate|turn|spin)(?: it)?(?: by)? (.+?)(?: degrees?)? " clock) "rotate"
              :amount-first)
        (list (phrase "(?:rotate|turn|spin)(?: it)?(?: to the)? " side angle) "turn" :amount)
+       ;; Before the names. Zoom into times is how zoom in two times may be written.
+       (list (phrase "zoom(?: back)? in ?" times) "zoom-in" :times)
+       (list (phrase "zoom(?: back)? out " times) "zoom-out" :times)
+       (list (phrase "zoom back " times) "zoom-out" :times)
+       (list (phrase "zoom " times) "zoom" :times)
        (list (phrase "zoom(?: back)? out(?:" more ")?|smaller|zoom back") "zoom-out" "")
        (list (phrase "zoom(?:" more ")?") "zoom" "")
        (list (phrase "zoom(?: back)? in(?:" more ")?|larger|bigger|closer") "zoom-in" "")
@@ -130,6 +167,7 @@
     "zoom out" "zoom back out" "zoom onto" "zoom into" "larger" "smaller" "bigger" "closer"
     "zoom in a little more" "zoom in some more" "zoom in even closer" "zoom in just a bit"
     "zoom out much further" "zoom way out farther" "zoom in again"
+    "zoom in once" "zoom in twice" "zoom in three times" "zoom out four times" "zoom in one more time"
     "focus on this" "the selection" "edit" "edit file" "edit that in Emacs" "open up" "open project"
     "open system" "open library" "get me a" "give me" "show me" "make" "memory and CPU profile"
     "profile" "profiling" "run the tests" "start the test suite" "test packages" "test coverage"
@@ -163,6 +201,7 @@
                              (:amount (amount (way (aref groups 0)) (aref groups 1)))
                              (:amount-first (amount (way (aref groups 1)) (aref groups 0)))
                              (:name (aref groups 0))
+                             (:times (spoken-times (aref groups 0)))
                              (:plural (format nil "~As" (aref groups 0)))
                              (t argument))))
                      (when argument (return (values command argument))))))))))
@@ -194,10 +233,15 @@
 
 (defun may-go-on-p (text)
   "True if the command TEXT may be the beginning of another one. A single word always may, because
-others say it too."
+others say it too. After zooming so many times there is nothing left to say."
   (let ((text (plain-words text)))
-    (or (not (find #\Space text))
-        (some (lambda (word) (understand (format nil "~A ~A" text word))) *words-that-follow*))))
+    (multiple-value-bind (command argument) (understand text)
+      (cond ((not (find #\Space text)) t)
+            ((and (member command '("zoom" "zoom-in" "zoom-out") :test #'equal)
+                  (string/= "" argument))
+             nil)
+            (t (some (lambda (word) (understand (format nil "~A ~A" text word)))
+                     *words-that-follow*))))))
 
 (defun understand-choice (text count)
   "The number from 1 to COUNT that TEXT is, or :NONE, or NIL if it is something else."
