@@ -284,7 +284,7 @@
                                   (if ahead
                                       (loop do (next-package app)
                                             until (eq ahead (current-visit app)))
-                                      (visit-designator app name))))
+                                      (visit-designator app name :from-graph t))))
                               :candidates (matching names))
         (say app "No other project has been visited"))))
 

@@ -128,7 +128,7 @@ its own. Other superclasses than the first are lines across."
   (let ((name (node-label node)))
     (if (and (node-dependency node) (eq :openable (dependency-status (node-dependency node))))
         (visit-designator
-         app (dependency-name (node-dependency node))
+         app (dependency-name (node-dependency node)) :from-graph t
          :then (lambda (visit)
                  (let ((class (find-if (lambda (other)
                                          (and (eq :class (node-kind other))

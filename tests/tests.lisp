@@ -3188,8 +3188,8 @@ a tree and in its central registry, and there is one downloaded library."
 ;;; Closing what an opened project has nothing to do with
 
 (defun call-with-relatives (function)
-  "Call FUNCTION with a directory of systems: cv-top needs cv-mid, that needs a part of cv-low, and
-cv-alone needs nothing."
+  "Call FUNCTION with a directory of systems: cv-top needs cv-mid, that needs a part of cv-low, which
+cv-side needs too, and cv-alone needs nothing."
   (call-with-empty-data
    (lambda ()
      (call-with-systems
@@ -3198,6 +3198,8 @@ cv-alone needs nothing."
       '("cv-mid.asd" "(defsystem \"cv-mid\" :depends-on (\"cv-low/part\") :components ((:file \"mid\")))")
       '("cv-low.asd" "(defsystem \"cv-low\" :components ((:file \"low\")))"
         "(defsystem \"cv-low/part\" :components ((:file \"part\")))")
+      '("cv-side.asd" "(defsystem \"cv-side\" :depends-on (\"cv-low\") :components ((:file \"side\")))")
+      '("side.lisp" "(defun side-one () 1)")
       '("cv-alone.asd" "(defsystem \"cv-alone\" :components ((:file \"alone\")))")
       '("top.lisp" "(defun top-one () 1)") '("mid.lisp" "(defun mid-one () 1)")
       '("low.lisp" "(defun low-one () 1)") '("part.lisp" "(defun part-one () 1)")
@@ -3228,6 +3230,55 @@ cv-alone needs nothing."
        (is (= 2 (length (app-visits app))))
        (is (null (layout-of "cv-top")) "Nothing was closed")
        (is (null (ast-graph::app-closed app)))))))
+
+(defun open-cube-and-wait (app name)
+  "Click the cube of the dependency NAME."
+  (ast-graph::open-cube app (find name (graph-nodes (ast-graph::current-graph app))
+                                  :key (lambda (node)
+                                         (and (eq :dependency (node-kind node)) (node-label node)))
+                                  :test #'equal))
+  (is-true (wait-until app (lambda () (equal name (current-name app))))))
+
+(test a-shared-library-keeps-nothing-open
+  (call-with-relatives
+   (lambda (directory)
+     (declare (ignore directory))
+     (flet ((after (expected &rest steps)
+              ;; Each step is a project to open by name, or (NAME) for its cube.
+              (let ((app (app-at (load-project (first steps)))))
+                (dolist (step (rest steps))
+                  (if (consp step)
+                      (open-cube-and-wait app (first step))
+                      (open-and-wait app step)))
+                (is (equal expected (trail app)) "~S" steps)
+                app)))
+       ;; Cubes always keep the trail, also from one dependency to the next, and so does going back.
+       (let ((app (after '("cv-low/part" "cv-mid" "cv-top") "cv-top" '("cv-mid") '("cv-low/part"))))
+         (press app "M-," "M-,")
+         (is (equal '("cv-top") (trail app)))
+         (press app "C-x" "<right>")
+         (is (equal '("cv-mid" "cv-top") (trail app))))
+       ;; Both use the library, however it was opened.
+       (let ((app (after '("cv-side") "cv-top" '("cv-mid") '("cv-low/part") "cv-side")))
+         (is (search "Closed cv-low/part, cv-mid, cv-top" (app-message app))))
+       (after '("cv-side") "cv-top" "cv-low" "cv-side")
+       (after '("cv-side") "cv-low" "cv-top" "cv-side")
+       ;; Without another project the library is what the user looks at.
+       (after '("cv-side" "cv-low") "cv-low" "cv-side")
+       ;; What one of them needs, or what needs one of them
+       (after '("cv-low" "cv-mid" "cv-top") "cv-top" "cv-mid" "cv-low")
+       (after '("cv-top" "cv-low" "cv-low/part" "cv-mid") "cv-mid" '("cv-low/part") "cv-low" "cv-top"))
+     ;; It asks here too.
+     (let ((app (app-at (load-project "cv-top"))))
+       (setf (ast-graph::visit-coverage (first (app-visits app))) (ast-graph::make-coverage))
+       (open-and-wait app "cv-low")
+       (ast-graph::visit-designator app "cv-side")
+       (is-true (wait-until app (lambda () (app-minibuffer app))))
+       (is (equal '("cv-low" "cv-top") (trail app)))
+       ;; Reading it again doesn't change what the user has opened by name.
+       (press app "C-g" "g")
+       (is-true (wait-until app (lambda () (null (ast-graph::app-loading app)))))
+       (is-true (ast-graph::visit-named (first (app-visits app))))))))
 
 (test the-source-of-sbcl-goes-with-everything
   (call-with-relatives

@@ -276,7 +276,7 @@ order of what they are tied to, which the function SOURCE says."
              :dependency (make-dependency :name name :status :openable)
              :opens (lambda (app)
                       (visit-designator
-                       app (used-designator (hit-names (first hits)))
+                       app (used-designator (hit-names (first hits))) :from-graph t
                        :then (lambda (visit) (show-hits app visit hits center))))))
 
 (defun step-color (steps)

@@ -228,16 +228,18 @@
   (find name (app-visits app) :test #'string=
         :key (lambda (visit) (project-name (visit-project visit)))))
 
-(defun visit-designator (app designator &key (after #'identity) (then #'identity))
+(defun visit-designator (app designator &key (after #'identity) (then #'identity) from-graph)
   "Make the project that DESIGNATOR names the primary one on screen.
 What was on screen becomes the first cube of its trail, or is closed if it has nothing to do
-with that project. Calls AFTER with a new graph before it is laid out, and THEN with the visit
+with that project. FROM-GRAPH is true for what the graph on screen led to, which always
+goes with it. Calls AFTER with a new graph before it is laid out, and THEN with the visit
 when it is on screen."
   (let ((known (find-visit app designator)))
     (if known
         (progn
           (unless (eq known (current-visit app))
             (return-to app known))
+          (unless from-graph (setf (visit-named known) t))
           (funcall then known))
         (let ((trail (app-visits app))
               (opened (gethash designator (app-opened app)))
@@ -249,7 +251,7 @@ when it is on screen."
                     (project (if again
                                  (visit-project (opened-visit opened))
                                  (load-project designator)))
-                    (related (goes-with-trail-p project trail))
+                    (related (or from-graph (goes-with-trail-p project trail)))
                     (trail (if related trail '())))
                (cons related
                      (if again
@@ -270,6 +272,7 @@ when it is on screen."
                                 (t (push visit (app-visits app))
                                    (setf (app-forward app) '())
                                    (arrive app)))
+                          (unless from-graph (setf (visit-named (current-visit app)) t))
                           (when closed
                             (say app "~A. Closed ~{~A~^, ~}" (app-message app) closed))
                           (funcall then (current-visit app))))
@@ -294,6 +297,7 @@ when it is on screen."
            (when (eq old (current-visit app))
              (keep-opened app (project-designator project) visit since)
              (setf (visit-circle visit) (visit-circle old)
+                   (visit-named visit) (visit-named old)
                    (visit-marks visit) (visit-marks old)
                    (visit-coverage visit) (visit-coverage old)
                    (visit-selected visit) (visit-selected old))
@@ -723,6 +727,7 @@ one that its timings come from. Signals an error when there is none."
        (ecase (dependency-status dependency)
          (:openable (let ((from (current-visit app)))
                       (visit-designator app name
+                                        :from-graph t
                                         :then (lambda (visit)
                                                 (enter-dependency app visit from)))))
          (:builtin (say app "~:[~A is part of the Lisp system, with no project source to show~;~*~A~]"

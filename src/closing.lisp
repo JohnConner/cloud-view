@@ -38,10 +38,27 @@
       (project-needs-p project other)
       (project-needs-p other project)))
 
+(defun chosen-projects (trail)
+  "The projects that TRAIL, a list of visits, is about: the first one and what the user opened by
+itself since, without those that another of them needs. Two projects that use the same library are
+not related by that."
+  (let ((chosen (remove-if #'project-live-p
+                           (mapcar #'visit-project
+                                   (append (remove-if-not #'visit-named (butlast trail))
+                                           (last trail))))))
+    (or (remove-if (lambda (project)
+                     (some (lambda (other)
+                             (and (not (eq other project))
+                                  (project-needs-p other project)
+                                  (not (project-needs-p project other))))
+                           chosen))
+                   chosen)
+        chosen)))
+
 (defun goes-with-trail-p (project trail)
-  "True if PROJECT is related to a project in TRAIL, a list of visits. Everything needs SBCL, so
+  "True if PROJECT is related to what TRAIL, a list of visits, is about. Everything needs SBCL, so
 its own source goes with all, but doesn't keep others together."
-  (let ((others (remove-if #'project-live-p (mapcar #'visit-project trail))))
+  (let ((others (chosen-projects trail)))
     (or (project-live-p project)
         (null others)
         (progn

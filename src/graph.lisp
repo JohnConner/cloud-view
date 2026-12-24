@@ -36,6 +36,7 @@
   project graph
   (circle nil) ; the CIRCLE that is shown instead of all of GRAPH, or NIL
   (marks nil)  ; MARKS on some of its nodes, or NIL
+  (named nil) ; true if the user opened it by itself, and not from the graph of another
   selected   ; a NODE or NIL
   bookmarks  ; what BOOKMARKED-NODES found last
   (hidden nil) ; the profile that q has hidden, to show it again

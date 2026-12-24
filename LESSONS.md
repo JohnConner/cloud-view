@@ -42,3 +42,14 @@
   `select-from-any-level`, test `selecting-by-name-from-any-level`.
 - **Rule**: after a change that decides what is on screen, refresh that first and move the camera last. Test
   camera commands at each level of detail, with frames drawn after them.
+
+## A shared library kept an unrelated project open
+
+- **What went wrong**: after going from a project into alexandria, opening another project that uses alexandria too
+  left the first one open, though the two have nothing to do with each other.
+- **Why**: the new project was compared with everything on the trail, and libraries on it are related to almost
+  everything. Trying it with real projects showed that, but it was reported as the rule instead of questioned.
+- **Fix**: `chosen-projects` in `src/closing.lisp`. Branch `close-past-shared-library`, test
+  `a-shared-library-keeps-nothing-open`.
+- **Rule**: when dependencies decide whether projects belong together, try it with a library that both use. If what
+  a rule does goes against what James asked for, change the rule or ask.

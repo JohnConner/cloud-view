@@ -117,10 +117,13 @@ of `asdf:*central-registry*` that are expressions and not paths.
 
 ### What closes then
 
-If the new project needs one that is on the trail, or one of those needs it, directly or through others, the
-trail stays, and you can go back. The tests of a project belong to it. If they have nothing to do with each
-other, the earlier project closes with its whole trail, however you opened the new one: from the list, by voice,
-from a bookmark, a search or Emacs, or through another program. The source of SBCL goes with every project.
+What you open from the graph, like the cube of a dependency, always goes on the trail. When you open a project
+in another way, from the list, by voice, from a bookmark, a search or Emacs, or through another program, it is
+compared with the one that the trail began with, and with those that you opened in such a way since. If one of
+them needs it, or it needs one of them, directly or through others, the trail stays, and you can go back. The
+tests of a project belong to it. If they have nothing to do with each other, the earlier project closes with its
+whole trail. That both use the same library doesn't count, also while you look at that library. The source of
+SBCL goes with every project.
 
 Layouts are saved, and bookmarks stay. The viewer also lets go of the Lisp that it was attached to. If something
 would be lost, it asks first: when a profile, a run of the tests or a trace is still going on, when timings are
